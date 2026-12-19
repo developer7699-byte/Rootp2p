@@ -76,6 +76,7 @@ export class MfaService {
       .set({
         mfaEnrolledAt: new Date(now),
         mfaLastCounter: counter,
+        securityMethod: user.securityMethod ?? 'TOTP',
         updatedAt: new Date(),
       })
       .where(eq(schema.user.id, userId));
@@ -139,6 +140,7 @@ export class MfaService {
         mfaSecret: schema.user.mfaSecret,
         mfaEnrolledAt: schema.user.mfaEnrolledAt,
         mfaLastCounter: schema.user.mfaLastCounter,
+        securityMethod: schema.user.securityMethod,
       })
       .from(schema.user)
       .where(eq(schema.user.id, userId))

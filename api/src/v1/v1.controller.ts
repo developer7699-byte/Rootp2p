@@ -14,6 +14,7 @@ import { Throttle } from '@nestjs/throttler';
 import { ok } from '../common/http';
 import { CurrentUser, type AuthUser } from '../auth/current-user';
 import { MfaService } from '../auth/v1/mfa.service';
+import { SecurityFactorService } from '../auth/v1/security-factor.service';
 import { SessionService } from '../auth/v1/session.service';
 import { MoneyGateGuard, RequiresMoneyGate } from '../auth/v1/money-gate.guard';
 import { AdminGuard, RequiresAdmin } from '../auth/v1/admin.guard';
@@ -26,9 +27,10 @@ import { V1AuthGuard } from './v1-auth.guard';
 import { V1Service } from './v1.service';
 import type { CapabilityKey } from '../capability/capability.types';
 import {
+  ChangeSecurityPreferenceDto,
+  ChangeSettingDto,
   ConfirmChangePasswordDto,
   DenyCapabilityDto,
-  ChangeSettingDto,
   EmailCodeDto,
  ForgotPasswordDto,
   GoogleSignInDto,
@@ -37,7 +39,9 @@ import {
   RefreshDto,
   RegisterV1Dto,
   ResetPasswordDto,
+  SetupPasscodeDto,
   VerifyChangePasswordOtpDto,
+  VerifySecurityChangeOtpDto,
 } from './v1.dto';
 
 /**
@@ -53,6 +57,7 @@ export class V1Controller {
   constructor(
     private readonly v1: V1Service,
     private readonly mfa: MfaService,
+    private readonly securityFactor: SecurityFactorService,
     private readonly sessions: SessionService,
     private readonly settings: PlatformSettingsService,
     private readonly adminRead: AdminReadService,
@@ -168,6 +173,70 @@ export class V1Controller {
   async confirmMfa(@CurrentUser() user: AuthUser, @Body() dto: MfaCodeDto) {
     await this.mfa.confirmEnrolment(user.sub, dto.code);
     return ok({ enrolled: true });
+  }
+
+  /** Current 2FA verification preference status. */
+  @Get('auth/security')
+  @UseGuards(V1AuthGuard)
+  async securityStatus(@CurrentUser() user: AuthUser) {
+    return ok(await this.securityFactor.getStatus(user.sub));
+  }
+
+  /** First-time setup (when no factor is configured yet): Email OTP. */
+  @Post('auth/security/setup/email-otp')
+  @Throttle(CREDENTIAL_LIMIT)
+  @UseGuards(V1AuthGuard)
+  async setupSecurityEmailOtp(@CurrentUser() user: AuthUser) {
+    return ok(await this.securityFactor.setupEmailOtp(user.sub));
+  }
+
+  /** First-time setup (when no factor is configured yet): 6-digit passcode. */
+  @Post('auth/security/setup/passcode')
+  @Throttle(CREDENTIAL_LIMIT)
+  @UseGuards(V1AuthGuard)
+  async setupSecurityPasscode(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: SetupPasscodeDto,
+  ) {
+    return ok(await this.securityFactor.setupPasscode(user.sub, dto.passcode));
+  }
+
+  /** Send an email OTP to verify a withdrawal or allowlist action (EMAIL_OTP mode). */
+  @Post('auth/security/action-otp')
+  @Throttle(CREDENTIAL_LIMIT)
+  @UseGuards(V1AuthGuard)
+  async requestSecurityActionOtp(@CurrentUser() user: AuthUser) {
+    return ok(await this.securityFactor.requestActionOtp(user.sub));
+  }
+
+  /** Settings → Security step 1: email OTP before changing verification preference. */
+  @Post('auth/security/change/request')
+  @Throttle(CREDENTIAL_LIMIT)
+  @UseGuards(V1AuthGuard)
+  async requestSecurityChangeOtp(@CurrentUser() user: AuthUser) {
+    return ok(await this.securityFactor.requestChangeOtp(user.sub));
+  }
+
+  /** Settings → Security step 2: verify email OTP and issue short-lived token. */
+  @Post('auth/security/change/verify-otp')
+  @Throttle(CREDENTIAL_LIMIT)
+  @UseGuards(V1AuthGuard)
+  async verifySecurityChangeOtp(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: VerifySecurityChangeOtpDto,
+  ) {
+    return ok(await this.securityFactor.verifyChangeOtp(user.sub, dto.code));
+  }
+
+  /** Settings → Security step 3: apply new verification preference. */
+  @Post('auth/security/change/confirm')
+  @Throttle(CREDENTIAL_LIMIT)
+  @UseGuards(V1AuthGuard)
+  async confirmSecurityPreference(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: ChangeSecurityPreferenceDto,
+  ) {
+    return ok(await this.securityFactor.changePreference(user.sub, dto));
   }
 
   /**

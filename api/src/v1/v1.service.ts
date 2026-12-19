@@ -769,6 +769,8 @@ export class V1Service {
         displayName: schema.user.displayName,
         emailVerifiedAt: schema.user.emailVerifiedAt,
         mfaEnrolledAt: schema.user.mfaEnrolledAt,
+        securityMethod: schema.user.securityMethod,
+        passcodeHash: schema.user.passcodeHash,
       })
       .from(schema.user)
       .where(eq(schema.user.id, userId))
@@ -780,11 +782,23 @@ export class V1Service {
       .innerJoin(schema.role, eq(schema.role.id, schema.userRole.roleId))
       .where(eq(schema.userRole.userId, userId));
 
+    const effectiveMethod =
+      row?.securityMethod ?? (row?.mfaEnrolledAt ? 'TOTP' : null);
+
     return {
-      ...row,
+      id: row?.id,
+      email: row?.email,
+      displayName: row?.displayName,
+      emailVerifiedAt: row?.emailVerifiedAt,
+      mfaEnrolledAt: row?.mfaEnrolledAt,
+      securityMethod: effectiveMethod,
+      securityConfigured: Boolean(effectiveMethod),
+      passcodeSet: Boolean(row?.passcodeHash),
       emailVerified: Boolean(row?.emailVerifiedAt),
-      // PRD §9.1: this is what decides whether money can move.
-      canMoveMoney: Boolean(row?.emailVerifiedAt && row?.mfaEnrolledAt),
+      // Deferred 2FA (Q2): verified email unlocks browsing, buy, and deposit;
+      // Sell/Withdraw/Allowlist additionally require a configured factor.
+      canMoveMoney: Boolean(row?.emailVerifiedAt),
+      canSellOrWithdraw: Boolean(row?.emailVerifiedAt && effectiveMethod),
       // What the web shell routes on (PRD §9.2).
       roles: roles.map((r) => r.name).sort(),
       capabilities: [...(await this.capabilities.effective(userId))].sort(),

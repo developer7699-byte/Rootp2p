@@ -11,9 +11,15 @@ import { ThemeToggle } from '@/components/brand/ThemeToggle'
 import { Button } from '@/components/ui/button'
 import { Input, OtpPinInput, PasswordInput } from '@/components/ui/input'
 import { ApiError } from '@/lib/api'
-import { useAuth, homeFor, type OtpMode } from '@/lib/auth'
+import { useAuth, admits, homeFor, STAFF_ROLES, type OtpMode } from '@/lib/auth'
+import { openDesk } from '@/features/merchant/merchant-orders-adapter'
 import { GoogleSignInButton } from './GoogleSignInButton'
-import { startMerchantOnboarding } from './merchant-onboarding'
+import {
+  clearMerchantOnboarding,
+  queueMerchantKycModal,
+  readMerchantOnboarding,
+  startMerchantOnboarding,
+} from './merchant-onboarding'
 
 
 export function AuthLayout({
@@ -516,14 +522,13 @@ export function BecomeMerchantPage() {
   return (
     <AuthLayout
       title="Become a merchant"
-      subtitle="Set up your OTC desk in 3 quick steps: details, email OTP, and authenticator."
+      subtitle="Set up your OTC desk in 2 quick steps: details and email OTP."
     >
       {/* Step indicator */}
       <div className="mb-4 flex items-center justify-center gap-1.5 text-[10px] font-bold">
         {[
           { step: '1', label: 'Details', active: true },
           { step: '2', label: 'Email OTP', active: false },
-          { step: '3', label: 'TOTP', active: false },
         ].map(({ step, label, active }, idx) => (
           <div key={step} className="flex items-center gap-1.5">
             {idx > 0 && <span className="w-4 h-px bg-slate-200 dark:bg-slate-700" />}
@@ -1085,7 +1090,7 @@ export function ForgotPasswordPage() {
 }
 
 export function VerifyOtpPage() {
-  const { verifyLogin, verifyRegister, resetPassword } = useAuth()
+  const { verifyLogin, verifyRegister, resetPassword, refreshUser } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const otpState =
@@ -1132,15 +1137,33 @@ export function VerifyOtpPage() {
               mode === 'register'
                 ? await verifyRegister(email, code)
                 : await verifyLogin(email, code)
-            // The money gate: until an authenticator is enrolled, send the
-            // user to enrol rather than into the app (PRD §9.1).
-            if (!me.mfaEnrolledAt && otpState?.merchantOnboarding) {
-              navigate('/enrol', {
-                state: { merchantOnboarding: true, deskName: otpState.deskName },
-              })
-            } else {
-              navigate(me.mfaEnrolledAt ? homeFor(me) : '/enrol')
+            // Only admins (SUPPORT / SUPER_ADMIN) require TOTP immediately at
+            // sign-in (PRD §9.4). Customers and merchants skip TOTP during
+            // onboarding and set up a 2FA factor when selling/withdrawing.
+            if (!me.mfaEnrolledAt && admits(me, STAFF_ROLES)) {
+              navigate('/enrol')
+              return
             }
+            const pendingMerchant = readMerchantOnboarding()
+            if (pendingMerchant || otpState?.merchantOnboarding) {
+              const deskName = (
+                pendingMerchant?.deskName ||
+                otpState?.deskName ||
+                (me.displayName ? `${me.displayName}'s Desk` : 'Merchant Desk')
+              ).slice(0, 80)
+              try {
+                await openDesk(deskName)
+              } catch (deskErr) {
+                const msg = deskErr instanceof Error ? deskErr.message : ''
+                if (!/already has a merchant desk|409/i.test(msg)) throw deskErr
+              }
+              const updatedMe = await refreshUser()
+              clearMerchantOnboarding()
+              queueMerchantKycModal()
+              navigate(homeFor(updatedMe), { replace: true })
+              return
+            }
+            navigate(homeFor(me))
           } catch (err) {
             setMessage(err instanceof Error ? err.message : 'Verification failed')
           } finally {

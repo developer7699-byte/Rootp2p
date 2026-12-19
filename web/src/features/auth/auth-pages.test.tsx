@@ -117,7 +117,7 @@ it('verify success navigates by role to the customer dashboard', async () => {
   )
 })
 
-it('verify routes a non-enrolled user to /enrol', async () => {
+it('verify routes an unenrolled customer to /customer/dashboard (deferred 2FA)', async () => {
   mockLocation = { state: { email: 'e@x.io', mode: 'login' } }
   mockApi.mockImplementation(async (path: string) => {
     if (path === '/auth/login/verify')
@@ -128,6 +128,29 @@ it('verify routes a non-enrolled user to /enrol', async () => {
         email: 'e@x.io',
         displayName: 'E',
         roles: ['CUSTOMER'],
+        status: 'ACTIVE',
+        mfaEnrolledAt: null,
+      } as never
+    return {} as never
+  })
+  const u = userEvent.setup()
+  const { container } = wrap(<VerifyOtpPage />)
+  await typeOtp(u, '123456')
+  fireEvent.submit(container.querySelector('form')!)
+  await waitFor(() => expect(navigateSpy).toHaveBeenCalledWith('/customer/dashboard'))
+})
+
+it('verify routes an unenrolled admin to /enrol (PRD §9.4)', async () => {
+  mockLocation = { state: { email: 'admin@x.io', mode: 'login' } }
+  mockApi.mockImplementation(async (path: string) => {
+    if (path === '/auth/login/verify')
+      return { accessToken: 'a', refreshToken: 'r' } as never
+    if (path === '/auth/me')
+      return {
+        id: 'a1',
+        email: 'admin@x.io',
+        displayName: 'Admin',
+        roles: ['SUPER_ADMIN'],
         status: 'ACTIVE',
         mfaEnrolledAt: null,
       } as never

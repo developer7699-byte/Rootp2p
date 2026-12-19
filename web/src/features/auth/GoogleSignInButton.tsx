@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { api } from '@/lib/api'
-import { useAuth, homeFor } from '@/lib/auth'
+import { useAuth, admits, homeFor, STAFF_ROLES } from '@/lib/auth'
 
 /**
  * Google sign-in (questions round oauth1).
@@ -101,9 +101,12 @@ export function GoogleSignInButton({
             void (async () => {
               try {
                 const me = await signIn.current(credential)
-                // Same landing as an email sign-in: the authenticator is the
-                // money gate, so an unenrolled account goes there first.
-                navigate(me.mfaEnrolledAt ? homeFor(me) : '/enrol', { replace: true })
+                // Only admins require TOTP immediately at sign-in (PRD §9.4).
+                // Customers and merchants go straight to their home surface.
+                navigate(
+                  !me.mfaEnrolledAt && admits(me, STAFF_ROLES) ? '/enrol' : homeFor(me),
+                  { replace: true },
+                )
               } catch (e) {
                 report.current?.(e instanceof Error ? e.message : 'Google sign in failed')
               }

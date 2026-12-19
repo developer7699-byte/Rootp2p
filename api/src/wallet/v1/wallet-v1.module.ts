@@ -1,7 +1,10 @@
 import { Module } from '@nestjs/common';
 import { AuditModule } from '../../audit/audit.module';
 import { AuditService } from '../../audit/audit.service';
+import { EmailOtpService } from '../../auth/v1/email-otp.service';
 import { MfaService } from '../../auth/v1/mfa.service';
+import { SecurityFactorService } from '../../auth/v1/security-factor.service';
+import { V1Module } from '../../v1/v1.module';
 import { CapabilityModule } from '../../capability/capability.module';
 import { CapabilityService } from '../../capability/capability.service';
 import { resolveNetwork } from '../../chain/chain.config';
@@ -29,12 +32,14 @@ import { DisplayIdModule } from '../../common/display-id.module';
  * inject an interface, so the wiring names the implementation here, once.
  */
 @Module({
-  imports: [DisplayIdModule, 
+  imports: [
+    DisplayIdModule,
     LedgerModule,
     CapabilityModule,
     AuditModule,
     SettingsModule,
     RateModule,
+    V1Module,
   ],
   controllers: [WalletV1Controller, AdminWithdrawalController],
   providers: [
@@ -49,6 +54,15 @@ import { DisplayIdModule } from '../../common/display-id.module';
       inject: [DbService],
     },
     {
+      provide: SecurityFactorService,
+      useFactory: (
+        db: DbService,
+        mfa: MfaService,
+        emailOtp: EmailOtpService,
+      ) => new SecurityFactorService(db.db, mfa, emailOtp),
+      inject: [DbService, MfaService, EmailOtpService],
+    },
+    {
       provide: ActivityService,
       useFactory: (db: DbService) => new ActivityService(db.db),
       inject: [DbService],
@@ -57,21 +71,21 @@ import { DisplayIdModule } from '../../common/display-id.module';
       provide: AllowlistService,
       useFactory: (
         db: DbService,
-        mfa: MfaService,
+        securityFactor: SecurityFactorService,
         audit: AuditService,
         settings: PlatformSettingsService,
         chain: ChainServices | null,
       ) =>
         new AllowlistService(
           db.db,
-          mfa,
+          securityFactor,
           audit,
           settings,
           chain?.networkCode ?? resolveNetwork().networkCode,
         ),
       inject: [
         DbService,
-        MfaService,
+        SecurityFactorService,
         AuditService,
         PlatformSettingsService,
         CHAIN_SERVICES,
@@ -82,7 +96,7 @@ import { DisplayIdModule } from '../../common/display-id.module';
       useFactory: (
         db: DbService,
         allowlist: AllowlistService,
-        mfa: MfaService,
+        securityFactor: SecurityFactorService,
         capabilities: CapabilityService,
         posting: PostingService,
         accounts: AccountService,
@@ -92,7 +106,7 @@ import { DisplayIdModule } from '../../common/display-id.module';
         new WithdrawalService(
           db.db,
           allowlist,
-          mfa,
+          securityFactor,
           capabilities,
           posting,
           accounts,
@@ -102,7 +116,7 @@ import { DisplayIdModule } from '../../common/display-id.module';
       inject: [
         DbService,
         AllowlistService,
-        MfaService,
+        SecurityFactorService,
         CapabilityService,
         PostingService,
         AccountService,

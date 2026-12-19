@@ -110,10 +110,12 @@ function RequireAuth({ roles }: { roles?: string[] }) {
   // A signed-in user on the wrong surface goes to their own home, not the
   // marketing page — being refused should still say where they belong.
   if (roles && !admits(user, roles)) return <Navigate to={homeFor(user)} replace />
-  // The money gate (PRD §9.1): no app surface until an authenticator is
-  // enrolled. Enforced here so a reload or deep link can't slip past the
-  // post-OTP redirect.
-  if (!user.mfaEnrolledAt) return <Navigate to="/enrol" replace />
+  // Admins (SUPPORT / SUPER_ADMIN) still require TOTP enrolment (PRD §9.4).
+  // Customers and merchants skip TOTP at onboarding and configure a 2FA
+  // factor when they visit Sell or Withdraw (or from Settings → Security).
+  if (!user.mfaEnrolledAt && admits(user, STAFF_ROLES)) {
+    return <Navigate to="/enrol" replace />
+  }
   return <Outlet />
 }
 
@@ -208,7 +210,7 @@ export function AppRoutes() {
           <Route path="rewards" element={<AccountLive title="Rewards" section="rewards" />} />
           <Route path="profile" element={<CustomerProfilePage />} />
           <Route path="settings" element={<AccountLive title="Settings" section="settings" />} />
-          <Route path="security" element={<AccountLive title="Security" section="security" />} />
+          <Route path="security" element={<CustomerProfilePage initialTab="security" />} />
           <Route path="sessions" element={<AccountLive title="Sessions" section="sessions" />} />
           <Route path="verification" element={<AccountLive title="Verification" section="verification" />} />
         </Route>

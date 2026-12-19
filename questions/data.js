@@ -3881,3 +3881,89 @@ answer("cf-spa-routing-1", {
   Q1: [2, "i upload. the build in the cloudflare"],
   Q2: [0, "i dont know"]
 });
+
+round({
+  id: '2fa-deferred-r1',
+  title: 'Deferred 2FA setup (Sell / Withdraw popup & Security tab)',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'Which roles skip TOTP during first-time onboarding?',
+      ctx: 'Today RequireAuth (App.tsx:116), VerifyOtpPage, and GoogleSignInButton redirect every unenrolled user to /enrol. Admins have PRD §9.4 mandatory TOTP, and merchant signup currently runs openDesk() right after /enrol.',
+      o: [
+        'Customers skip; Merchants & Admins keep TOTP at onboarding',
+        'Customers & Merchants skip; Admins keep TOTP mandatory',
+        'Everyone skips at onboarding (including Admins)',
+      ],
+      r: 0,
+      why: 'Matches PRD §9.4 for admins and keeps the existing 3-step merchant desk activation intact while removing friction for all customers.',
+    },
+    {
+      id: 'Q2',
+      t: 'How should the backend MoneyGateGuard treat the new 2FA options?',
+      ctx: 'Today MoneyGateGuard and hd-wallet.service.ts return 403 on /v1/wallet/*, /v1/p2p/*, deposit address, gift cards, and recharge whenever mfaEnrolledAt is null.',
+      o: [
+        'Allow browsing, buy, and deposit with verified email; gate Sell/Withdraw/Allowlist on any configured factor (EMAIL_OTP, TOTP, or PASSCODE)',
+        'Replace mfaEnrolledAt with "any configured factor (EMAIL_OTP, TOTP, or PASSCODE)" on MoneyGateGuard for all money routes',
+        'Keep MoneyGateGuard requiring TOTP only (UI-only change)',
+      ],
+      r: 0,
+      why: 'If customers skip 2FA at onboarding, they must be able to view their dashboard, wallet, and buy/deposit without 403 errors — while sensitive outflows (sell, withdraw, allowlist) strictly require a configured factor server-side.',
+    },
+    {
+      id: 'Q3',
+      t: 'What format should the Passcode option use?',
+      ctx: 'The codebase has no passcode column today. We would store a bcrypt hash on the user table with a failed-attempt lockout (same pattern as login/OTP).',
+      o: [
+        '6-digit numeric PIN (bcrypt-hashed, lockout after 5 wrong tries)',
+        '4-digit numeric PIN (bcrypt-hashed, lockout after 5 wrong tries)',
+        '6-digit PIN + required confirm step during setup',
+      ],
+      r: 0,
+      why: 'Matches the existing 6-digit OtpPinInput UI component and gives 100x stronger entropy than 4 digits. We will include a confirm step during setup either way.',
+    },
+    {
+      id: 'Q4',
+      t: 'Should the risk banner popup on Sell & Withdrawal be dismissible?',
+      ctx: 'When an unconfigured user lands on /customer/sell or /customer/wallet/withdraw, the risk popup appears.',
+      o: [
+        'Dismissible with "Later" (shows a compact inline warning banner and re-opens popup on next visit or submit)',
+        'Hard blocking modal with only the 3 setup options and a "Go Back" button',
+      ],
+      r: 0,
+      why: 'Users can still inspect rates and balances on the page, feel reminded by the persistent inline banner, and cannot actually submit sell/withdraw until a factor is configured.',
+    },
+    {
+      id: 'Q5',
+      t: 'Should Sell confirmation also ask for the chosen 2FA factor, or only Withdraw & Allowlist?',
+      ctx: 'Today Withdraw and Allowlist already verify a 6-digit TOTP code on the backend; P2P Sell order confirm does not ask for a 2FA code.',
+      o: [
+        'Require chosen factor (OTP / TOTP / Passcode) on Withdraw, Allowlist, AND Sell confirm',
+        'Require chosen factor on Withdraw & Allowlist; Sell only requires having a factor configured',
+      ],
+      r: 1,
+      why: 'Withdraw and Allowlist already have the code input and server verification ready; adding a fresh factor step on Sell is cleaner if kept minimal unless you want per-sell verification.',
+    },
+    {
+      id: 'Q6',
+      t: 'Where should the Security preference setting appear?',
+      ctx: 'Your screenshots show User Center → Security tab (CustomerProfilePage.tsx). There is also a legacy /customer/security route (AccountLive in ops-pages.tsx).',
+      o: [
+        'Update User Center → Security tab (matching screenshot) and wire /customer/security to the same Security component / tab',
+        'Update User Center → Security tab only',
+      ],
+      r: 0,
+      why: 'Both entry points stay consistent and real instead of leaving /customer/security showing an outdated TOTP-only card.',
+    },
+  ],
+});
+
+answer('2fa-deferred-r1', {
+  Q1: [1, ''],
+  Q2: [0, ''],
+  Q3: [0, ''],
+  Q4: [1, ''],
+  Q5: [1, 'both screen when user tap/slide sell/withdrawl button if not configured show the plain simple user intitutive banner so user select an option and complete that configration and proceed.'],
+  Q6: [0, ''],
+});

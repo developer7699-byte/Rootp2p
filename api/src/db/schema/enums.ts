@@ -61,6 +61,14 @@ export const otpPurpose = pgEnum('otp_purpose', [
   'LOGIN',
   'RESET_PASSWORD',
   'ADMIN_2FA',
+  'SECURITY_CHANGE',
+  'ACTION_2FA',
+]);
+
+export const securityMethod = pgEnum('security_method', [
+  'EMAIL_OTP',
+  'TOTP',
+  'PASSCODE',
 ]);
 
 export const ledgerDirection = pgEnum('ledger_direction', ['DEBIT', 'CREDIT']);

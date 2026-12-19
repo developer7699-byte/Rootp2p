@@ -11,6 +11,7 @@ import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { AuditService } from '../../audit/audit.service';
 import { MfaService } from '../../auth/v1/mfa.service';
+import type { SecurityFactorService } from '../../auth/v1/security-factor.service';
 import { CapabilityService } from '../../capability/capability.service';
 import { AccountService, DRIZZLE } from '../../ledger/account.service';
 import { BalanceService } from '../../ledger/balance.service';
@@ -50,7 +51,7 @@ export class WithdrawalService {
   constructor(
     @Inject(DRIZZLE) private readonly db: Db,
     private readonly allowlist: AllowlistService,
-    private readonly mfa: MfaService,
+    private readonly mfa: MfaService | SecurityFactorService,
     private readonly capabilities: CapabilityService,
     private readonly posting: PostingService,
     private readonly accounts: AccountService,
@@ -134,7 +135,11 @@ export class WithdrawalService {
     }
 
     // Last, because it is the only check that consumes something.
-    await this.mfa.verify(userId, otpCode, now);
+    if ('verifyAction' in this.mfa) {
+      await this.mfa.verifyAction(userId, otpCode, now);
+    } else {
+      await this.mfa.verify(userId, otpCode, now);
+    }
 
     const threshold = usdt(
       await this.settings.money('withdrawal.autoApproveUsdt'),

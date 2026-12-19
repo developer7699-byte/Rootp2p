@@ -529,16 +529,19 @@ export function MobileSimulatorLayout({
             ref={contentRef}
             onScroll={handleScroll}
             className={cn(
-              'block flex-1 overflow-y-auto overflow-x-clip overscroll-y-contain min-h-0 w-full min-w-0 no-scrollbar p-3.5 sm:p-4 space-y-3.5 bg-white dark:bg-[#0b1020] relative',
+              'flex-1 overflow-y-auto overflow-x-clip overscroll-y-contain min-h-0 w-full min-w-0 no-scrollbar p-3.5 sm:p-4 space-y-3.5 bg-white dark:bg-[#0b1020] relative',
               location.pathname.includes('/buy') ||
                 location.pathname.includes('/sell') ||
-                location.pathname.includes('/pay/scan') ||
-                location.pathname.includes('/deposit')
-                ? 'pb-6 pt-4'
-                : location.pathname.includes('/profile') ||
-                  location.pathname.includes('/gift-cards')
-                  ? 'pb-8 pt-3'
-                  : 'pb-8 pt-2.5'
+                location.pathname.includes('/convert') ||
+                location.pathname.includes('/wallet/send')
+                ? 'flex flex-col pb-0 pt-4'
+                : location.pathname.includes('/pay/scan') ||
+                  location.pathname.includes('/deposit')
+                  ? 'block pb-6 pt-4'
+                  : location.pathname.includes('/profile') ||
+                    location.pathname.includes('/gift-cards')
+                    ? 'block pb-8 pt-3'
+                    : 'block pb-8 pt-2.5'
             )}
           >
             <Outlet />

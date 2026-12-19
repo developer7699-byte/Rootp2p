@@ -25,7 +25,13 @@ type Db = NodePgDatabase<typeof schema>;
 const MAX_ATTEMPTS = 5;
 const TTL_MINUTES = 10;
 
-export type OtpPurpose = 'REGISTER' | 'LOGIN' | 'RESET_PASSWORD' | 'ADMIN_2FA';
+export type OtpPurpose =
+  | 'REGISTER'
+  | 'LOGIN'
+  | 'RESET_PASSWORD'
+  | 'ADMIN_2FA'
+  | 'SECURITY_CHANGE'
+  | 'ACTION_2FA';
 
 /** How long a spent challenge is kept as evidence before it is purged. */
 export const RETENTION_DAYS = 30;

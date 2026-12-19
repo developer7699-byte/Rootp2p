@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { Link, useParams, useNavigate } from 'react-router-dom'
 import {
   fetchWallet,
@@ -46,8 +46,14 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
+import {
+  AuthContext,
+  effectiveSecurityMethod,
+  hasSecurityFactor,
+} from '@/lib/auth'
 import { cn, inr, usdt } from '@/lib/utils'
 import { SwipeActionButton } from '@/components/ui/SwipeActionButton'
+import { SecuritySetupModal } from './components/SecuritySetupModal'
 
 export type WalletSnap = {
   simulated: boolean
@@ -58,6 +64,9 @@ export type WalletSnap = {
   addresses: { id: string; network: string; address: string; isDefault: boolean }[]
   activity: { id: string; type: string; status: string; amount: string; assetSymbol: string; createdAt: string }[]
 }
+
+const STICKY_SLIDER_FOOTER =
+  'sticky bottom-0 mt-auto z-20 -mx-3.5 sm:-mx-4 px-3.5 sm:px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] bg-white/95 dark:bg-[#0b1020]/95 backdrop-blur-md border-t border-slate-100/80 dark:border-slate-800/80 space-y-2.5'
 
 function useWallet() {
   return useQuery({
@@ -236,7 +245,7 @@ function Outbound({ kind }: { kind: 'SEND' | 'WITHDRAW' }) {
   const quickAmounts = ['25', '50', '100']
 
   return (
-    <div className="flex-1 flex flex-col gap-3.5 max-w-lg mx-auto w-full min-w-0">
+    <div className="flex-1 min-h-full flex flex-col gap-3.5 max-w-lg mx-auto w-full min-w-0">
       {/* Top Header */}
       <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -377,7 +386,7 @@ function Outbound({ kind }: { kind: 'SEND' | 'WITHDRAW' }) {
           )}
 
           {/* Bottom Summary + Bybit Slide to Send */}
-          <div className="mt-auto pt-2 space-y-2.5">
+          <div className={STICKY_SLIDER_FOOTER}>
             <div className="p-3 rounded-2xl bg-[#fffaf0] dark:bg-[#171624] border border-[#f7a83b]/30 flex items-center justify-between text-[11px]">
               <span className="text-slate-600 dark:text-slate-300 font-semibold">
                 BEP-20 Network · Escrow Ledger
@@ -435,9 +444,42 @@ export function SendFlow() {
 }
 
 export function WithdrawFlow() {
+  const navigate = useNavigate()
+  const auth = useContext(AuthContext)
+  const activeMethod = effectiveSecurityMethod(auth?.user) ?? 'TOTP'
+  const needsSetup = Boolean(auth?.user && !hasSecurityFactor(auth.user))
+  const [forceSetupModal, setForceSetupModal] = useState(false)
+  const [otpSending, setOtpSending] = useState(false)
+  const [otpSentMsg, setOtpSentMsg] = useState('')
+  const [otpError, setOtpError] = useState('')
+
   const addr = useQuery({ queryKey: ['address'], queryFn: () => fetchAddress(), retry: false })
   const wallet = useQuery({ queryKey: ['wallet'], queryFn: () => fetchWallet(), retry: false })
   const [adding, setAdding] = useState(false)
+
+  const handleSendActionOtp = async () => {
+    if (!auth?.requestActionOtp) return
+    setOtpSending(true)
+    setOtpError('')
+    setOtpSentMsg('')
+    try {
+      await auth.requestActionOtp()
+      setOtpSentMsg('6-digit OTP sent to your email.')
+    } catch (err) {
+      setOtpError(err instanceof Error ? err.message : 'Could not send OTP.')
+    } finally {
+      setOtpSending(false)
+    }
+  }
+
+  const codePlaceholder =
+    activeMethod === 'EMAIL_OTP'
+      ? '6-digit email OTP'
+      : activeMethod === 'PASSCODE'
+        ? '6-digit passcode'
+        : '6-digit authenticator code'
+
+  const codeInputType = activeMethod === 'PASSCODE' ? 'password' : 'text'
 
   // The allowlist, the idempotency key's lifecycle and both mutations live in
   // the hook, shared with the merchant's modal. Only this page's markup is
@@ -596,6 +638,10 @@ export function WithdrawFlow() {
         <form
           onSubmit={(ev) => {
             ev.preventDefault()
+            if (needsSetup) {
+              setForceSetupModal(true)
+              return
+            }
             submitWithdraw()
           }}
           className="space-y-2.5"
@@ -631,17 +677,41 @@ export function WithdrawFlow() {
               {amountError}
             </p>
           )}
-          <input
-            type="text"
-            inputMode="numeric"
-            maxLength={6}
-            value={wCode}
-            onChange={(ev) => setWCode(ev.target.value.replace(/\D/g, ''))}
-            placeholder="6-digit authenticator code"
-            aria-label="Code to authorize withdrawal"
-            autoComplete="one-time-code"
-            className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-mono font-bold tracking-widest focus:outline-none"
-          />
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <input
+                type={codeInputType}
+                inputMode="numeric"
+                maxLength={6}
+                value={wCode}
+                onChange={(ev) => setWCode(ev.target.value.replace(/\D/g, ''))}
+                placeholder={codePlaceholder}
+                aria-label="Code to authorize withdrawal"
+                autoComplete="one-time-code"
+                className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-mono font-bold tracking-widest focus:outline-none"
+              />
+              {activeMethod === 'EMAIL_OTP' && (
+                <button
+                  type="button"
+                  disabled={otpSending}
+                  onClick={() => void handleSendActionOtp()}
+                  className="shrink-0 px-3 py-2.5 rounded-xl bg-[#f7a83b] hover:bg-[#f59e26] disabled:opacity-50 text-slate-950 font-black text-[11px] cursor-pointer"
+                >
+                  {otpSending ? 'Sending…' : otpSentMsg ? 'Resend' : 'Send OTP'}
+                </button>
+              )}
+            </div>
+            {otpSentMsg && activeMethod === 'EMAIL_OTP' && (
+              <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                {otpSentMsg}
+              </p>
+            )}
+            {otpError && activeMethod === 'EMAIL_OTP' && (
+              <p role="alert" className="text-[11px] font-semibold text-rose-500">
+                {otpError}
+              </p>
+            )}
+          </div>
           {withdraw.isError && (
             <p className="text-xs text-rose-500 font-bold">{(withdraw.error as Error).message}</p>
           )}
@@ -668,6 +738,10 @@ export function WithdrawFlow() {
           <form
             onSubmit={(ev) => {
               ev.preventDefault()
+              if (needsSetup) {
+                setForceSetupModal(true)
+                return
+              }
               if (canSave) add.mutate()
             }}
             className="space-y-2.5"
@@ -691,17 +765,29 @@ export function WithdrawFlow() {
               aria-label="Label"
               className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-bold focus:outline-none"
             />
-            <input
-              type="text"
-              inputMode="numeric"
-              maxLength={6}
-              value={code}
-              onChange={(ev) => setCode(ev.target.value.replace(/\D/g, ''))}
-              placeholder="6-digit authenticator code"
-              aria-label="Authenticator code"
-              autoComplete="one-time-code"
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-mono font-bold tracking-widest focus:outline-none"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                type={codeInputType}
+                inputMode="numeric"
+                maxLength={6}
+                value={code}
+                onChange={(ev) => setCode(ev.target.value.replace(/\D/g, ''))}
+                placeholder={codePlaceholder}
+                aria-label="Authenticator code"
+                autoComplete="one-time-code"
+                className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-mono font-bold tracking-widest focus:outline-none"
+              />
+              {activeMethod === 'EMAIL_OTP' && (
+                <button
+                  type="button"
+                  disabled={otpSending}
+                  onClick={() => void handleSendActionOtp()}
+                  className="shrink-0 px-3 py-2.5 rounded-xl bg-[#f7a83b] hover:bg-[#f59e26] disabled:opacity-50 text-slate-950 font-black text-[11px] cursor-pointer"
+                >
+                  {otpSending ? 'Sending…' : otpSentMsg ? 'Resend' : 'Send OTP'}
+                </button>
+              )}
+            </div>
             {add.isError && (
               <p className="text-xs text-rose-500 font-bold">{(add.error as Error).message}</p>
             )}
@@ -722,6 +808,16 @@ export function WithdrawFlow() {
           </form>
         )}
       </div>
+
+      {auth?.user && (
+        <SecuritySetupModal
+          open={needsSetup || forceSetupModal}
+          mode="setup"
+          actionLabel="withdraw USDT"
+          onClose={() => navigate('/customer/wallet')}
+          onComplete={() => setForceSetupModal(false)}
+        />
+      )}
     </div>
   )
 }
@@ -864,6 +960,11 @@ export function ConvertFlow() {
 function QuoteScreen({ side }: { side: 'BUY' | 'SELL' | 'CONVERT' }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const auth = useContext(AuthContext)
+  const needsSellSetup = Boolean(
+    side === 'SELL' && auth?.user && !hasSecurityFactor(auth.user),
+  )
+  const [forceSellSetupModal, setForceSellSetupModal] = useState(false)
   const [step, setStep] = useState<'AMOUNT' | 'BANK' | 'CONFIRM'>(side === 'CONVERT' ? 'BANK' : 'AMOUNT')
   const [amount, setAmount] = useState('')
   const [hasPaymentMethod, setHasPaymentMethod] = useState(false)
@@ -966,6 +1067,10 @@ function QuoteScreen({ side }: { side: 'BUY' | 'SELL' | 'CONVERT' }) {
   }
 
   const handleConfirmBuy = () => {
+    if (needsSellSetup) {
+      setForceSellSetupModal(true)
+      return
+    }
     if (!quote || confirm.isPending) return
     confirm.mutate(quote)
   }
@@ -974,7 +1079,7 @@ function QuoteScreen({ side }: { side: 'BUY' | 'SELL' | 'CONVERT' }) {
   const pageTitle = side === 'BUY' ? 'Buy USDT' : isManagePayments ? 'Manage Payments' : side === 'SELL' ? 'Sell USDT' : 'Convert'
 
   return (
-    <div className="max-w-lg mx-auto w-full flex-1 flex flex-col gap-3.5 overflow-x-hidden min-w-0">
+    <div className="max-w-lg mx-auto w-full flex-1 min-h-full flex flex-col gap-3.5 overflow-x-clip min-w-0">
       {/* Top Header Bar with Back Arrow */}
       <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -1171,7 +1276,7 @@ function QuoteScreen({ side }: { side: 'BUY' | 'SELL' | 'CONVERT' }) {
               </div>
 
               {/* Escrow Guarantee Note + Bottom-Docked Primary CTA */}
-              <div className="mt-auto pt-3 space-y-2.5">
+              <div className={STICKY_SLIDER_FOOTER}>
                 <div className="p-3 rounded-2xl bg-[#fffaf0] dark:bg-[#171624] border border-[#f7a83b]/30 flex items-center justify-between text-[11px]">
                   <span className="text-slate-600 dark:text-slate-300 font-semibold">
                     {side === 'SELL' ? 'Direct INR Payout via Verified Desk' : '0% Platform Fee · Direct UPI'}
@@ -1266,7 +1371,7 @@ function QuoteScreen({ side }: { side: 'BUY' | 'SELL' | 'CONVERT' }) {
                 )}
               </div>
 
-              <div className="mt-auto pt-3">
+              <div className={STICKY_SLIDER_FOOTER}>
                 <SwipeActionButton
                   label="Slide to Review Order"
                   disabledLabel="Select bank account first"
@@ -1332,7 +1437,7 @@ function QuoteScreen({ side }: { side: 'BUY' | 'SELL' | 'CONVERT' }) {
                 </p>
               </div>
 
-              <div className="mt-auto pt-3">
+              <div className={STICKY_SLIDER_FOOTER}>
                 <SwipeActionButton
                   label={side === 'SELL' ? 'Slide to Confirm Sell' : 'Slide to Confirm Buy'}
                   disabledLabel="Fetching live quote..."
@@ -1643,6 +1748,16 @@ function QuoteScreen({ side }: { side: 'BUY' | 'SELL' | 'CONVERT' }) {
             )}
           </div>
         </div>
+      )}
+
+      {side === 'SELL' && auth?.user && (
+        <SecuritySetupModal
+          open={needsSellSetup || forceSellSetupModal}
+          mode="setup"
+          actionLabel="sell USDT"
+          onClose={() => navigate('/customer/dashboard')}
+          onComplete={() => setForceSellSetupModal(false)}
+        />
       )}
     </div>
   )

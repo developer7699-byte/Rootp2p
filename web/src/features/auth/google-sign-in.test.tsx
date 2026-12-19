@@ -85,7 +85,7 @@ it('initializes Google with the client id the API serves', async () => {
   expect(await screen.findByText(/or continue with email/i)).toBeTruthy()
 })
 
-it('sends an unenrolled account to the authenticator, not the dashboard', async () => {
+it('sends an unenrolled customer to the dashboard (deferred 2FA)', async () => {
   mockApi.mockResolvedValue({ configured: true, clientId: 'abc' } as never)
   signInWithGoogle.mockResolvedValue({
     id: 'u1',
@@ -101,7 +101,26 @@ it('sends an unenrolled account to the authenticator, not the dashboard', async 
   credentialCallback!({ credential: 'id-token-from-google' })
 
   await waitFor(() => expect(signInWithGoogle).toHaveBeenCalledWith('id-token-from-google'))
-  // PRD §9.1: the authenticator is the money gate, Google or not.
+  // Deferred 2FA (Q1): customers skip TOTP at onboarding.
+  expect(navigate).toHaveBeenCalledWith('/customer/dashboard', { replace: true })
+})
+
+it('sends an unenrolled admin to /enrol (PRD §9.4)', async () => {
+  mockApi.mockResolvedValue({ configured: true, clientId: 'abc' } as never)
+  signInWithGoogle.mockResolvedValue({
+    id: 'a1',
+    email: 'admin@x.io',
+    displayName: 'Admin',
+    roles: ['SUPER_ADMIN'],
+    status: 'ACTIVE',
+    mfaEnrolledAt: null,
+  } satisfies SessionUser)
+
+  renderButton()
+  await waitFor(() => expect(credentialCallback).toBeDefined())
+  credentialCallback!({ credential: 'id-token-admin' })
+
+  await waitFor(() => expect(signInWithGoogle).toHaveBeenCalledWith('id-token-admin'))
   expect(navigate).toHaveBeenCalledWith('/enrol', { replace: true })
 })
 

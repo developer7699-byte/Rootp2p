@@ -128,11 +128,6 @@ export class HdWalletService {
         'Verify your email address before receiving a deposit address.',
       );
     }
-    if (!row.mfaEnrolledAt) {
-      throw new ForbiddenException(
-        'Set up your authenticator app before receiving a deposit address.',
-      );
-    }
   }
 
   private async networkId(): Promise<string> {

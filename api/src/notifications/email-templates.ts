@@ -16,7 +16,9 @@ export type OtpEmailPurpose =
   | 'REGISTER'
   | 'LOGIN'
   | 'RESET_PASSWORD'
-  | 'ADMIN_2FA';
+  | 'ADMIN_2FA'
+  | 'SECURITY_CHANGE'
+  | 'ACTION_2FA';
 
 export type NotificationEventType =
   | 'DEPOSIT'
@@ -94,6 +96,8 @@ export const EMAIL_EVENT_CATALOG = [
   'OTP:LOGIN',
   'OTP:RESET_PASSWORD',
   'OTP:ADMIN_2FA',
+  'OTP:SECURITY_CHANGE',
+  'OTP:ACTION_2FA',
   'DEPOSIT',
   'WITHDRAWAL',
   'SETTLEMENT',
@@ -165,6 +169,30 @@ const OTP_META: Record<
     badgeText: '#6d28d9',
     securityTip:
       'Admin authentication attempts are audit-logged. If you did not initiate this request, lock the staff account immediately.',
+  },
+  SECURITY_CHANGE: {
+    subject: (brand) => `Verify your ${brand} security preference change`,
+    badge: 'SECURITY CHANGE',
+    headline: 'Confirm verification method update',
+    intro: (brand) =>
+      `Enter the 6-digit code below to unlock changing your 2-factor verification method on ${brand}.`,
+    accentHex: '#f59e0b',
+    badgeBg: '#fef3c7',
+    badgeText: '#b45309',
+    securityTip:
+      'If you did not request to change your 2FA preference, do not share this code and review your active sessions right away.',
+  },
+  ACTION_2FA: {
+    subject: (brand) => `Your ${brand} withdrawal verification code`,
+    badge: 'TRANSACTION 2FA',
+    headline: 'Authorize your money action',
+    intro: (brand) =>
+      `Use the one-time code below to authorize your withdrawal or payout address change on ${brand}.`,
+    accentHex: '#0ea5e9',
+    badgeBg: '#e0f2fe',
+    badgeText: '#0369a1',
+    securityTip:
+      'Never share this code with anyone. If you did not initiate this withdrawal or address change, change your password immediately.',
   },
 };
 

@@ -90,6 +90,35 @@ export class MfaCodeDto {
   code!: string;
 }
 
+export class SetupPasscodeDto {
+  @IsString()
+  @IsNotEmpty()
+  passcode!: string;
+}
+
+export class VerifySecurityChangeOtpDto {
+  @IsString()
+  @IsNotEmpty()
+  code!: string;
+}
+
+export class ChangeSecurityPreferenceDto {
+  @IsString()
+  @IsNotEmpty()
+  verificationToken!: string;
+
+  @IsIn(['EMAIL_OTP', 'TOTP', 'PASSCODE'])
+  method!: 'EMAIL_OTP' | 'TOTP' | 'PASSCODE';
+
+  @IsOptional()
+  @IsString()
+  passcode?: string;
+
+  @IsOptional()
+  @IsString()
+  totpCode?: string;
+}
+
 export class RefreshDto {
   @IsString()
   @IsNotEmpty()

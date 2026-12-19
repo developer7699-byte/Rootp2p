@@ -43,7 +43,8 @@ import {
   Hash,
   Calendar,
 } from 'lucide-react'
-import { useAuth } from '@/lib/auth'
+import { useAuth, effectiveSecurityMethod, hasSecurityFactor, securityMethodLabel } from '@/lib/auth'
+import { SecuritySetupModal } from './components/SecuritySetupModal'
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { useLanguage } from '@/lib/language'
@@ -102,7 +103,11 @@ function getInitialWithdrawAddrs(): WithdrawAddress[] {
   ]
 }
 
-export function CustomerProfilePage() {
+export function CustomerProfilePage({
+  initialTab = 'my_info',
+}: {
+  initialTab?: 'my_info' | 'security' | 'preference' | 'general'
+} = {}) {
   const {
     user,
     logout,
@@ -119,13 +124,14 @@ export function CustomerProfilePage() {
   const [displayCurrency, setDisplayCurrency] = useState<'USDT' | 'INR' | 'USD' | 'EUR'>('USD')
   const [activeModal, setActiveModal] = useState<ModalType>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
-  const [profileTab, setProfileTab] = useState<'my_info' | 'security' | 'preference' | 'general'>('my_info')
+  const [profileTab, setProfileTab] = useState<'my_info' | 'security' | 'preference' | 'general'>(initialTab)
 
   // Full User Info & Security states
   const [showFullEmail, setShowFullEmail] = useState(false)
   const [displayName, setDisplayName] = useState(user?.displayName || 'developer7699')
   const [nicknameInput, setNicknameInput] = useState('')
-  const [totpEnabled, setTotpEnabled] = useState(true)
+  const activeSecurityMethod = effectiveSecurityMethod(user)
+  const securityConfigured = hasSecurityFactor(user)
   const [antiPhishingCode, setAntiPhishingCode] = useState('ROOT-SAFE-92')
   const [newAntiPhishingInput, setNewAntiPhishingInput] = useState('')
   const [passStep, setPassStep] = useState<'request' | 'verify' | 'password'>('request')
@@ -640,19 +646,23 @@ export function CustomerProfilePage() {
                       <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white block truncate">
                         {t('profile.twoFa')}
                       </span>
-                      <span className="text-[11px] text-slate-400 block truncate">{t('profile.twoFaSub')}</span>
+                      <span className="text-[11px] text-slate-400 block truncate">
+                        {securityConfigured
+                          ? securityMethodLabel(activeSecurityMethod)
+                          : 'Tap to set up OTP, Authenticator, or Passcode'}
+                      </span>
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span
                       className={cn(
                         'text-[11px] font-bold px-2.5 py-0.5 rounded-full',
-                        totpEnabled
+                        securityConfigured
                           ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/25'
-                          : 'text-slate-500 bg-slate-100 dark:bg-slate-800'
+                          : 'text-amber-700 dark:text-[#f7a83b] bg-amber-500/10 border border-amber-500/30'
                       )}
                     >
-                      {totpEnabled ? t('profile.active') : t('profile.disabled')}
+                      {securityConfigured ? t('profile.active') : 'Not set'}
                     </span>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
                   </div>
@@ -735,7 +745,9 @@ export function CustomerProfilePage() {
               <div className="m-4 mt-3 p-3 rounded-2xl bg-amber-50/70 dark:bg-[#f7a83b]/10 border border-[#f7a83b]/30 flex items-center gap-2.5 text-[11px] text-amber-900 dark:text-amber-200">
                 <ShieldCheck className="w-4 h-4 text-[#f59e26] dark:text-[#f7a83b] shrink-0" />
                 <span className="font-semibold leading-snug">
-                  {t('profile.securityNotice')}
+                  {securityConfigured
+                    ? `${securityMethodLabel(activeSecurityMethod)} & anti-phishing protection active across sell & withdrawal actions. Changing your method requires email OTP.`
+                    : 'Set up 2FA (Email OTP, Authenticator, or Passcode) to unlock Sell and Withdrawal actions.'}
                 </span>
               </div>
             </div>
@@ -1867,76 +1879,17 @@ export function CustomerProfilePage() {
         </div>
       )}
 
-      {/* 16. 2FA AUTHENTICATOR MODAL */}
-      {activeModal === '2fa_modal' && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-[#121829] border border-slate-200 dark:border-slate-800 rounded-[28px] w-full max-w-[360px] p-4 sm:p-5 space-y-4 shadow-2xl relative max-h-[85%] overflow-y-auto">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-emerald-500" />
-                <h3 className="font-extrabold text-base text-slate-900 dark:text-white">2-Factor Authentication</h3>
-              </div>
-              <button onClick={() => setActiveModal(null)} className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between">
-                <div>
-                  <span className="font-extrabold text-slate-900 dark:text-white block">Google Authenticator (TOTP)</span>
-                  <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">Active & Protecting Trades</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !totpEnabled
-                    setTotpEnabled(next)
-                    showToast(next ? '2FA Authenticator activated' : '2FA Authenticator temporarily paused')
-                  }}
-                  className={cn(
-                    'w-11 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer flex items-center',
-                    totpEnabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
-                  )}
-                >
-                  <div className={cn('w-5 h-5 rounded-full bg-white transition-transform shadow-xs', totpEnabled ? 'translate-x-5' : 'translate-x-0')} />
-                </button>
-              </div>
-
-              <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 space-y-2">
-                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">Backup Secret Key</span>
-                <div className="flex items-center justify-between font-mono bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
-                  <span className="font-bold text-slate-900 dark:text-white">JBSW Y3DP EHPK 3PXP</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText('JBSWY3DPEHPK3PXP')
-                      showToast('2FA Secret Key copied!')
-                    }}
-                    className="p-1 text-slate-400 hover:text-slate-600"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <p className="text-[11px] text-slate-400 leading-tight">
-                  Save this key in a secure place. If you lose your phone, you can restore your authenticator codes.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveModal(null)
-                  showToast('Security settings verified')
-                }}
-                className="w-full py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 font-bold text-xs"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* 16. 2FA VERIFICATION PREFERENCE MODAL (OTP-GATED CHANGE / FIRST-TIME SETUP) */}
+      <SecuritySetupModal
+        open={activeModal === '2fa_modal'}
+        mode={securityConfigured ? 'change' : 'setup'}
+        actionLabel="protect your sell & withdrawal actions"
+        onClose={() => setActiveModal(null)}
+        onComplete={(method) => {
+          setActiveModal(null)
+          showToast(`Verification preference updated to ${securityMethodLabel(method)}.`)
+        }}
+      />
 
       {/* 17. LOGIN PASSWORD MODAL */}
       {activeModal === 'password_modal' && (
