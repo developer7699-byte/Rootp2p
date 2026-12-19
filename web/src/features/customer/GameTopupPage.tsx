@@ -64,6 +64,8 @@ export function GameTopupPage() {
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null)
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null)
   const [isModalOpen, setIsModalOpen] = useState(false)
+  const [uidInput, setUidInput] = useState('')
+  const [uidError, setUidError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [step, setStep] = useState<Step>('select')
   const [quote, setQuote] = useState<Quote | null>(null)
@@ -92,7 +94,7 @@ export function GameTopupPage() {
 
   const allProducts = catalogue.data?.products ?? []
   const gamingProducts = useMemo(
-    () => allProducts.filter((p) => isGamingProduct(p) && !p.requiresUid),
+    () => allProducts.filter(isGamingProduct),
     [allProducts],
   )
 
@@ -109,7 +111,8 @@ export function GameTopupPage() {
     return [...list].sort((a, b) => {
       const aStock = a.packs.some((pack) => pack.inStock) ? 1 : 0
       const bStock = b.packs.some((pack) => pack.inStock) ? 1 : 0
-      return bStock - aStock
+      if (bStock !== aStock) return bStock - aStock
+      return (b.requiresUid ? 1 : 0) - (a.requiresUid ? 1 : 0)
     })
   }, [gamingProducts, searchQuery])
 
@@ -156,13 +159,18 @@ export function GameTopupPage() {
     },
   })
   const currentOrder = orderStatus.data ?? order
+  // Gate strictly on server `hasCode`, never `gamingUid` — Rooter sells
+  // free-fire-diamonds as a redeem code while still asking for a UID.
+  const isTopup =
+    currentOrder?.status === 'COMPLETED' && !currentOrder?.hasCode
   const code = useQuery({
     queryKey: ['store', 'voucher-code', orderId],
     queryFn: () => revealVoucher(orderId!),
     enabled:
       isModalOpen &&
       step === 'success' &&
-      currentOrder?.status === 'COMPLETED',
+      currentOrder?.status === 'COMPLETED' &&
+      !isTopup,
     retry: false,
   })
 
@@ -174,6 +182,8 @@ export function GameTopupPage() {
     setSelectedProductId(product.productId)
     const firstPack = product.packs.find((p) => p.inStock) ?? null
     setSelectedOptionId(firstPack?.optionId ?? null)
+    setUidInput(product.lastGamingUid ?? '')
+    setUidError(null)
     setStep('select')
     setQuote(null)
     setPriceNotice(null)
@@ -185,6 +195,8 @@ export function GameTopupPage() {
 
   function closeModal() {
     setIsModalOpen(false)
+    setUidInput('')
+    setUidError(null)
     setStep('select')
     setQuote(null)
     setPriceNotice(null)
@@ -218,6 +230,18 @@ export function GameTopupPage() {
     const pack = selectedPack
     const shownUsdt = pack.usdtAmount as string
     setBuyError(null)
+
+    if (selectedProduct?.requiresUid) {
+      const uid = uidInput.trim()
+      if (!uid) {
+        setUidError(`Enter your ${selectedProduct.uidLabel ?? 'Player ID'} first.`)
+        return
+      }
+      setUidError(null)
+      setQuote({ priceInr: pack.priceInr, usdt: shownUsdt })
+      setStep('confirm')
+      return
+    }
 
     try {
       const result = await buy.mutateAsync({
@@ -257,6 +281,7 @@ export function GameTopupPage() {
           optionId: selectedPack.optionId,
           shownPriceInr: quote.priceInr,
           shownUsdt: quote.usdt,
+          ...(selectedProduct?.requiresUid ? { gamingUid: uidInput.trim() } : {}),
         },
         key: keyFor(selectedPack.optionId),
       })
@@ -478,7 +503,9 @@ export function GameTopupPage() {
                             'px-2 py-0.5 rounded-full text-[9px] font-black border flex items-center gap-1 shrink-0 shadow-2xs',
                             isOos
                               ? 'bg-slate-200/70 dark:bg-slate-800 text-slate-500 border-slate-300/60 dark:border-slate-700'
-                              : 'bg-white/95 dark:bg-slate-900/90 text-slate-700 dark:text-[#ffd166] border-slate-200/80 dark:border-[#f7a83b]/30',
+                              : product.requiresUid
+                                ? 'bg-[#f7a83b]/15 text-[#b45309] dark:text-[#ffd166] border-[#f7a83b]/30'
+                                : 'bg-white/95 dark:bg-slate-900/90 text-slate-700 dark:text-[#ffd166] border-slate-200/80 dark:border-[#f7a83b]/30',
                           )}
                         >
                           {isOos ? (
@@ -486,7 +513,9 @@ export function GameTopupPage() {
                           ) : (
                             <>
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                              {availablePacksCount} {availablePacksCount === 1 ? 'Pack' : 'Packs'}
+                              {product.requiresUid
+                                ? 'Direct UID'
+                                : `${availablePacksCount} ${availablePacksCount === 1 ? 'Pack' : 'Packs'}`}
                             </>
                           )}
                         </span>
@@ -508,7 +537,7 @@ export function GameTopupPage() {
                           </div>
                         ) : (
                           <div className="w-full py-1.5 px-2.5 rounded-xl text-[11px] font-extrabold flex items-center justify-center gap-1 transition-all bg-gradient-to-r from-[#f7a83b]/15 to-amber-500/10 dark:from-slate-800 dark:to-slate-800/90 border border-[#f7a83b]/25 text-amber-900 dark:text-[#ffd166] group-hover:from-[#ffd166] group-hover:to-[#f7a83b] group-hover:text-slate-950 group-hover:border-transparent">
-                            <span>Get Game Key</span>
+                            <span>{product.requiresUid ? 'Top Up UID' : 'Get Game Key'}</span>
                             <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
                           </div>
                         )}
@@ -561,7 +590,9 @@ export function GameTopupPage() {
                     {step === 'success'
                       ? 'Order Status'
                       : step === 'confirm'
-                        ? 'Confirm Updated Price'
+                        ? selectedProduct.requiresUid
+                          ? 'Verify Player UID & Price'
+                          : 'Confirm Updated Price'
                         : 'Select pack & pay in USDT'}
                   </p>
                 </div>
@@ -608,11 +639,27 @@ export function GameTopupPage() {
                       createdAt={currentOrder?.createdAt}
                       status={currentOrder?.status}
                       itemLabel="game top-up"
-                      ordersPath="/customer/orders"
+                      ordersPath="/customer/game-topup/orders"
                       accent="purple"
                       onRefresh={() => void orderStatus.refetch()}
                       isFetching={orderStatus.isFetching}
                     />
+                  ) : isTopup ? (
+                    <>
+                      <div className="w-16 h-16 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto ring-8 ring-emerald-500/10">
+                        <CheckCircle2 className="w-8 h-8" />
+                      </div>
+                      <h4 className="text-base font-black">Delivered to your game account</h4>
+                      <p className="text-xs text-slate-500">
+                        {currentOrder.productName} {currentOrder.packLabel} sent to UID:
+                      </p>
+                      <span className="text-xl font-black font-mono tracking-wide block break-all">
+                        {currentOrder.gamingUid}
+                      </span>
+                      <Button onClick={closeModal} className="w-full py-3 rounded-2xl font-black bg-emerald-600 text-white">
+                        Done
+                      </Button>
+                    </>
                   ) : code.data ? (
                     <>
                       <div className="w-16 h-16 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto ring-8 ring-emerald-500/10">
@@ -683,6 +730,20 @@ export function GameTopupPage() {
                     <div className="p-3 rounded-2xl bg-amber-400/10 border border-amber-400/25 flex items-start gap-2.5 text-[11px]">
                       <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
                       <p>{priceNotice}</p>
+                    </div>
+                  )}
+
+                  {selectedProduct.requiresUid && (
+                    <div className="p-4 rounded-2xl bg-rose-500/5 border border-rose-500/25 space-y-2 text-center">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                        {selectedProduct.uidLabel ?? 'Player ID'}
+                      </span>
+                      <span className="text-2xl font-black font-mono tracking-wide text-slate-900 dark:text-white block break-all">
+                        {uidInput.trim()}
+                      </span>
+                      <p className="text-[11px] leading-snug text-rose-600 dark:text-rose-400 font-bold">
+                        Check this is right. A top-up sent to the wrong ID cannot be refunded.
+                      </p>
                     </div>
                   )}
 
@@ -775,6 +836,30 @@ export function GameTopupPage() {
                     </div>
                   </div>
 
+                  {selectedProduct.requiresUid && (
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="game-topup-uid"
+                        className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block"
+                      >
+                        {selectedProduct.uidLabel ?? 'Player ID'}
+                      </label>
+                      <input
+                        id="game-topup-uid"
+                        value={uidInput}
+                        onChange={(e) => {
+                          setUidInput(e.target.value)
+                          setUidError(null)
+                        }}
+                        inputMode="numeric"
+                        autoComplete="off"
+                        placeholder={`Enter ${selectedProduct.uidLabel ?? 'Player UID'}`}
+                        className="w-full px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm font-mono font-bold"
+                      />
+                      {uidError && <p className="text-[11px] font-bold text-rose-500">{uidError}</p>}
+                    </div>
+                  )}
+
                   {selectedPack && (
                     <div className="p-3.5 rounded-2xl bg-[#111827] text-white border border-slate-800 flex items-center justify-between gap-2 text-xs shadow-sm">
                       <div>
@@ -810,7 +895,7 @@ export function GameTopupPage() {
                       <span>Processing…</span>
                     ) : (
                       <>
-                        <span>Buy {selectedProduct.name}</span>
+                        <span>{selectedProduct.requiresUid ? 'Continue to Verify UID' : `Buy ${selectedProduct.name}`}</span>
                         <ArrowRight className="w-4 h-4 stroke-[2.5]" />
                       </>
                     )}

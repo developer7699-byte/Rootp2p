@@ -177,6 +177,138 @@ describe('RooterAdapter', () => {
     expect(c.products[0].packs[0].priceInr).toBe('9.85');
   });
 
+  it('preserves clean plan names while stripping cost, discount, GPRC, and promo noise', async () => {
+    const { stub } = makeStubFetch({
+      catalog: catalogJsonWithPacks([
+        {
+          ...PACK_JSON,
+          pack_id: 7199,
+          face_value: 89,
+          customer_price: 86.29,
+          rooter_payable_price: 85.44,
+          label: 'Student - 1 Month ~ 89 GPRC ₹85.44 ₹89 -4%',
+        },
+        {
+          ...PACK_JSON,
+          pack_id: 7200,
+          face_value: 89,
+          customer_price: 86.29,
+          rooter_payable_price: 85.44,
+          label: 'Premium Lite - 1 Month ~ 89 GPRC ₹85.44 ₹89 -4%',
+        },
+        {
+          ...PACK_JSON,
+          pack_id: 7175,
+          face_value: 1089,
+          customer_price: 1017.4,
+          rooter_payable_price: 1007.33,
+          label: '1 Month Ultimate Fast Selling ₹1,007.33 ₹1,089 -7.5%',
+        },
+        {
+          ...PACK_JSON,
+          pack_id: 7025,
+          face_value: 75,
+          customer_price: 75.75,
+          rooter_payable_price: 75,
+          label: '60 UC ₹75 (₹1.25/UC)',
+        },
+        {
+          ...PACK_JSON,
+          pack_id: 7036,
+          face_value: 159,
+          customer_price: 157.38,
+          rooter_payable_price: 155.82,
+          label: 'Weekly Membership ~ 159 GPRC Hot ₹155.82 ₹159 -2%',
+        },
+        {
+          ...PACK_JSON,
+          pack_id: 7217,
+          face_value: 549,
+          customer_price: 354.87,
+          rooter_payable_price: 351.36,
+          label: '549 ₹351.36 ₹549 -36%',
+        },
+      ]),
+    });
+    const adapter = new RooterAdapter({
+      baseUrl: BASE_URL,
+      secret: SECRET,
+      fetch: stub,
+    });
+
+    const c = await adapter.catalogue();
+    const labels = c.products[0].packs.map((p) => p.label);
+    expect(labels).toEqual([
+      'Student - 1 Month',
+      'Premium Lite - 1 Month',
+      '1 Month Ultimate',
+      '60 UC',
+      'Weekly Membership',
+      '₹549',
+    ]);
+    const json = JSON.stringify(c);
+    expect(json).not.toMatch(/85\.44|1,007\.33|1\.25\/UC|351\.36|GPRC|-7\.5%|-36%|Fast Selling|Hot/);
+  });
+
+  it('maps allow_custom bounds, prices customPackForOrder with ROUND_HALF_UP, and sends is_custom without pack_id', async () => {
+    const base = catalogJsonWithPacks([PACK_JSON]);
+    base.products[0].keyword = 'bigbasket-gift-cards';
+    base.products[0].allow_custom = true;
+    (base.products[0] as Record<string, unknown>).min_custom = 10;
+    (base.products[0] as Record<string, unknown>).max_custom = 10000;
+    base.products[0].margin_percent = 1.0;
+
+    const { stub, calls } = makeStubFetch({ catalog: base });
+    const adapter = new RooterAdapter({
+      baseUrl: BASE_URL,
+      secret: SECRET,
+      fetch: stub,
+    });
+
+    const c = await adapter.catalogue();
+    expect(c.products[0]).toMatchObject({
+      allowCustom: true,
+      minCustomInr: '10.00',
+      maxCustomInr: '10000.00',
+    });
+
+    await expect(
+      adapter.customPackForOrder('bigbasket-gift-cards', '5'),
+    ).resolves.toBeNull();
+    await expect(
+      adapter.customPackForOrder('bigbasket-gift-cards', '250.50'),
+    ).resolves.toBeNull();
+    await expect(
+      adapter.customPackForOrder('bigbasket-gift-cards', '250'),
+    ).resolves.toMatchObject({
+      packId: null,
+      isCustom: true,
+      label: 'Custom ₹250',
+      faceValueInr: '250.00',
+      costInr: '250.00',
+      priceInr: '252.50',
+      inStock: true,
+    });
+
+    await adapter.createOrder({
+      packId: null,
+      isCustom: true,
+      productKeyword: 'bigbasket-gift-cards',
+      amountInr: '250',
+      externalOrderId: 'ord-custom-1',
+      idempotencyKey: 'idem-custom-1',
+    });
+    const post = calls.find((x) => x.method === 'POST' && x.url.endsWith('/api/v1/orders'));
+    expect(post?.body).toMatchObject({
+      product_keyword: 'bigbasket-gift-cards',
+      amount: '250',
+      is_custom: true,
+      external_order_id: 'ord-custom-1',
+      payment_verified: true,
+    });
+    expect((post?.body as Record<string, unknown>).pack_id).toBeUndefined();
+  });
+
   it('keeps the cost only on packForOrder', async () => {
     const { stub } = makeStubFetch({});
     const adapter = new RooterAdapter({

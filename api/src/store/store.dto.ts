@@ -28,16 +28,17 @@ import {
  */
 export class BuyGiftCardDto {
   /**
-   * `<brandSlug>:<faceValueInr>`. Validated for shape only — whether any
-   * source actually holds this option is `PurchaseService.buy`'s question,
-   * and a DTO that tried to answer it would be reading the catalogue and
-   * the vault from a validation pipe.
+   * `<brandSlug>:<faceValueInr>` (or `<brandSlug>:<faceValueInr>:<packId>`
+   * when one product sells multiple plans at the same face value). Validated
+   * for shape only — whether any source actually holds this option is
+   * `PurchaseService.buy`'s question, and a DTO that tried to answer it would
+   * be reading the catalogue and the vault from a validation pipe.
    */
   @ApiProperty({ example: 'amazon:500.00' })
   @IsString()
-  @Matches(/^[^:\s]+:\d+(\.\d{1,2})?$/, {
+  @Matches(/^[^:\s]+:(?:custom:\d+|\d+(?:\.\d{1,2})?(?::\d+)?)$/, {
     message:
-      'optionId must be "<brandSlug>:<faceValueInr>", for example "amazon:500.00".',
+      'optionId must be "<brandSlug>:<faceValueInr>", "<brandSlug>:<faceValueInr>:<packId>", or "<brandSlug>:custom:<amount>".',
   })
   optionId!: string;
 

@@ -34,6 +34,12 @@ export type GiftCardProduct = {
   category: string
   requiresUid: boolean
   uidLabel: string | null
+  /** Whether the provider accepts a customer-entered whole-rupee voucher amount. */
+  allowCustom?: boolean
+  /** Minimum allowed custom rupee amount (e.g. `"10.00"`), when `allowCustom` is true. */
+  minCustomInr?: string | null
+  /** Maximum allowed custom rupee amount (e.g. `"10000.00"`), when `allowCustom` is true. */
+  maxCustomInr?: string | null
   /** The player ID this customer last used for this game, for a `requiresUid`
    *  product — offered back so they need not retype it, because retyping is
    *  where the one unrecoverable mistake in this product happens. Null for a
@@ -205,6 +211,23 @@ function asPriceChanged(err: ApiError): PriceChangedError | null {
 
 export async function fetchCatalogue(): Promise<Catalogue> {
   return api<Catalogue>('/store/catalogue')
+}
+
+export type CustomVoucherQuote = {
+  optionId: string
+  label: string
+  faceValueInr: string
+  priceInr: string
+  usdtAmount: string | null
+}
+
+/** Server-priced quote for a custom-amount voucher (`GET /v1/store/custom-quote`). */
+export async function fetchCustomQuote(
+  keyword: string,
+  amount: string,
+): Promise<CustomVoucherQuote> {
+  const params = new URLSearchParams({ keyword, amount })
+  return api<CustomVoucherQuote>(`/store/custom-quote?${params.toString()}`)
 }
 
 export async function fetchRecommendations(): Promise<StoreRecommendations> {

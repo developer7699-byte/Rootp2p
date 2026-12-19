@@ -142,7 +142,7 @@ export function VoucherProcessingTimer({
         <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed max-w-xs mx-auto">
           {isOverdue
             ? 'Provider confirmation is taking a few extra seconds. Stay here or check your voucher history anytime.'
-            : `Usually takes up to 2 minutes. Your ${itemLabel} will unlock automatically as soon as the timer finishes or it is issued.`}
+            : `Usually takes up to 2 minutes. Your ${itemLabel} will unlock automatically as soon as the provider issues it.`}
         </p>
       </div>
 

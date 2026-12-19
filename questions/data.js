@@ -3847,3 +3847,37 @@ answer('giftcards-stash-conflict-2026-12-18', {
 
    Worth knowing: those stashes read `WIP on feat/store-slice3-vault`, so this
    work was written on a different branch and popped onto feat/v1-integration. */
+round({
+  id: "cf-spa-routing-1",
+  title: "Cloudflare Workers SPA Refresh 404",
+  settled: "Frontend uses React Router BrowserRouter in web/src/App.tsx and is hosted on Cloudflare Workers Static Assets (blue-snow-bc59.codegeek7733.workers.dev). Repo currently has no wrangler config file.",
+  qs: [
+    {
+      id: "Q1",
+      t: "Where is Cloudflare Workers configured to deploy from?",
+      ctx: "To fix 404 on refresh, Cloudflare needs not_found_handling: 'single-page-application' in a wrangler config file placed in the deploy root directory. (Worker name assumed: blue-snow-bc59.)",
+      o: [
+        "web/ (Root directory is set to web)",
+        "Repo root / (assets directory is ./web/dist)",
+        "I deploy manually or via Cloudflare Dashboard without a repo config"
+      ],
+      r: 0,
+      why: "web/ is the standalone Vite app root, so keeping wrangler.jsonc inside web/ keeps deployment config scoped to the frontend."
+    },
+    {
+      id: "Q2",
+      t: "Which Wrangler config format should I add?",
+      ctx: "Both formats support the exact same assets.not_found_handling setting.",
+      o: [
+        "wrangler.jsonc",
+        "wrangler.toml"
+      ],
+      r: 0,
+      why: "wrangler.jsonc is Cloudflare's current default format for Workers."
+    }
+  ]
+});
+answer("cf-spa-routing-1", {
+  Q1: [2, "i upload. the build in the cloudflare"],
+  Q2: [0, "i dont know"]
+});

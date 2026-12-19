@@ -1,4 +1,4 @@
-import { inr } from '../money/money';
+import { Decimal, inr, inrString } from '../money/money';
 import { inrFromProvider } from './provider-money';
 import { toDeliveryType } from './fulfilment.port';
 import type {
@@ -48,15 +48,43 @@ export class ProviderRejection extends Error {
 const TRANSIENT_4XX: ReadonlySet<number> = new Set([401, 403, 408, 429]);
 
 /**
- * Our own display string, built from the face value — never the provider's.
- * Rooter's own `label` and `denomination` fields both carry our cost right in
- * them (a Flipkart pack's label reads `"10 ₹9.75 ₹10 -2.5%"`, where ₹9.75 is
- * `rooter_payable_price`), so neither field is ever read, let alone passed
- * through a browser-facing type. Mirrors `buildLabel` in
- * mock-fulfilment.adapter.ts; kept as a private copy here rather than shared,
- * so each adapter's mapping stays self-contained and easy to audit on its own.
+ * Strips provider cost/discount metadata out of a raw Rooter pack label so
+ * meaningful plan names (like "Student - 1 Month", "Premium Lite - 1 Month",
+ * "1 Month Ultimate", "100 Pokecoins", "60 UC", "Weekly Membership") survive
+ * safely onto browser-facing cards without ever leaking our cost, margin,
+ * discount percentage, or per-unit rate.
+ *
+ * Anything at or after the first `₹`, `~`, `(`, or `%` is cut off, trailing
+ * promo badges (`Hot`, `Fast Selling`, etc.) are stripped, and any label
+ * containing forbidden cost tokens or no alphabetic plan words falls back to
+ * `₹<faceValue>`.
  */
-function buildLabel(faceValueInr: string): string {
+function sanitizePlanLabel(raw?: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const beforePrice = raw.split(/[₹~$%(]/)[0] ?? '';
+  const cleaned = beforePrice
+    .replace(/\b(fast\s+selling|best\s+seller|popular|hot|new)\b/gi, '')
+    .replace(/[\s\-–—:|,]+$/g, '')
+    .replace(/^[\s\-–—:|,]+/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (!cleaned || cleaned.length > 64) return null;
+  if (!/[A-Za-z]/.test(cleaned)) return null;
+  if (/\b(gprc|margin|profit|discount|payable|cost)\b/i.test(cleaned)) {
+    return null;
+  }
+  return cleaned;
+}
+
+/**
+ * Our own display string, built from the face value — and optionally a
+ * sanitized plan name when the provider pack represents a subscription tier
+ * or game currency bundle rather than a plain rupee voucher. Never lets
+ * provider cost, margin, or discount strings pass through to the browser.
+ */
+function buildLabel(faceValueInr: string, rawLabel?: unknown): string {
+  const plan = sanitizePlanLabel(rawLabel);
+  if (plan) return plan;
   const faceValue = inr(faceValueInr);
   const display = faceValue.isInteger()
     ? faceValue.toFixed(0)
@@ -74,6 +102,12 @@ function buildLabel(faceValueInr: string): string {
  */
 interface RooterPackJson {
   pack_id: number;
+  /**
+   * Read ONLY inside `sanitizePlanLabel` (which truncates before any `₹`, `~`,
+   * `(`, or `%` and rejects cost keywords) to preserve plan names like
+   * "Student - 1 Month" vs "Premium Lite - 1 Month". Never passed through raw.
+   */
+  label?: string | null;
   face_value: number;
   customer_price: number;
   rooter_payable_price: number;
@@ -87,6 +121,11 @@ interface RooterProductJson {
   category: string;
   requires_uid: boolean;
   uid_label: string | null;
+  allow_custom?: boolean;
+  min_custom?: number | null;
+  max_custom?: number | null;
+  /** Server-only margin used solely to price `is_custom` orders identically to `engine/monitor_bot/core/pricing.py`. Never exposed to browsers. */
+  margin_percent?: number | null;
   packs: RooterPackJson[];
 }
 
@@ -96,6 +135,7 @@ interface RooterSyncStatusJson {
 }
 
 interface RooterCatalogJson {
+  global_margin_percent?: number | null;
   sync_status: RooterSyncStatusJson;
   products: RooterProductJson[];
 }
@@ -316,13 +356,14 @@ export class RooterAdapter implements FulfilmentProvider {
 
   private toPack(json: RooterPackJson): Pack {
     // Field by field, on purpose: face_value and customer_price are the only
-    // two provider fields a browser-facing Pack is allowed to carry. label is
-    // built from our own face value, never read off the provider's label or
-    // denomination strings, both of which embed our cost.
+    // two provider money fields a browser-facing Pack is allowed to carry.
+    // `json.label` is passed solely through `sanitizePlanLabel`, which cuts
+    // off everything from the first currency/tilde/paren/percent symbol so
+    // cost, discount, and margin strings can never survive into `label`.
     const faceValueInr = inrFromProvider(json.face_value);
     return {
       packId: json.pack_id,
-      label: buildLabel(faceValueInr),
+      label: buildLabel(faceValueInr, json.label),
       faceValueInr,
       priceInr: inrFromProvider(json.customer_price),
       inStock: json.in_stock,
@@ -339,15 +380,27 @@ export class RooterAdapter implements FulfilmentProvider {
     // one pack whose price will not round-trip through NUMERIC(20,2) throws
     // and aborts the whole catalogue read, rather than silently serving a
     // catalogue with that pack missing (brief step 2, last test).
-    const products: Product[] = data.products.map((p) => ({
-      productId: p.product_id,
-      keyword: p.keyword,
-      name: p.name,
-      category: p.category,
-      requiresUid: p.requires_uid,
-      uidLabel: p.uid_label,
-      packs: p.packs.map((pack) => this.toPack(pack)),
-    }));
+    const products: Product[] = data.products.map((p) => {
+      const allowCustom = Boolean(p.allow_custom);
+      const minCustomInr = allowCustom
+        ? inrFromProvider(p.min_custom ?? 10)
+        : null;
+      const maxCustomInr = allowCustom
+        ? inrFromProvider(p.max_custom ?? 10000)
+        : null;
+      return {
+        productId: p.product_id,
+        keyword: p.keyword,
+        name: p.name,
+        category: p.category,
+        requiresUid: p.requires_uid,
+        uidLabel: p.uid_label,
+        allowCustom,
+        minCustomInr,
+        maxCustomInr,
+        packs: p.packs.map((pack) => this.toPack(pack)),
+      };
+    });
 
     return {
       products,
@@ -381,30 +434,72 @@ export class RooterAdapter implements FulfilmentProvider {
     return null;
   }
 
+  async customPackForOrder(
+    keyword: string,
+    amountInr: string,
+  ): Promise<PackForOrder | null> {
+    const data = await this.fetchCatalogJson();
+    const product = data.products.find(
+      (p) => p.keyword.trim().toLowerCase() === keyword.trim().toLowerCase(),
+    );
+    if (!product || !product.allow_custom) return null;
+
+    let amount: Decimal;
+    try {
+      amount = inr(amountInr);
+    } catch {
+      return null;
+    }
+    if (!amount.isInteger() || amount.lte(0)) return null;
+
+    const minCustom = inr(inrFromProvider(product.min_custom ?? 10));
+    const maxCustom = inr(inrFromProvider(product.max_custom ?? 10000));
+    if (amount.lt(minCustom) || amount.gt(maxCustom)) return null;
+
+    const effectiveMargin = new Decimal(
+      String(product.margin_percent ?? data.global_margin_percent ?? 0),
+    );
+    // Exact mirror of `engine/monitor_bot/core/pricing.py:calculate_customer_price`
+    // (ROUND_HALF_UP to 2 decimal places).
+    const factor = new Decimal(1).plus(effectiveMargin.div(100));
+    const customerPrice = amount
+      .times(factor)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    const faceValueInr = inrString(amount);
+
+    return {
+      packId: null,
+      isCustom: true,
+      label: `Custom ₹${amount.toFixed(0)}`,
+      faceValueInr,
+      priceInr: inrString(customerPrice),
+      costInr: faceValueInr,
+      inStock: true,
+      productId: product.product_id,
+      productName: product.name,
+      keyword: product.keyword,
+      requiresUid: product.requires_uid,
+      uidLabel: product.uid_label,
+    };
+  }
+
   async createOrder(req: CreateOrderRequest): Promise<ProviderOrder> {
     // The engine's `CreateOrderRequest` (`api_server.py:22-38`) requires
     // external_order_id, product_keyword, amount and payment_verified, and
-    // answers 422 without any of them. `pack_id` is optional there but always
-    // sent: its own description calls it the zero-ambiguity way to name a
-    // pack, and a keyword plus an amount alone can match two packs.
-    //
-    // PRECONDITION this adapter asserts on the caller's behalf, not something
-    // CreateOrderRequest can express: payment_verified is always sent as
-    // true. There is no field on the port for a caller to say otherwise, and
-    // there must not be one — the provider refuses payment_verified: false
-    // with a 400, so a boolean a caller could flip to false would only
-    // invite a request the provider rejects by design. Calling this method
-    // IS the assertion that the customer's funds are already locked: the
-    // purchase service (Task 7) must post the AVAILABLE -> LOCKED journal
-    // entry before calling createOrder, never after. Calling createOrder
-    // before taking the money would be lying to the provider.
+    // answers 422 without any of them. `pack_id` is sent for fixed packs;
+    // for custom-amount orders (`is_custom: true`), `pack_id` is omitted so
+    // the engine runs `resolve_order_pricing(is_custom=True)`.
     const body: Record<string, unknown> = {
-      pack_id: req.packId,
       product_keyword: req.productKeyword,
       amount: req.amountInr,
       external_order_id: req.externalOrderId,
       payment_verified: true,
     };
+    if (req.isCustom) {
+      body.is_custom = true;
+    } else if (req.packId !== null) {
+      body.pack_id = req.packId;
+    }
     if (req.gamingUid !== undefined) {
       body.gaming_uid = req.gamingUid;
     }

@@ -260,4 +260,70 @@ describe('packForOption', () => {
     ).resolves.toBeNull();
     await expect(storefront.packForOption('malformed', t0)).resolves.toBeNull();
   });
+
+  it('pins colliding same-face-value provider packs to distinct packIds and resolves each exactly', async () => {
+    provider.products.push({
+      productId: 16,
+      keyword: 'youtube-premium',
+      name: 'YouTube Premium',
+      category: 'OTT & Entertainment',
+      requiresUid: false,
+      uidLabel: null,
+      packs: [
+        {
+          packId: 7199,
+          label: 'Student - 1 Month',
+          faceValueInr: '89.00',
+          priceInr: '86.29',
+          inStock: true,
+        },
+        {
+          packId: 7200,
+          label: 'Premium Lite - 1 Month',
+          faceValueInr: '89.00',
+          priceInr: '86.29',
+          inStock: true,
+        },
+        {
+          packId: 7201,
+          label: 'Individual - 1 Month',
+          faceValueInr: '149.00',
+          priceInr: '144.47',
+          inStock: true,
+        },
+      ],
+    });
+    vault.options = [
+      vaultOption({
+        brandSlug: 'youtube-premium',
+        brandName: 'YouTube Premium',
+        faceValueInr: '89.00',
+        priceInr: '85.00',
+      }),
+    ];
+
+    const { products } = await storefront.browse(t0);
+    const ytPacks = packsOf(products, 'youtube-premium');
+    expect(ytPacks.map((p) => p.optionId)).toEqual([
+      'youtube-premium:89.00:7199',
+      'youtube-premium:89.00:7200',
+      'youtube-premium:149.00',
+      'youtube-premium:89.00',
+    ]);
+
+    const student = await storefront.packForOption(
+      'youtube-premium:89.00:7199',
+      t0,
+    );
+    const lite = await storefront.packForOption(
+      'youtube-premium:89.00:7200',
+      t0,
+    );
+    expect(student?.provider?.packId).toBe(7199);
+    expect(student?.label).toBe('Student - 1 Month');
+    expect(student?.vaultAvailable).toBe(0);
+    expect(lite?.provider?.packId).toBe(7200);
+    expect(lite?.label).toBe('Premium Lite - 1 Month');
+    expect(lite?.vaultAvailable).toBe(0);
+  });
 });

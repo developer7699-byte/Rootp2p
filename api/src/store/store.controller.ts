@@ -137,6 +137,34 @@ export class StoreController {
   }
 
   /**
+   * Server-computed quote for a custom-amount gift card on a product whose
+   * provider reports `allowCustom: true`. Keeps all rupee/USDT math strictly
+   * server-side (PRD §5.1) and returns the exact `optionId` and price strings
+   * the purchase route echoes against.
+   */
+  @Get('v1/store/custom-quote')
+  async customQuote(
+    @Query('keyword') keyword?: string,
+    @Query('amount') amount?: string,
+  ) {
+    const cleanKeyword = (keyword ?? '').trim().toLowerCase();
+    const cleanAmount = (amount ?? '').trim();
+    if (!cleanKeyword) {
+      throw new BadRequestException('keyword is required.');
+    }
+    if (!/^\d+$/.test(cleanAmount)) {
+      throw new BadRequestException('Enter a whole-rupee amount.');
+    }
+    const quote = await this.storefront.customQuote(cleanKeyword, cleanAmount);
+    if (!quote) {
+      throw new BadRequestException(
+        'Custom amount is unavailable or outside the allowed min/max range for this brand.',
+      );
+    }
+    return ok(quote);
+  }
+
+  /**
    * The player ID this customer last used for each game, offered back so they
    * need not retype it — retyping is where the one unrecoverable mistake in
    * this product happens, and the provider has no endpoint that would catch a

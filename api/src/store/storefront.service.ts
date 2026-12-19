@@ -7,6 +7,7 @@ import {
 } from './catalogue.service';
 import type { Pack, PackForOrder, Product } from './fulfilment.port';
 import {
+  customOptionIdFor,
   optionIdFor,
   parseOptionId,
   VAULT_STOCK_READER,
@@ -103,20 +104,87 @@ export class StorefrontService {
    * settlement journal would split on after the provider changed it. The
    * vault half is read live too, because stock moves on every sale.
    */
+  /**
+   * Server-computed quote for a custom-amount voucher on a provider product
+   * with `allowCustom: true`. Keeps all rupee and USDT math strictly
+   * server-side (PRD §5.1) with zero cost fields exposed.
+   */
+  async customQuote(
+    keyword: string,
+    amountInr: string,
+    now: number = Date.now(),
+  ): Promise<{
+    optionId: string;
+    label: string;
+    faceValueInr: string;
+    priceInr: string;
+    usdtAmount: string | null;
+  } | null> {
+    const cleanKeyword = keyword.trim().toLowerCase();
+    const cleanAmount = amountInr.trim();
+    if (!cleanKeyword || !/^\d+$/.test(cleanAmount)) return null;
+    const pack = await this.catalogue.customPackForOrder(
+      cleanKeyword,
+      cleanAmount,
+      now,
+    );
+    if (!pack) return null;
+    const rate = await this.catalogue.indicativeRate();
+    const usdtAmount = rate
+      ? usdtString(usdtForInr(inr(pack.priceInr), rate))
+      : null;
+    return {
+      optionId: customOptionIdFor(cleanKeyword, cleanAmount),
+      label: pack.label,
+      faceValueInr: pack.faceValueInr,
+      priceInr: pack.priceInr,
+      usdtAmount,
+    };
+  }
+
   async packForOption(
     optionId: string,
     now: number = Date.now(),
   ): Promise<OptionForOrder | null> {
     const parsed = parseOptionId(optionId);
     if (!parsed) return null;
-    const { brandSlug, faceValueInr } = parsed;
+    const { brandSlug, faceValueInr, packId, isCustom } = parsed;
 
     const face = this.parseFace(faceValueInr);
     if (!face) return null;
 
-    const stock = (await this.vault.stockFor(now)).find(
-      (o) => o.brandSlug === brandSlug && inr(o.faceValueInr).eq(face),
-    );
+    if (isCustom) {
+      const provider = await this.catalogue.customPackForOrder(
+        brandSlug,
+        face.toFixed(0),
+        now,
+      );
+      if (!provider) return null;
+      return {
+        optionId: customOptionIdFor(brandSlug, face.toFixed(0)),
+        vaultBrandId: null,
+        brandSlug,
+        faceValueInr: provider.faceValueInr,
+        priceInr: provider.priceInr,
+        label: provider.label,
+        productName: provider.productName,
+        requiresUid: provider.requiresUid,
+        uidLabel: provider.uidLabel,
+        vaultAvailable: 0,
+        provider,
+      };
+    }
+
+    // A pinned packId (used when a product sells multiple distinct plans at
+    // the same face value, e.g. youtube-premium Student vs Premium Lite at
+    // ₹89) must resolve to that exact provider pack and must not silently
+    // substitute an unrelated generic vault card for the same face value.
+    const stock =
+      packId !== null
+        ? undefined
+        : (await this.vault.stockFor(now)).find(
+            (o) => o.brandSlug === brandSlug && inr(o.faceValueInr).eq(face),
+          );
 
     // The cached catalogue is used only to turn an option into a pack id —
     // identity, which does not go stale the way a price does. Read through
@@ -125,7 +193,12 @@ export class StorefrontService {
     // purchase path must refuse by name is an option it first has to be
     // able to resolve. The pack itself is then fetched live.
     const cached = await this.catalogue.productByKeyword(brandSlug, now);
-    const cachedPack = cached?.packs.find((p) => inr(p.faceValueInr).eq(face));
+    const cachedPack =
+      packId !== null
+        ? cached?.packs.find(
+            (p) => p.packId === packId && inr(p.faceValueInr).eq(face),
+          )
+        : cached?.packs.find((p) => inr(p.faceValueInr).eq(face));
     const provider =
       cachedPack?.packId == null
         ? null
@@ -137,7 +210,7 @@ export class StorefrontService {
     if (!priceInr) return null;
 
     return {
-      optionId: optionIdFor(brandSlug, inrString(face)),
+      optionId: optionIdFor(brandSlug, inrString(face), packId),
       vaultBrandId: stock?.brandId ?? null,
       brandSlug,
       faceValueInr: inrString(face),
@@ -159,9 +232,23 @@ export class StorefrontService {
   ): Product {
     const unmatched = new Set(options);
 
+    // Count how many provider packs share each normalized face value. When a
+    // product sells multiple distinct plans at the same face value (e.g.
+    // youtube-premium Student ₹89 vs Premium Lite ₹89), pin each pack to its
+    // real provider packId so optionIds never collide and every purchase hits
+    // the exact plan endpoint.
+    const faceCounts = new Map<string, number>();
+    for (const pack of product.packs) {
+      const key = inrString(inr(pack.faceValueInr));
+      faceCounts.set(key, (faceCounts.get(key) ?? 0) + 1);
+    }
+
     const packs = product.packs.map((pack) => {
       const face = inr(pack.faceValueInr);
-      const match = options.find((o) => inr(o.faceValueInr).eq(face));
+      const hasCollision = (faceCounts.get(inrString(face)) ?? 0) > 1;
+      const match = hasCollision
+        ? undefined
+        : options.find((o) => inr(o.faceValueInr).eq(face));
       if (match) unmatched.delete(match);
 
       // Rule 17 caps a vault price at the provider's when the stock is
@@ -179,6 +266,7 @@ export class StorefrontService {
         },
         product.keyword,
         rate,
+        hasCollision ? pack.packId : null,
       );
     });
 
@@ -220,10 +308,15 @@ export class StorefrontService {
    * gets a figure or none of them do; a null rate is never a fallback
    * number.
    */
-  private priced(pack: Pack, brandSlug: string, rate: Decimal | null): Pack {
+  private priced(
+    pack: Pack,
+    brandSlug: string,
+    rate: Decimal | null,
+    packIdOverride?: number | null,
+  ): Pack {
     return {
       ...pack,
-      optionId: optionIdFor(brandSlug, pack.faceValueInr),
+      optionId: optionIdFor(brandSlug, pack.faceValueInr, packIdOverride),
       usdtAmount: rate
         ? usdtString(usdtForInr(inr(pack.priceInr), rate))
         : null,
