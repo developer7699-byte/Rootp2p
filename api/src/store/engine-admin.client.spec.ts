@@ -98,22 +98,26 @@ describe('EngineAdminClient', () => {
     );
   });
 
-  it('gives the full sync a longer bound than every other call', async () => {
-    // A full sync drives Chromium across every product and takes minutes. On
-    // the ordinary bound it would abort every time and look like a dead
-    // engine, so an admin would retry it — starting a second sync behind the
-    // first, against a browser pool that must stay single-process.
+  it('gives single-product and full syncs longer bounds than ordinary calls', async () => {
+    // A single-product sync opens Chromium against Rooter (often >10s), and a
+    // full sync walks every product for minutes. On the ordinary bound either
+    // would abort and look like a dead engine, inviting a retry behind a run
+    // that is still going against a single-process browser pool.
     const engine = new EngineAdminClient({
       baseUrl: BASE_URL,
       adminSecret: ADMIN_SECRET,
       fetch: neverAnswers,
       timeoutMs: 10,
+      browserTimeoutMs: 5_000,
       syncTimeoutMs: 5_000,
     });
 
-    await expect(engine.sync('flipkart')).rejects.toBeInstanceOf(
+    await expect(engine.stock()).rejects.toBeInstanceOf(
       ServiceUnavailableException,
     );
+    await expect(
+      Promise.race([engine.sync('flipkart').catch(() => 'aborted'), settles(150)]),
+    ).resolves.toBe('pending');
     await expect(
       Promise.race([engine.sync().catch(() => 'aborted'), settles(150)]),
     ).resolves.toBe('pending');

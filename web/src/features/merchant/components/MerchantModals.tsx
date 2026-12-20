@@ -86,7 +86,7 @@ export function DepositLiquidityModal({
 
         <div className="p-4 sm:p-5 overflow-y-auto space-y-3.5 text-xs">
           <div className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-center font-bold text-slate-600 dark:text-slate-300">
-            BNB Smart Chain ({networkLabel(addr.data?.network)}) — the only network the engine watches
+            BNB Smart Chain ({networkLabel(addr.data?.network)}) only
           </div>
 
           {/* QR Code Container */}
@@ -121,9 +121,7 @@ export function DepositLiquidityModal({
           </div>
 
           <p className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
-            Send USDT to this address from any wallet. The deposit watcher
-            credits it after 15 confirmations — there is no button here that
-            adds a balance, because a balance is derived from the ledger.
+            Send only USDT on BNB Smart Chain ({networkLabel(addr.data?.network)}) to this address. Your balance updates automatically once the deposit is confirmed.
           </p>
 
         </div>

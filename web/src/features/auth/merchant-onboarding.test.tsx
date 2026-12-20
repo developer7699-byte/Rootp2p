@@ -144,6 +144,8 @@ it('renders animated PAN & Aadhaar KYC modal and closes cleanly without calling 
   render(<MerchantKycModal open deskName="Alpha Desk" ownerName="Riya" onClose={onClose} />)
 
   expect(screen.getByRole('dialog')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Welcome to RootP2P' })).toBeInTheDocument()
+  expect(screen.queryByText(/Welcome to Alpha Desk/i)).not.toBeInTheDocument()
   const panInput = screen.getByLabelText('PAN Number')
   await u.type(panInput, 'abcde1234f')
   expect(panInput).toHaveValue('ABCDE1234F')
@@ -153,7 +155,7 @@ it('renders animated PAN & Aadhaar KYC modal and closes cleanly without calling 
   await u.type(aadhaarInput, '123456789012')
   expect(aadhaarInput).toHaveValue('1234 5678 9012')
 
-  await u.click(screen.getByRole('button', { name: /close \/ skip for now/i }))
+  await u.click(screen.getByRole('button', { name: /skip for now/i }))
   expect(onClose).toHaveBeenCalledTimes(1)
   expect(mockApi).not.toHaveBeenCalled()
 })

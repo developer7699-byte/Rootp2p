@@ -53,6 +53,8 @@ export interface EngineAdminClientOptions {
   fetch?: typeof fetch;
   /** Overridable so a test can prove the bound without waiting ten seconds. */
   timeoutMs?: number;
+  /** Overridable for browser-driven single-page calls (see {@link BROWSER_CALL_TIMEOUT_MS}). */
+  browserTimeoutMs?: number;
   /** Overridable for the same reason, separately — see {@link SYNC_TIMEOUT_MS}. */
   syncTimeoutMs?: number;
 }
@@ -100,6 +102,7 @@ export class EngineAdminClient {
   private readonly adminSecret: string;
   private readonly doFetch: typeof fetch;
   private readonly timeoutMs: number;
+  private readonly browserTimeoutMs: number;
   private readonly syncTimeoutMs: number;
 
   constructor(opts: EngineAdminClientOptions) {
@@ -118,6 +121,7 @@ export class EngineAdminClient {
     this.adminSecret = opts.adminSecret;
     this.doFetch = opts.fetch ?? fetch;
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.browserTimeoutMs = opts.browserTimeoutMs ?? BROWSER_CALL_TIMEOUT_MS;
     this.syncTimeoutMs = opts.syncTimeoutMs ?? SYNC_TIMEOUT_MS;
   }
 
@@ -179,9 +183,10 @@ export class EngineAdminClient {
   }
 
   /**
-   * Re-reads the provider's prices. With a keyword, one product and quick;
-   * without one, every product, which drives Chromium for minutes — hence the
-   * separate bound.
+   * Re-reads the provider's prices. With a keyword, one product — which still
+   * drives Chromium for a full Rooter page load, so it needs the browser
+   * timeout rather than the 10-second ordinary bound; without one, every
+   * product, which drives Chromium for minutes — hence the sync bound.
    *
    * `keyword` is a query parameter, not a body: that is how
    * `admin_trigger_sync` declares it (`api_server.py:312`), and a body would
@@ -192,7 +197,7 @@ export class EngineAdminClient {
       ? `/api/v1/admin/sync?keyword=${encodeURIComponent(keyword)}`
       : '/api/v1/admin/sync';
     return this.call('POST', path, undefined, {
-      timeoutMs: keyword ? this.timeoutMs : this.syncTimeoutMs,
+      timeoutMs: keyword ? this.browserTimeoutMs : this.syncTimeoutMs,
     });
   }
 
@@ -251,7 +256,7 @@ export class EngineAdminClient {
       'POST',
       `/api/v1/admin/accounts/${encodeURIComponent(String(accountId))}/cookie`,
       { cookie_or_token: cookieOrToken },
-      { timeoutMs: BROWSER_CALL_TIMEOUT_MS },
+      { timeoutMs: this.browserTimeoutMs },
     );
   }
 
@@ -277,7 +282,7 @@ export class EngineAdminClient {
       'POST',
       `/api/v1/admin/accounts/${encodeURIComponent(String(accountId))}/health-check`,
       undefined,
-      { timeoutMs: BROWSER_CALL_TIMEOUT_MS },
+      { timeoutMs: this.browserTimeoutMs },
     );
   }
 

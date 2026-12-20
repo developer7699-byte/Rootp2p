@@ -29,6 +29,7 @@ export type AdminUser = {
   email: string
   displayName: string
   status: string
+  roles?: string[]
   emailVerifiedAt: string | null
   mfaEnrolledAt: string | null
   createdAt: string

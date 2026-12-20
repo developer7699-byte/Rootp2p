@@ -24,7 +24,10 @@ import {
   buyGiftCard,
   fetchCatalogue,
   fetchMyVouchers,
+  formatOrderDateTime,
   isGamingProduct,
+  maxDiscountPercent,
+  packDiscountPercent,
   PriceChangedError,
   revealVoucher,
   type BuyGiftCardInput,
@@ -459,6 +462,7 @@ export function GameTopupPage() {
                 {filteredGames.map((product) => {
                   const asset = brandAsset(product.keyword)
                   const minPrice = minPriceInr(product.packs)
+                  const maxDiscount = maxDiscountPercent(product.packs)
                   const availablePacksCount = product.packs.filter((p) => p.inStock).length
                   const isOos = minPrice === null
                   return (
@@ -526,9 +530,16 @@ export function GameTopupPage() {
                           <span className="text-[13px] font-black text-slate-900 dark:text-white line-clamp-2 leading-snug min-h-[34px] block">
                             {product.name}
                           </span>
-                          <span className="inline-block text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400">
-                            {minPrice ? `Starts ₹${formatInrCompact(grp2(minPrice))}` : 'Restocking soon'}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-block text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400">
+                              {minPrice ? `Starts ₹${formatInrCompact(grp2(minPrice))}` : 'Restocking soon'}
+                            </span>
+                            {!isOos && maxDiscount !== null && (
+                              <span className="inline-flex items-center rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-black text-emerald-700 dark:text-emerald-400">
+                                Up to {maxDiscount}% OFF
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         {isOos ? (
@@ -612,6 +623,16 @@ export function GameTopupPage() {
             <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
               {step === 'success' ? (
                 <div className="text-center space-y-4 py-1">
+                  {currentOrder && (
+                    <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                      <span className="font-mono font-bold">
+                        ID: {currentOrder.displayId ?? currentOrder.id}
+                      </span>
+                      {currentOrder.createdAt && (
+                        <span>· {formatOrderDateTime(currentOrder.createdAt)}</span>
+                      )}
+                    </div>
+                  )}
                   {currentOrder?.status === 'FAILED' ? (
                     <>
                       <div className="w-16 h-16 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto ring-8 ring-rose-500/10">
@@ -809,6 +830,7 @@ export function GameTopupPage() {
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {inStockPacks.map((pack) => {
                         const active = selectedPack?.optionId === pack.optionId
+                        const discount = packDiscountPercent(pack)
                         return (
                           <button
                             key={pack.optionId}
@@ -824,12 +846,29 @@ export function GameTopupPage() {
                             <span className="text-xs font-black block truncate">{pack.label}</span>
                             <span
                               className={cn(
-                                'text-[10px] font-mono block mt-0.5',
+                                'text-[10px] font-mono flex items-center justify-center gap-1 mt-0.5',
                                 active ? 'text-slate-900 font-bold' : 'text-slate-500 dark:text-slate-400',
                               )}
                             >
-                              ₹{grp2(pack.priceInr)}
+                              <span>₹{grp2(pack.priceInr)}</span>
+                              {discount !== null && (
+                                <span className={cn('line-through opacity-65 text-[9px]', active ? 'text-slate-900' : 'text-slate-400')}>
+                                  ₹{formatInrCompact(pack.faceValueInr)}
+                                </span>
+                              )}
                             </span>
+                            {discount !== null && (
+                              <span
+                                className={cn(
+                                  'mt-1 inline-flex items-center rounded-full px-1.5 py-0.5 text-[9px] font-black',
+                                  active
+                                    ? 'bg-slate-950/15 text-slate-950'
+                                    : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+                                )}
+                              >
+                                {discount}% OFF
+                              </span>
+                            )}
                           </button>
                         )
                       })}

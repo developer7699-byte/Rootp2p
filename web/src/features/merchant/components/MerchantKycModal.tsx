@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { PLATFORM_NAME } from '@/lib/brand'
 import { cn } from '@/lib/utils'
 
 type DocTab = 'pan' | 'aadhaar'
@@ -50,7 +51,6 @@ function maskPreviewAadhaar(formatted: string): string {
  */
 export function MerchantKycModal({
   open,
-  deskName,
   ownerName,
   onClose,
 }: MerchantKycModalProps) {
@@ -138,7 +138,7 @@ export function MerchantKycModal({
                   id="merchant-kyc-title"
                   className="text-lg sm:text-xl font-black tracking-tight text-slate-900 dark:text-white leading-tight break-words"
                 >
-                  {deskName ? `Welcome to ${deskName}` : 'Verify your Merchant Desk'}
+                  Welcome to {PLATFORM_NAME}
                 </h2>
                 <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 leading-snug">
                   Add your <strong className="text-slate-700 dark:text-slate-200">PAN card</strong> and{' '}

@@ -26,8 +26,11 @@ import {
   fetchCustomQuote,
   buyGiftCard,
   fetchMyVouchers,
+  formatOrderDateTime,
   revealVoucher,
   isGamingProduct,
+  maxDiscountPercent,
+  packDiscountPercent,
   PriceChangedError,
   type Catalogue,
   type GiftCardProduct,
@@ -95,6 +98,38 @@ function dailyRecommendedProducts(products: GiftCardProduct[], count = 4): GiftC
  * opens an interactive purchase popup (denomination selection, USDT quote via
  * `dp2`, confirmation, and instant voucher code + PIN reveal).
  */
+const copyTextToClipboard = async (text: string): Promise<boolean> => {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // Fall through to execCommand fallback (e.g. insecure HTTP or restricted iframe).
+    }
+  }
+  if (typeof document === 'undefined') return false
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.setAttribute('readonly', '')
+  textarea.style.position = 'fixed'
+  textarea.style.top = '0'
+  textarea.style.left = '0'
+  textarea.style.opacity = '0'
+  textarea.style.fontSize = '16px'
+  textarea.style.pointerEvents = 'none'
+  document.body.appendChild(textarea)
+  textarea.focus()
+  textarea.select()
+  textarea.setSelectionRange(0, text.length)
+  try {
+    return document.execCommand('copy')
+  } catch {
+    return false
+  } finally {
+    document.body.removeChild(textarea)
+  }
+}
+
 export function GiftCardsPage() {
   const { t } = useLanguage()
   const qc = useQueryClient()
@@ -117,7 +152,16 @@ export function GiftCardsPage() {
   const [priceNotice, setPriceNotice] = useState<string | null>(null)
   const [buyError, setBuyError] = useState<string | null>(null)
   const [order, setOrder] = useState<GiftCardOrder | null>(null)
-  const [copied, setCopied] = useState(false)
+  const [copiedField, setCopiedField] = useState<'code' | 'pin' | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
 
   // Idempotency key lifecycle: held per intent, rotated when pack changes or
   // purchase succeeds / rejects on PRICE_CHANGED.
@@ -330,7 +374,11 @@ export function GiftCardsPage() {
     setPriceNotice(null)
     setBuyError(null)
     setOrder(null)
-    setCopied(false)
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
+    setCopiedField(null)
     setIsModalOpen(true)
   }
 
@@ -344,7 +392,11 @@ export function GiftCardsPage() {
     setPriceNotice(null)
     setBuyError(null)
     setOrder(null)
-    setCopied(false)
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
+    setCopiedField(null)
   }
 
   async function quoteAfterPriceChange(
@@ -434,12 +486,17 @@ export function GiftCardsPage() {
     }
   }
 
-  function handleCopy() {
-    if (!code.data) return
-    const text = code.data.pin ? `${code.data.code}\nPIN: ${code.data.pin}` : code.data.code
-    navigator.clipboard?.writeText(text)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+  async function handleCopy(value: string, field: 'code' | 'pin') {
+    const ok = await copyTextToClipboard(value)
+    if (!ok) return
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+    }
+    setCopiedField(field)
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedField(null)
+      copyTimerRef.current = null
+    }, 2000)
   }
 
   const selectedAsset = selectedProduct ? brandAsset(selectedProduct.keyword) : null
@@ -580,6 +637,7 @@ export function GiftCardsPage() {
                     {recommendedProducts.map((p, idx) => {
                       const asset = brandAsset(p.keyword)
                       const minPrice = minPriceInr(p.packs)
+                      const maxDiscount = maxDiscountPercent(p.packs)
                       const isOos = minPrice === null
                       const badgeLabel = DAILY_RECOMMEND_BADGES[idx % DAILY_RECOMMEND_BADGES.length]
                       return (
@@ -634,6 +692,11 @@ export function GiftCardsPage() {
                           <p className="mt-2.5 text-[12px] font-extrabold text-slate-900 dark:text-white leading-tight line-clamp-2 min-h-[30px]">
                             {p.name}
                           </p>
+                          {!isOos && maxDiscount !== null && (
+                            <span className="mt-1 inline-flex w-fit items-center rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-black text-emerald-700 dark:text-emerald-400">
+                              Up to {maxDiscount}% OFF
+                            </span>
+                          )}
 
                           <div className="mt-2 pt-2 border-t border-[#f7a83b]/15 flex items-center justify-between gap-1 w-full">
                             {minPrice ? (
@@ -735,6 +798,7 @@ export function GiftCardsPage() {
                   {filteredProducts.map((product) => {
                     const asset = brandAsset(product.keyword)
                     const minPrice = minPriceInr(product.packs)
+                    const maxDiscount = maxDiscountPercent(product.packs)
                     const availablePacksCount = product.packs.filter((p) => p.inStock).length
                     const isOos = minPrice === null
                     return (
@@ -800,9 +864,16 @@ export function GiftCardsPage() {
                             <span className="text-[13px] font-black text-slate-900 dark:text-white line-clamp-2 leading-snug min-h-[34px] block">
                               {product.name}
                             </span>
-                            <span className="inline-block text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400">
-                              {minPrice ? `Starts ₹${formatInrCompact(minPrice)}` : 'Restocking soon'}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-block text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400">
+                                {minPrice ? `Starts ₹${formatInrCompact(minPrice)}` : 'Restocking soon'}
+                              </span>
+                              {!isOos && maxDiscount !== null && (
+                                <span className="inline-flex items-center rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-black text-emerald-700 dark:text-emerald-400">
+                                  Up to {maxDiscount}% OFF
+                                </span>
+                              )}
+                            </div>
                           </div>
 
                           {isOos ? (
@@ -887,6 +958,16 @@ export function GiftCardsPage() {
             <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
               {step === 'success' ? (
                 <div className="text-center space-y-4 py-1">
+                  {currentOrder && (
+                    <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                      <span className="font-mono font-bold">
+                        ID: {currentOrder.displayId ?? currentOrder.id}
+                      </span>
+                      {currentOrder.createdAt && (
+                        <span>· {formatOrderDateTime(currentOrder.createdAt)}</span>
+                      )}
+                    </div>
+                  )}
                   {currentOrder?.status === 'FAILED' ? (
                     <>
                       <div className="w-16 h-16 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto ring-8 ring-rose-500/10">
@@ -1008,37 +1089,57 @@ export function GiftCardsPage() {
                       )}
 
                       <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-50/70 via-slate-50 to-slate-50 dark:from-emerald-950/20 dark:via-slate-800/70 dark:to-slate-800/70 border border-emerald-500/25 space-y-2.5 text-left">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10px] font-extrabold uppercase text-emerald-700 dark:text-emerald-400 tracking-wider">
-                            Your Digital Voucher
-                          </span>
+                        <span className="text-[10px] font-extrabold uppercase text-emerald-700 dark:text-emerald-400 tracking-wider block">
+                          Your Digital Voucher
+                        </span>
+
+                        <div className="bg-white dark:bg-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <span className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                              Voucher Code
+                            </span>
+                            <span className="font-mono text-sm font-black text-slate-900 dark:text-white tracking-wider break-all block">
+                              {code.data.code}
+                            </span>
+                          </div>
                           <button
                             type="button"
-                            onClick={handleCopy}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-500 transition-colors cursor-pointer flex items-center gap-1 text-[11px] font-bold shrink-0"
+                            onClick={() => handleCopy(code.data.code, 'code')}
+                            aria-label="Copy voucher code"
+                            title={copiedField === 'code' ? 'Copied' : 'Copy voucher code'}
+                            className="p-1.5 rounded-lg bg-transparent text-slate-400 hover:text-emerald-600 dark:text-slate-400 dark:hover:text-emerald-400 transition-colors cursor-pointer shrink-0 flex items-center justify-center"
                           >
-                            {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                            <span>{copied ? 'Copied' : 'Copy'}</span>
+                            {copiedField === 'code' ? (
+                              <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                            ) : (
+                              <Copy className="w-4 h-4" />
+                            )}
                           </button>
                         </div>
 
-                        <div className="bg-white dark:bg-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 space-y-0.5">
-                          <span className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 block">
-                            Voucher Code
-                          </span>
-                          <span className="font-mono text-sm font-black text-slate-900 dark:text-white tracking-wider break-all block">
-                            {code.data.code}
-                          </span>
-                        </div>
-
                         {code.data.pin && (
-                          <div className="bg-white dark:bg-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 space-y-0.5">
-                            <span className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 block">
-                              PIN
-                            </span>
-                            <span className="font-mono text-sm font-black text-slate-900 dark:text-white tracking-[0.2em] break-all block">
-                              {code.data.pin}
-                            </span>
+                          <div className="bg-white dark:bg-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <span className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                                PIN
+                              </span>
+                              <span className="font-mono text-sm font-black text-slate-900 dark:text-white tracking-[0.2em] break-all block">
+                                {code.data.pin}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(code.data.pin!, 'pin')}
+                              aria-label="Copy PIN"
+                              title={copiedField === 'pin' ? 'Copied' : 'Copy PIN'}
+                              className="p-1.5 rounded-lg bg-transparent text-slate-400 hover:text-emerald-600 dark:text-slate-400 dark:hover:text-emerald-400 transition-colors cursor-pointer shrink-0 flex items-center justify-center"
+                            >
+                              {copiedField === 'pin' ? (
+                                <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                              ) : (
+                                <Copy className="w-4 h-4" />
+                              )}
+                            </button>
                           </div>
                         )}
 
@@ -1150,6 +1251,7 @@ export function GiftCardsPage() {
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {inStockPacks.map((pack) => {
                         const active = !isCustomSelected && selectedPack?.optionId === pack.optionId
+                        const discount = packDiscountPercent(pack)
                         return (
                           <button
                             key={pack.optionId}
@@ -1168,12 +1270,29 @@ export function GiftCardsPage() {
                             <span className="text-xs font-black block truncate">{pack.label}</span>
                             <span
                               className={cn(
-                                'text-[10px] font-mono block mt-0.5',
+                                'text-[10px] font-mono flex items-center justify-center gap-1 mt-0.5',
                                 active ? 'text-slate-900 font-bold' : 'text-slate-500 dark:text-slate-400',
                               )}
                             >
-                              ₹{grp2(pack.priceInr)}
+                              <span>₹{grp2(pack.priceInr)}</span>
+                              {discount !== null && (
+                                <span className={cn('line-through opacity-65 text-[9px]', active ? 'text-slate-900' : 'text-slate-400')}>
+                                  ₹{formatInrCompact(pack.faceValueInr)}
+                                </span>
+                              )}
                             </span>
+                            {discount !== null && (
+                              <span
+                                className={cn(
+                                  'mt-1 inline-flex items-center rounded-full px-1.5 py-0.5 text-[9px] font-black',
+                                  active
+                                    ? 'bg-slate-950/15 text-slate-950'
+                                    : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+                                )}
+                              >
+                                {discount}% OFF
+                              </span>
+                            )}
                           </button>
                         )
                       })}

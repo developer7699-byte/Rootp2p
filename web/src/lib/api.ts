@@ -21,38 +21,99 @@ export class ApiError extends Error {
   }
 }
 
+const PUBLIC_AUTH_PATHS = new Set([
+  '/auth/refresh',
+  '/auth/login',
+  '/auth/login/verify',
+  '/auth/register',
+  '/auth/register/verify',
+  '/auth/forgot-password',
+  '/auth/forgot-password/verify',
+  '/auth/reset-password',
+  '/auth/google',
+])
+
+let refreshPromise: Promise<string | null> | null = null
+
+async function doRefresh(failedToken: string): Promise<string | null> {
+  // Another request (or another tab while we waited for the lock) may have
+  // already rotated the tokens.
+  const latestAccess = localStorage.getItem('nx.access')
+  if (latestAccess && latestAccess !== failedToken) {
+    return latestAccess
+  }
+
+  const refreshToken = localStorage.getItem('nx.refresh')
+  if (!refreshToken) return null
+
+  try {
+    const refreshRes = await fetch(`${API}/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    })
+    const refreshBody = (await refreshRes.json().catch(() => ({}))) as Envelope<{
+      accessToken: string
+      refreshToken: string
+    }>
+    if (refreshRes.ok && refreshBody.success && refreshBody.data?.accessToken) {
+      // Do not resurrect a session if the user logged out while refreshing.
+      if (localStorage.getItem('nx.refresh') !== refreshToken) {
+        return localStorage.getItem('nx.access')
+      }
+      localStorage.setItem('nx.access', refreshBody.data.accessToken)
+      localStorage.setItem('nx.refresh', refreshBody.data.refreshToken)
+      return refreshBody.data.accessToken
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+async function refreshAccessToken(failedToken: string): Promise<string | null> {
+  const latestAccess = localStorage.getItem('nx.access')
+  if (latestAccess && latestAccess !== failedToken) {
+    return latestAccess
+  }
+
+  if (!refreshPromise) {
+    refreshPromise = (
+      typeof navigator !== 'undefined' && navigator.locks?.request
+        ? navigator.locks.request('nx.auth.refresh', () => doRefresh(failedToken))
+        : doRefresh(failedToken)
+    ).finally(() => {
+      refreshPromise = null
+    })
+  }
+
+  return refreshPromise
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  let token = localStorage.getItem('nx.access')
+  const token = localStorage.getItem('nx.access')
   const headers = new Headers(init?.headers)
   headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
-  
+
   let res = await fetch(`${API}${path}`, { ...init, headers })
   let body = (await res.json().catch(() => ({}))) as Envelope<T>
 
-  // Auto-refresh token on 401 or TOKEN_INVALID
+  // Auto-refresh token on 401 or TOKEN_INVALID (single-flight so concurrent
+  // requests do not replay the same rotated refresh token and trip reuse
+  // detection on the server).
   if (
     (!res.ok || !body.success) &&
     (res.status === 401 || body.error?.code === 'TOKEN_INVALID') &&
+    token &&
     localStorage.getItem('nx.refresh') &&
-    path !== '/auth/refresh'
+    !PUBLIC_AUTH_PATHS.has(path)
   ) {
-    try {
-      const refreshRes = await fetch(`${API}/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken: localStorage.getItem('nx.refresh') }),
-      })
-      const refreshBody = (await refreshRes.json().catch(() => ({}))) as Envelope<{ accessToken: string; refreshToken: string }>
-      if (refreshRes.ok && refreshBody.success && refreshBody.data?.accessToken) {
-        localStorage.setItem('nx.access', refreshBody.data.accessToken)
-        localStorage.setItem('nx.refresh', refreshBody.data.refreshToken)
-        headers.set('Authorization', `Bearer ${refreshBody.data.accessToken}`)
-        res = await fetch(`${API}${path}`, { ...init, headers })
-        body = (await res.json().catch(() => ({}))) as Envelope<T>
-      }
-    } catch {
-      // Refresh failed, proceed to error handling
+    const nextToken = await refreshAccessToken(token)
+    if (nextToken) {
+      headers.set('Authorization', `Bearer ${nextToken}`)
+      res = await fetch(`${API}${path}`, { ...init, headers })
+      body = (await res.json().catch(() => ({}))) as Envelope<T>
     }
   }
 

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { desc, eq, sql } from 'drizzle-orm';
+import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../db/schema';
 import { DRIZZLE } from '../ledger/account.service';
@@ -8,6 +8,13 @@ type Db = NodePgDatabase<typeof schema>;
 
 /** A page size that protects the server from a question nobody meant to ask. */
 const MAX_ROWS = 200;
+
+const ROLE_PRIORITY: Record<string, number> = {
+  SUPER_ADMIN: 0,
+  SUPPORT: 1,
+  MERCHANT: 2,
+  CUSTOMER: 3,
+};
 
 /**
  * What an administrator can look at (PRD §9.2).
@@ -23,7 +30,7 @@ export class AdminReadService {
   constructor(@Inject(DRIZZLE) private readonly db: Db) {}
 
   async users(limit = 100) {
-    return this.db
+    const rows = await this.db
       .select({
         id: schema.user.id,
         displayId: schema.user.displayId,
@@ -37,6 +44,39 @@ export class AdminReadService {
       .from(schema.user)
       .orderBy(desc(schema.user.createdAt))
       .limit(page(limit));
+
+    if (rows.length === 0) return [];
+
+    const roleRows = await this.db
+      .select({
+        userId: schema.userRole.userId,
+        roleName: schema.role.name,
+      })
+      .from(schema.userRole)
+      .innerJoin(schema.role, eq(schema.role.id, schema.userRole.roleId))
+      .where(
+        inArray(
+          schema.userRole.userId,
+          rows.map((r) => r.id),
+        ),
+      );
+
+    const rolesByUser = new Map<string, string[]>();
+    for (const rr of roleRows) {
+      const list = rolesByUser.get(rr.userId) ?? [];
+      list.push(rr.roleName);
+      rolesByUser.set(rr.userId, list);
+    }
+    for (const list of rolesByUser.values()) {
+      list.sort(
+        (a, b) => (ROLE_PRIORITY[a] ?? 99) - (ROLE_PRIORITY[b] ?? 99),
+      );
+    }
+
+    return rows.map((u) => ({
+      ...u,
+      roles: rolesByUser.get(u.id) ?? [],
+    }));
   }
 
   async orders(limit = 100) {

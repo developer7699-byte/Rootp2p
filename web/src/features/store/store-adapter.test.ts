@@ -1,5 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { buyGiftCard, PriceChangedError } from './store-adapter'
+import {
+  buyGiftCard,
+  maxDiscountPercent,
+  packDiscountPercent,
+  PriceChangedError,
+} from './store-adapter'
 
 beforeEach(() => {
   localStorage.clear()
@@ -70,4 +75,29 @@ it('surfaces a moved price as a catchable PriceChangedError carrying the new fig
     expect((err as PriceChangedError).newPriceInr).toBe('523.00')
     expect((err as PriceChangedError).newUsdt).toBeNull()
   }
+})
+
+it('computes floored customer discount % and hides zero or negative discounts', () => {
+  expect(packDiscountPercent({ faceValueInr: '2500.00', priceInr: '2373.50' })).toBe(5)
+  expect(packDiscountPercent({ faceValueInr: '100.00', priceInr: '71.00' })).toBe(29)
+  expect(packDiscountPercent({ faceValueInr: '10.00', priceInr: '10.05' })).toBeNull()
+  expect(packDiscountPercent({ faceValueInr: '100.00', priceInr: '100.00' })).toBeNull()
+  expect(packDiscountPercent({ faceValueInr: '100.00', priceInr: '99.50' })).toBeNull()
+  expect(packDiscountPercent({ faceValueInr: '0.00', priceInr: '0.00' })).toBeNull()
+})
+
+it('picks the highest positive discount across in-stock packs only', () => {
+  expect(
+    maxDiscountPercent([
+      { faceValueInr: '500.00', priceInr: '450.00', inStock: false },
+      { faceValueInr: '1000.00', priceInr: '950.00', inStock: true },
+      { faceValueInr: '2500.00', priceInr: '2373.50', inStock: true },
+      { faceValueInr: '10.00', priceInr: '10.05', inStock: true },
+    ]),
+  ).toBe(5)
+  expect(
+    maxDiscountPercent([
+      { faceValueInr: '10.00', priceInr: '10.05', inStock: true },
+    ]),
+  ).toBeNull()
 })

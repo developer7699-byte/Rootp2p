@@ -63,11 +63,13 @@ import { dp2, grp2 } from './wallet-adapter'
 import {
   fetchCatalogue,
   fetchMyVouchers,
+  formatOrderDateTime,
   isGamingOrder,
   isGamingProduct,
   revealVoucher,
   type GiftCardOrder,
 } from '@/features/store/store-adapter'
+import { fetchMyRecharges } from '@/features/recharge/recharge-adapter'
 import { brandAsset } from '@/features/store/brand-assets'
 
 type Order = {
@@ -86,30 +88,140 @@ type Order = {
 /* =========================================================================
    1. ORDERS LIST (/customer/orders)
    ========================================================================= */
+type UnifiedOrderCategory = 'P2P' | 'GIFT_CARDS' | 'GAME_TOPUP' | 'RECHARGES'
+type UnifiedOrderItem = {
+  key: string
+  category: UnifiedOrderCategory
+  title: string
+  subtitle: string
+  displayId: string
+  status: string
+  inrAmount: string
+  usdtAmount: string
+  timestamp: string
+  sortTime: number
+  to: string
+  side?: 'BUY' | 'SELL'
+}
+
 export function OrdersList() {
-  const [activeFilter, setActiveFilter] = useState<'ALL' | 'P2P' | 'UPI' | 'UTILITIES'>('ALL')
+  const [activeFilter, setActiveFilter] = useState<'ALL' | UnifiedOrderCategory>('ALL')
   const q = useQuery({ queryKey: ['orders'], queryFn: fetchOrders })
-
-  // The customer's own orders only: the feed also returns merchant-side rows.
-  const orders: Order[] = (q.data ?? [])
-    .filter((d) => d.role === 'CUSTOMER')
-    .map((d) => ({
-      id: d.orderId,
-      displayId: d.displayId,
-      kind: d.side === 'BUY' ? 'BUY_USDT' : 'SELL_USDT',
-      status: d.status,
-      usdtAmount: dp2(d.usdtAmount),
-      inrAmount: grp2(d.inrAmount),
-      timeline: [],
-    }))
-
-  const filteredOrders = orders.filter((o) => {
-    if (activeFilter === 'ALL') return true
-    if (activeFilter === 'P2P') return o.kind.includes('BUY') || o.kind.includes('SELL')
-    if (activeFilter === 'UPI') return o.kind.includes('UPI')
-    if (activeFilter === 'UTILITIES') return o.kind.includes('UTILITY') || o.kind.includes('GIFT')
-    return true
+  const giftQuery = useQuery({
+    queryKey: ['store', 'orders'],
+    queryFn: fetchMyVouchers,
+    retry: false,
   })
+  const rechargeQuery = useQuery({
+    queryKey: ['recharge', 'orders'],
+    queryFn: fetchMyRecharges,
+    retry: false,
+  })
+  const catQuery = useQuery({
+    queryKey: ['store', 'catalogue'],
+    queryFn: fetchCatalogue,
+    staleTime: 60_000,
+    retry: false,
+  })
+
+  const gamingProductIds = new Set(
+    (Array.isArray(catQuery.data?.products) ? catQuery.data.products : [])
+      .filter((p) => p.productId !== null && isGamingProduct(p))
+      .map((p) => p.productId as number),
+  )
+
+  const p2pOrders: UnifiedOrderItem[] = (Array.isArray(q.data) ? q.data : [])
+    .filter((d) => d.role === 'CUSTOMER')
+    .map((d) => {
+      const ts = (d as { createdAt?: string }).createdAt ?? d.updatedAt
+      return {
+        key: `p2p-${d.orderId}`,
+        category: 'P2P',
+        title: d.side === 'BUY' ? 'BUY USDT' : 'SELL USDT',
+        subtitle: 'P2P Crypto',
+        displayId: d.displayId,
+        status: d.status,
+        inrAmount: grp2(d.inrAmount),
+        usdtAmount: dp2(d.usdtAmount),
+        timestamp: formatOrderDateTime(ts),
+        sortTime: ts ? Date.parse(ts) || 0 : 0,
+        to: `/customer/orders/${d.orderId}`,
+        side: d.side,
+      }
+    })
+
+  const storeOrders: UnifiedOrderItem[] = (Array.isArray(giftQuery.data) ? giftQuery.data : []).map((o) => {
+    const gaming = isGamingOrder(o) || (o.productId !== null && gamingProductIds.has(o.productId))
+    return {
+      key: `store-${o.id}`,
+      category: gaming ? 'GAME_TOPUP' : 'GIFT_CARDS',
+      title: `${o.productName}${o.packLabel ? ` · ${o.packLabel}` : ''}`,
+      subtitle: gaming ? 'Game Top-Up' : 'Gift Card',
+      displayId: o.displayId ?? o.id,
+      status: o.status,
+      inrAmount: grp2(o.priceInr),
+      usdtAmount: dp2(o.usdtAmount),
+      timestamp: formatOrderDateTime(o.createdAt),
+      sortTime: o.createdAt ? Date.parse(o.createdAt) || 0 : 0,
+      to: gaming ? '/customer/game-topup/orders' : '/customer/gift-cards/orders',
+    }
+  })
+
+  const rechargeOrders: UnifiedOrderItem[] = (
+    Array.isArray(rechargeQuery.data) ? rechargeQuery.data : []
+  ).map((r) => ({
+    key: `recharge-${r.id}`,
+    category: 'RECHARGES',
+    title: `${r.operatorName}${r.number ? ` · ${r.number}` : ''}`,
+    subtitle: r.serviceType === 'DTH' ? 'DTH Recharge' : 'Mobile Recharge',
+    displayId: r.displayId ?? r.id,
+    status: r.status,
+    inrAmount: grp2(r.amountInr),
+    usdtAmount: dp2(r.usdtAmount),
+    timestamp: formatOrderDateTime(r.createdAt),
+    sortTime: r.createdAt ? Date.parse(r.createdAt) || 0 : 0,
+    to: '/customer/utilities/recharges',
+  }))
+
+  const allOrders = [...p2pOrders, ...storeOrders, ...rechargeOrders].sort(
+    (a, b) => b.sortTime - a.sortTime,
+  )
+
+  const categoryCounts: Record<'ALL' | UnifiedOrderCategory, number> = {
+    ALL: allOrders.length,
+    P2P: p2pOrders.length,
+    GIFT_CARDS: storeOrders.filter((o) => o.category === 'GIFT_CARDS').length,
+    GAME_TOPUP: storeOrders.filter((o) => o.category === 'GAME_TOPUP').length,
+    RECHARGES: rechargeOrders.length,
+  }
+
+  const filteredOrders =
+    activeFilter === 'ALL' ? allOrders : allOrders.filter((o) => o.category === activeFilter)
+
+  const isLoading =
+    activeFilter === 'ALL'
+      ? q.isLoading && giftQuery.isLoading && rechargeQuery.isLoading
+      : activeFilter === 'P2P'
+        ? q.isLoading
+        : activeFilter === 'RECHARGES'
+          ? rechargeQuery.isLoading
+          : giftQuery.isLoading
+
+  const isError =
+    activeFilter === 'ALL'
+      ? q.isError && giftQuery.isError && rechargeQuery.isError
+      : activeFilter === 'P2P'
+        ? q.isError
+        : activeFilter === 'RECHARGES'
+          ? rechargeQuery.isError
+          : giftQuery.isError
+
+  const activeError =
+    activeFilter === 'RECHARGES'
+      ? rechargeQuery.error
+      : activeFilter === 'GIFT_CARDS' || activeFilter === 'GAME_TOPUP'
+        ? giftQuery.error
+        : q.error
 
   const emptyCopy =
     activeFilter === 'P2P'
@@ -119,26 +231,33 @@ export function OrdersList() {
           ctaLabel: 'Buy / Sell USDT',
           ctaTo: '/customer/buy',
         }
-      : activeFilter === 'UPI'
-      ? {
-          title: 'No UPI QR payments yet',
-          desc: 'Scan any merchant UPI QR code to pay directly using your USDT balance.',
-          ctaLabel: 'Scan & Pay QR',
-          ctaTo: '/customer/pay/scan',
-        }
-      : activeFilter === 'UTILITIES'
-      ? {
-          title: 'No bills or gift card orders yet',
-          desc: 'Recharge mobile, pay bills, or grab instant brand vouchers anytime.',
-          ctaLabel: 'Explore Bills & Gifts',
-          ctaTo: '/customer/gift-cards',
-        }
-      : {
-          title: 'No orders yet',
-          desc: 'You have not placed any P2P trades, UPI QR payments, or utility orders yet.',
-          ctaLabel: 'Start Trading USDT',
-          ctaTo: '/customer/buy',
-        }
+      : activeFilter === 'GIFT_CARDS'
+        ? {
+            title: 'No gift card orders yet',
+            desc: 'Grab instant digital brand vouchers using your USDT balance.',
+            ctaLabel: 'Browse Gift Cards',
+            ctaTo: '/customer/gift-cards',
+          }
+        : activeFilter === 'GAME_TOPUP'
+          ? {
+              title: 'No game top-up orders yet',
+              desc: 'Top up UID games or grab instant PC & console game keys.',
+              ctaLabel: 'Browse Game Top-Ups',
+              ctaTo: '/customer/game-topup',
+            }
+          : activeFilter === 'RECHARGES'
+            ? {
+                title: 'No recharge orders yet',
+                desc: 'Top up a prepaid mobile or DTH connection using your USDT balance.',
+                ctaLabel: 'New Recharge',
+                ctaTo: '/customer/utilities/mobile-recharge',
+              }
+            : {
+                title: 'No orders yet',
+                desc: 'You have not placed any P2P trades, gift cards, game top-ups, or recharges yet.',
+                ctaLabel: 'Start Trading USDT',
+                ctaTo: '/customer/buy',
+              }
 
   return (
     <div className="space-y-4 max-w-lg mx-auto w-full pb-2 overflow-x-clip">
@@ -150,7 +269,9 @@ export function OrdersList() {
             <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white truncate">
               My Orders &amp; Swaps
             </h1>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">P2P Escrow &amp; Utility History</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              P2P, Gift Cards, Games &amp; Recharges
+            </p>
           </div>
         </div>
 
@@ -159,33 +280,42 @@ export function OrdersList() {
         </span>
       </div>
 
-      {/* Filter Tabs */}
+      {/* Category Filter Tabs */}
       <div className="flex gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-900/60 overflow-x-auto no-scrollbar">
-        {[
-          { id: 'ALL', label: 'All Orders' },
-          { id: 'P2P', label: 'P2P Crypto' },
-          { id: 'UPI', label: 'UPI QR' },
-          { id: 'UTILITIES', label: 'Bills & Gifts' },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveFilter(tab.id as any)}
-            className={cn(
-              'flex-1 py-1.5 px-3 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer',
-              activeFilter === tab.id
-                ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
-                : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-            )}
-          >
-            {tab.label}
-          </button>
-        ))}
+        {(
+          [
+            { id: 'ALL', label: 'All Orders' },
+            { id: 'P2P', label: 'P2P Crypto' },
+            { id: 'GIFT_CARDS', label: 'Gift Cards' },
+            { id: 'GAME_TOPUP', label: 'Game Top-Up' },
+            { id: 'RECHARGES', label: 'Recharges' },
+          ] as const
+        ).map((tab) => {
+          const count = categoryCounts[tab.id]
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveFilter(tab.id)}
+              className={cn(
+                'py-1.5 px-3 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1',
+                activeFilter === tab.id
+                  ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white',
+              )}
+            >
+              <span>{tab.label}</span>
+              {count > 0 && (
+                <span className="text-[10px] font-mono opacity-65">({count})</span>
+              )}
+            </button>
+          )
+        })}
       </div>
 
       {/* Orders List / Loading / Error / Empty State */}
       <div className="space-y-2.5">
-        {q.isLoading ? (
+        {isLoading ? (
           <div className="space-y-2.5 animate-pulse" aria-busy="true">
             {[0, 1, 2].map((i) => (
               <div
@@ -194,7 +324,7 @@ export function OrdersList() {
               />
             ))}
           </div>
-        ) : q.isError ? (
+        ) : isError ? (
           <div className="p-6 rounded-3xl bg-white dark:bg-[#111827] border border-rose-200 dark:border-rose-500/25 text-center space-y-3 shadow-2xs">
             <div className="w-11 h-11 rounded-2xl bg-rose-500/10 text-rose-500 mx-auto flex items-center justify-center">
               <AlertCircle className="w-5 h-5" />
@@ -202,12 +332,18 @@ export function OrdersList() {
             <div className="space-y-1">
               <p className="text-sm font-black text-slate-900 dark:text-white">Could not load orders</p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {q.error instanceof Error ? q.error.message : 'Please check your connection and try again.'}
+                {activeError instanceof Error
+                  ? activeError.message
+                  : 'Please check your connection and try again.'}
               </p>
             </div>
             <button
               type="button"
-              onClick={() => void q.refetch()}
+              onClick={() => {
+                void q.refetch()
+                void giftQuery.refetch()
+                void rechargeQuery.refetch()
+              }}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 text-xs font-black cursor-pointer transition-transform active:scale-95"
             >
               Retry
@@ -232,7 +368,7 @@ export function OrdersList() {
                 <span>{emptyCopy.ctaLabel}</span>
                 <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
               </Link>
-              {activeFilter !== 'ALL' && orders.length > 0 && (
+              {activeFilter !== 'ALL' && allOrders.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setActiveFilter('ALL')}
@@ -246,43 +382,56 @@ export function OrdersList() {
         ) : (
           filteredOrders.map((o) => {
             const isCompleted = o.status === 'COMPLETED'
+            const isFailed = o.status === 'FAILED'
+            const isReview = o.status === 'MANUAL_REVIEW'
             const isLocked = o.status === 'ACCEPTED'
+            const isInFlight = o.status === 'PENDING' || o.status === 'PROCESSING'
 
             return (
               <Link
-                key={o.id}
-                to={`/customer/orders/${o.id}`}
-                className="p-3.5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 flex items-center justify-between hover:border-emerald-500/40 hover:shadow-xs transition-all group block shadow-2xs"
+                key={o.key}
+                to={o.to}
+                className="p-3.5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 hover:border-emerald-500/40 hover:shadow-xs transition-all group shadow-2xs"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div
                     className={cn(
                       'w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 text-base',
-                      o.kind.includes('BUY') || o.kind.includes('SELL')
+                      o.category === 'P2P'
                         ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400'
-                        : o.kind.includes('UPI')
-                        ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
-                        : 'bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400'
+                        : o.category === 'GAME_TOPUP'
+                          ? 'bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400'
+                          : o.category === 'RECHARGES'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+                            : 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400',
                     )}
                   >
-                    {o.kind.includes('BUY') ? (
-                      <ArrowDownLeft className="w-5 h-5 text-emerald-500" />
-                    ) : o.kind.includes('SELL') ? (
-                      <ArrowUpRight className="w-5 h-5 text-blue-500" />
-                    ) : o.kind.includes('UPI') ? (
-                      <QrCode className="w-5 h-5 text-emerald-500" />
+                    {o.category === 'P2P' ? (
+                      o.side === 'BUY' ? (
+                        <ArrowDownLeft className="w-5 h-5 text-emerald-500" />
+                      ) : (
+                        <ArrowUpRight className="w-5 h-5 text-blue-500" />
+                      )
+                    ) : o.category === 'GAME_TOPUP' ? (
+                      <Gamepad2 className="w-5 h-5 text-purple-500" />
+                    ) : o.category === 'RECHARGES' ? (
+                      <Smartphone className="w-5 h-5 text-emerald-500" />
                     ) : (
-                      <Gift className="w-5 h-5 text-purple-500" />
+                      <Gift className="w-5 h-5 text-amber-500" />
                     )}
                   </div>
 
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="text-xs font-black text-slate-900 dark:text-white truncate">
-                        {o.beneficiary || o.kind.replace('_', ' ')}
+                        {o.title}
                       </span>
                     </div>
-                    <span className="text-[10px] text-slate-400 font-mono block">
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 block truncate">
+                      {o.subtitle}
+                      {o.timestamp ? ` · ${o.timestamp}` : ''}
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-mono block truncate">
                       ID: {o.displayId}
                     </span>
                   </div>
@@ -302,15 +451,21 @@ export function OrdersList() {
                         o.status === 'AWAITING_MERCHANT'
                           ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 animate-pulse'
                           : isCompleted
-                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                          : o.status === 'PAYMENT_SUBMITTED'
-                          ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
-                          : isLocked
-                          ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                          : 'bg-slate-100 text-slate-500'
+                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                            : isFailed
+                              ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                              : isReview || isLocked
+                                ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                                : o.status === 'PAYMENT_SUBMITTED' || isInFlight
+                                  ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500',
                       )}
                     >
-                      {o.status === 'AWAITING_MERCHANT' ? '📡 BROADCASTING' : o.status.replace('_', ' ')}
+                      {o.status === 'AWAITING_MERCHANT'
+                        ? '📡 BROADCASTING'
+                        : isReview
+                          ? 'IN REVIEW'
+                          : o.status.replace('_', ' ')}
                     </span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
@@ -953,14 +1108,14 @@ function orderStatusBadge(status: GiftCardOrder['status']) {
 }
 
 function GiftHistoryCode({ order }: { order: GiftCardOrder }) {
-  const [copiedField, setCopiedField] = useState<'all' | 'code' | 'pin' | null>(null)
+  const [copiedField, setCopiedField] = useState<'code' | 'pin' | null>(null)
   const [isVisible, setIsVisible] = useState(true)
   const revealMut = useMutation({
     mutationFn: () => revealVoucher(order.id),
     onSuccess: () => setIsVisible(true),
   })
 
-  function copyValue(text: string, field: 'all' | 'code' | 'pin') {
+  function copyValue(text: string, field: 'code' | 'pin') {
     navigator.clipboard?.writeText(text)
     setCopiedField(field)
     setTimeout(() => setCopiedField(null), 2000)
@@ -1039,33 +1194,14 @@ function GiftHistoryCode({ order }: { order: GiftCardOrder }) {
             <CheckCircle2 className="w-3.5 h-3.5" />
             Voucher Unlocked
           </span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setIsVisible(false)}
-              className="px-2.5 py-1 rounded-lg bg-white/90 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
-            >
-              <EyeOff className="w-3 h-3" />
-              <span>Hide</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                copyValue(
-                  code.pin ? `Code: ${code.code}\nPIN: ${code.pin}` : code.code,
-                  'all',
-                )
-              }
-              className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer shadow-2xs transition-colors"
-            >
-              {copiedField === 'all' ? (
-                <Check className="w-3 h-3" />
-              ) : (
-                <Copy className="w-3 h-3" />
-              )}
-              <span>{copiedField === 'all' ? 'Copied' : 'Copy'}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setIsVisible(false)}
+            className="px-2.5 py-1 rounded-lg bg-white/90 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
+          >
+            <EyeOff className="w-3 h-3" />
+            <span>Hide</span>
+          </button>
         </div>
 
         {/* Separate Voucher Code card */}
@@ -1377,11 +1513,7 @@ export function GiftHistory({ scope = 'vouchers' }: { scope?: 'vouchers' | 'gami
                     </div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                        {new Date(o.createdAt).toLocaleDateString('en-IN', {
-                          month: 'short',
-                          day: 'numeric',
-                          year: 'numeric',
-                        })}
+                        {formatOrderDateTime(o.createdAt)}
                       </span>
                       <span
                         className={cn(
@@ -1392,6 +1524,9 @@ export function GiftHistory({ scope = 'vouchers' }: { scope?: 'vouchers' | 'gami
                         {badge.label}
                       </span>
                     </div>
+                    <span className="text-[10px] font-mono text-slate-400 block truncate">
+                      ID: {o.displayId ?? o.id}
+                    </span>
                   </div>
                 </div>
 

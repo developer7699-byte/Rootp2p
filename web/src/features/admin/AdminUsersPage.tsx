@@ -22,6 +22,35 @@ import {
   type CapabilityKey,
 } from './admin-adapter'
 
+const ROLE_BADGE_STYLES: Record<string, string> = {
+  SUPER_ADMIN: 'bg-nx-accent/15 text-nx-accent border-nx-accent/30',
+  SUPPORT: 'bg-sky-500/10 text-sky-400 border-sky-500/25',
+  MERCHANT: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30',
+  CUSTOMER: 'bg-nx-surface text-nx-muted border-nx-border',
+}
+
+function RoleBadges({ roles }: { roles?: string[] }) {
+  const list = roles ?? []
+  if (list.length === 0) {
+    return <span className="text-[11px] text-nx-muted">—</span>
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      {list.map((role) => (
+        <span
+          key={role}
+          className={cn(
+            'inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border whitespace-nowrap',
+            ROLE_BADGE_STYLES[role] ?? 'bg-nx-surface text-nx-muted border-nx-border',
+          )}
+        >
+          {role}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 export function AdminUsers() {
   const { userId } = useParams()
   const { pathname } = useLocation()
@@ -235,6 +264,7 @@ export function AdminUsers() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <RoleBadges roles={u.roles} />
                   {u.emailVerifiedAt ? (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
                       <CheckCircle2 className="w-3 h-3" /> Email Verified
@@ -269,10 +299,11 @@ export function AdminUsers() {
 
         {/* Desktop Table */}
         <div className="hidden md:block overflow-x-auto no-scrollbar">
-          <table className="w-full min-w-[660px] text-left text-xs">
+          <table className="w-full min-w-[760px] text-left text-xs">
             <thead>
               <tr className="border-b border-nx-border text-nx-muted font-bold uppercase text-[10px] tracking-wider bg-nx-surface/60">
                 <th scope="col" className="py-3.5 pl-4">User</th>
+                <th scope="col" className="py-3.5">Role</th>
                 <th scope="col" className="py-3.5">Email Verified</th>
                 <th scope="col" className="py-3.5">Authenticator (MFA)</th>
                 {/* Demo KYC / Vault column hidden
@@ -288,14 +319,14 @@ export function AdminUsers() {
               {q.isPending ? (
                 Array.from({ length: 4 }).map((_, i) => (
                   <tr key={i}>
-                    <td colSpan={5} className="p-4">
+                    <td colSpan={6} className="p-4">
                       <Skeleton className="h-9 rounded-xl" />
                     </td>
                   </tr>
                 ))
               ) : filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-10 text-center text-nx-muted">
+                  <td colSpan={6} className="p-10 text-center text-nx-muted">
                     No users matched this filter.
                   </td>
                 </tr>
@@ -312,6 +343,10 @@ export function AdminUsers() {
                           <span className="text-[11px] text-nx-muted font-mono truncate block">{u.email}</span>
                         </div>
                       </div>
+                    </td>
+
+                    <td className="py-3.5">
+                      <RoleBadges roles={u.roles} />
                     </td>
 
                     <td className="py-3.5">
@@ -371,7 +406,11 @@ export function AdminUsers() {
         {selectedUser && (
           <div className="space-y-4 text-xs">
             {/* Identity & Security Details */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="p-3 rounded-2xl bg-nx-surface border border-nx-border space-y-1 col-span-2 sm:col-span-1">
+                <span className="text-nx-muted text-[10px] font-bold uppercase block">Role</span>
+                <RoleBadges roles={selectedUser.roles} />
+              </div>
               <div className="p-3 rounded-2xl bg-nx-surface border border-nx-border space-y-0.5">
                 <span className="text-nx-muted text-[10px] font-bold uppercase">Account Status</span>
                 <p className="font-black text-nx-text">{selectedUser.status}</p>
@@ -380,7 +419,7 @@ export function AdminUsers() {
                 <span className="text-nx-muted text-[10px] font-bold uppercase">Email</span>
                 <p className="font-black text-nx-text">{selectedUser.emailVerifiedAt ? 'Verified' : 'Unverified'}</p>
               </div>
-              <div className="p-3 rounded-2xl bg-nx-surface border border-nx-border space-y-0.5 col-span-2 sm:col-span-1">
+              <div className="p-3 rounded-2xl bg-nx-surface border border-nx-border space-y-0.5">
                 <span className="text-nx-muted text-[10px] font-bold uppercase">Authenticator MFA</span>
                 <p className="font-black text-nx-text">{selectedUser.mfaEnrolledAt ? 'Enrolled' : 'None'}</p>
               </div>

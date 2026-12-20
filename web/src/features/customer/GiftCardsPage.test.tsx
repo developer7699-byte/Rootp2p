@@ -310,8 +310,13 @@ it('shows the price-changed screen and buys at the new price on the second tap',
   )
 })
 
-it('shows the code once on success, with a copy button', async () => {
+it('shows the code once on success, with transparent icon-only copy buttons for code and PIN', async () => {
   const user = userEvent.setup()
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText },
+    configurable: true,
+  })
   mockFetchCatalogue.mockResolvedValue(catalogue())
   mockBuyGiftCard.mockResolvedValue(order())
   mockRevealVoucher.mockResolvedValue({ code: 'FLPKRT-9999', pin: '4321' })
@@ -324,7 +329,17 @@ it('shows the code once on success, with a copy button', async () => {
 
   const code = await screen.findByText(/FLPKRT-9999/)
   expect(code).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: /copy/i })).toBeInTheDocument()
+  const copyCodeBtn = screen.getByRole('button', { name: /copy voucher code/i })
+  const copyPinBtn = screen.getByRole('button', { name: /copy pin/i })
+  expect(copyCodeBtn).toHaveClass('bg-transparent')
+  expect(copyCodeBtn).toHaveTextContent('')
+  expect(copyPinBtn).toHaveClass('bg-transparent')
+  expect(copyPinBtn).toHaveTextContent('')
+
+  await user.click(copyCodeBtn)
+  expect(writeText).toHaveBeenCalledWith('FLPKRT-9999')
+  await user.click(copyPinBtn)
+  expect(writeText).toHaveBeenCalledWith('4321')
 
   // Shown exactly once.
   expect(screen.getAllByText(/FLPKRT-9999/)).toHaveLength(1)

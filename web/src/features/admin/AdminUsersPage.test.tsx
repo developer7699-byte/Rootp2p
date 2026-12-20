@@ -31,6 +31,7 @@ const user = (over: Record<string, unknown> = {}) => ({
   email: 'alice@example.test',
   displayName: 'Alice',
   status: 'ACTIVE',
+  roles: ['CUSTOMER'],
   emailVerifiedAt: '2026-11-01T00:00:00.000Z',
   mfaEnrolledAt: null,
   createdAt: '2026-11-01T00:00:00.000Z',
@@ -65,12 +66,14 @@ it('GETs /admin/users', async () => {
   await waitFor(() => expect(mockApi).toHaveBeenCalledWith('/admin/users'))
 })
 
-it('renders the live user identity and status', async () => {
-  renderUsers([user()])
+it('renders the live user identity, role and status', async () => {
+  renderUsers([user({ roles: ['MERCHANT', 'CUSTOMER'] })])
   // The page renders a table and a card list, both in the DOM, so the name and
   // the email legitimately appear twice — count rather than demand one node.
   await waitFor(() => expect(screen.getAllByText('Alice').length).toBeGreaterThan(0))
   expect(screen.getAllByText('alice@example.test').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('MERCHANT').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('CUSTOMER').length).toBeGreaterThan(0)
   expect(screen.getAllByText('ACTIVE').length).toBeGreaterThan(0)
 })
 

@@ -8,6 +8,7 @@ import {
   fetchMyRecharges,
   type RechargeOrder,
 } from '@/features/recharge/recharge-adapter'
+import { formatOrderDateTime } from '@/features/store/store-adapter'
 import { dp2, grp2 } from './wallet-adapter'
 
 /**
@@ -146,6 +147,15 @@ export function RechargeHistoryPage() {
                 </span>
                 <span className="text-[11px] font-mono text-slate-400">
                   {dp2(order.usdtAmount)} USDT
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                <span className="font-mono truncate">
+                  ID: {order.displayId ?? order.id}
+                </span>
+                <span className="whitespace-nowrap shrink-0">
+                  {formatOrderDateTime(order.createdAt)}
                 </span>
               </div>
 

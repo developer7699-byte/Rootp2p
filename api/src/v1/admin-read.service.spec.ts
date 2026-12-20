@@ -62,8 +62,27 @@ describe('the admin read surface (PRD §9.2)', () => {
     const [row] = await admin.users();
 
     expect(row.email).toBe('holder@example.test');
+    expect(row.roles).toEqual([]);
     const dump = JSON.stringify(row);
     expect(dump).not.toMatch(/passwordHash|password_hash|mfaSecret|mfa_secret/);
+  });
+
+  it('lists assigned roles ordered by privilege', async () => {
+    const roles = await t.pool.query<{ id: string; name: string }>(
+      `INSERT INTO role (name) VALUES ('CUSTOMER'), ('MERCHANT')
+       ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+       RETURNING id, name`,
+    );
+    for (const r of roles.rows) {
+      await t.pool.query(
+        `INSERT INTO user_role (user_id, role_id) VALUES ($1, $2)`,
+        [userId, r.id],
+      );
+    }
+
+    const [row] = await admin.users();
+
+    expect(row.roles).toEqual(['MERCHANT', 'CUSTOMER']);
   });
 
   it('lists ledger entries with the memo that explains them', async () => {

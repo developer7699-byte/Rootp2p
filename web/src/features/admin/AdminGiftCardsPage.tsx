@@ -346,18 +346,37 @@ export function AdminGiftCards() {
     /** `undefined` is the whole catalogue. */
     mutationFn: (keyword: string | undefined) =>
       syncCatalogue(keyword, catalogueReason.trim()),
-    onSuccess: async () => {
-      setCatalogueReason('')
+    onSuccess: async (res, keyword) => {
       setPendingFullSync(false)
+      const body =
+        res && typeof res === 'object' ? (res as Record<string, unknown>) : null
+      if (body && body.ok === false) {
+        const msg =
+          (typeof body.error === 'string' && body.error) ||
+          (typeof body.message === 'string' && body.message) ||
+          'Sync failed on the engine.'
+        setCatalogueError(msg)
+        showToast(msg)
+        await queryClient.invalidateQueries({ queryKey: ['admin', 'store', 'engine'] })
+        return
+      }
+      setCatalogueReason('')
+      setCatalogueError(null)
       // Deliberately says nothing about what the sync found: the response is
       // a report of a run that has already finished, and freshness is the
       // health tile's answer. Re-reading the engine is what updates it.
-      showToast('Sync requested. Catalogue freshness is shown above.')
+      showToast(
+        keyword
+          ? `Synced ${keyword}. Catalogue freshness is shown above.`
+          : 'Sync requested. Catalogue freshness is shown above.',
+      )
       await queryClient.invalidateQueries({ queryKey: ['admin', 'store', 'engine'] })
     },
     onError: (err: unknown) => {
       setPendingFullSync(false)
-      setCatalogueError(engineErrorText(err))
+      const msg = engineErrorText(err)
+      setCatalogueError(msg)
+      showToast(msg)
     },
   })
 
@@ -425,9 +444,12 @@ export function AdminGiftCards() {
   function withCatalogueReason(run: () => void): void {
     setCatalogueError(null)
     if (!catalogueReason.trim()) {
-      setCatalogueError(
-        'A catalogue change needs a reason — it goes on the audit trail.',
-      )
+      const msg = 'A catalogue change needs a reason — it goes on the audit trail.'
+      setCatalogueError(msg)
+      showToast(msg)
+      const input = document.getElementById('catalogue-reason')
+      input?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+      input?.focus?.()
       return
     }
     run()
@@ -1763,9 +1785,16 @@ export function AdminGiftCards() {
                                     onClick={() =>
                                       withCatalogueReason(() => syncMutation.mutate(row.keyword))
                                     }
-                                    className="rounded-xl border border-nx-border bg-nx-surface px-3 py-1.5 text-xs font-bold text-nx-text disabled:opacity-60"
+                                    className="inline-flex items-center gap-1.5 rounded-xl border border-nx-border bg-nx-surface px-3 py-1.5 text-xs font-bold text-nx-text disabled:opacity-60"
                                   >
-                                    Sync this product
+                                    {syncMutation.isPending && syncMutation.variables === row.keyword ? (
+                                      <>
+                                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                        Syncing…
+                                      </>
+                                    ) : (
+                                      'Sync this product'
+                                    )}
                                   </button>
                                   <button
                                     type="button"

@@ -80,3 +80,134 @@ it('surfaces a Nest-style error message, not the generic fallback', async () => 
     'That email and password do not match.',
   )
 })
+
+it('deduplicates concurrent refreshes so the rotated token is never replayed', async () => {
+  localStorage.setItem('nx.access', 'expired')
+  localStorage.setItem('nx.refresh', 'r1')
+
+  let refreshCalls = 0
+  let releaseRefresh!: () => void
+  const refreshGate = new Promise<void>((resolve) => {
+    releaseRefresh = resolve
+  })
+
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const auth = new Headers(init?.headers).get('Authorization')
+    if (url.endsWith('/auth/refresh')) {
+      refreshCalls += 1
+      await refreshGate
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          data: { accessToken: 'fresh', refreshToken: 'r2' },
+        }),
+      }
+    }
+    if (auth === 'Bearer expired') {
+      return {
+        ok: false,
+        status: 401,
+        json: async () => ({
+          success: false,
+          error: { code: 'TOKEN_INVALID', message: 'expired' },
+        }),
+      }
+    }
+    if (auth === 'Bearer fresh') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, data: { url } }),
+      }
+    }
+    throw new Error(`unexpected ${url} ${auth}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  const p1 = api<{ url: string }>('/auth/me')
+  const p2 = api<{ url: string }>('/auth/me')
+
+  await new Promise((r) => setTimeout(r, 0))
+  expect(refreshCalls).toBe(1)
+  releaseRefresh()
+
+  const [r1, r2] = await Promise.all([p1, p2])
+  expect(r1.url).toMatch(/\/auth\/me$/)
+  expect(r2.url).toMatch(/\/auth\/me$/)
+  expect(refreshCalls).toBe(1)
+  expect(localStorage.getItem('nx.access')).toBe('fresh')
+  expect(localStorage.getItem('nx.refresh')).toBe('r2')
+})
+
+it('does not call /auth/refresh when /auth/login returns 401 with stale tokens', async () => {
+  localStorage.setItem('nx.access', 'stale')
+  localStorage.setItem('nx.refresh', 'r-stale')
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: false,
+    status: 401,
+    json: async () => ({
+      message: 'Bad credentials',
+      error: 'Unauthorized',
+      statusCode: 401,
+    }),
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  await expect(api('/auth/login', { method: 'POST' })).rejects.toThrow('Bad credentials')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('reuses a freshly rotated token when a delayed 401 arrives after refresh finished', async () => {
+  localStorage.setItem('nx.access', 'expired')
+  localStorage.setItem('nx.refresh', 'r1')
+
+  let releaseSecondInitial!: () => void
+  const secondGate = new Promise<void>((resolve) => {
+    releaseSecondInitial = resolve
+  })
+  let meCalls = 0
+  let refreshCalls = 0
+
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const auth = new Headers(init?.headers).get('Authorization')
+    if (url.endsWith('/auth/refresh')) {
+      refreshCalls += 1
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          data: { accessToken: 'fresh', refreshToken: 'r2' },
+        }),
+      }
+    }
+    if (auth === 'Bearer expired') {
+      meCalls += 1
+      if (meCalls === 2) await secondGate
+      return {
+        ok: false,
+        status: 401,
+        json: async () => ({
+          success: false,
+          error: { code: 'TOKEN_INVALID', message: 'expired' },
+        }),
+      }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, data: { ok: true } }),
+    }
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  const p1 = api<{ ok: boolean }>('/auth/me')
+  const p2 = api<{ ok: boolean }>('/auth/me')
+  await p1
+  releaseSecondInitial()
+  await p2
+
+  expect(refreshCalls).toBe(1)
+})

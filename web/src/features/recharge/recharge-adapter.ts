@@ -77,6 +77,7 @@ export const TERMINAL_STATUSES: RechargeStatus[] = [
  */
 export type RechargeOrder = {
   id: string
+  displayId?: string
   serviceType: ServiceType
   operatorCode: string
   operatorName: string

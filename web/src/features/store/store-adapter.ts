@@ -72,6 +72,7 @@ export type StoreRecommendations = {
  *  `revealVoucher`. */
 export type GiftCardOrder = {
   id: string
+  displayId?: string
   source: string
   productId: number | null
   productName: string
@@ -272,4 +273,51 @@ export async function fetchMyVouchers(): Promise<GiftCardOrder[]> {
 
 export async function revealVoucher(orderId: string): Promise<VoucherCode> {
   return api<VoucherCode>(`/store/orders/${orderId}/code`)
+}
+
+/**
+ * Customer-facing discount percentage computed strictly from browser-safe
+ * `faceValueInr` and `priceInr` (never from hidden provider cost/discount
+ * fields). Rounded down to a whole integer so the UI never over-promises;
+ * returns `null` when there is no positive discount (>= 1%).
+ */
+export function packDiscountPercent(
+  pack: Pick<GiftCardPack, 'faceValueInr' | 'priceInr'>,
+): number | null {
+  const face = Number(pack.faceValueInr)
+  const price = Number(pack.priceInr)
+  if (!Number.isFinite(face) || !Number.isFinite(price) || face <= 0) return null
+  if (price >= face) return null
+  const pct = Math.floor(((face - price) / face) * 100 + 1e-9)
+  return pct >= 1 ? pct : null
+}
+
+/** Highest positive customer discount across in-stock packs, or `null`. */
+export function maxDiscountPercent(
+  packs: ReadonlyArray<Pick<GiftCardPack, 'faceValueInr' | 'priceInr' | 'inStock'>>,
+): number | null {
+  let best: number | null = null
+  for (const pack of packs) {
+    if (!pack.inStock) continue
+    const pct = packDiscountPercent(pack)
+    if (pct !== null && (best === null || pct > best)) best = pct
+  }
+  return best
+}
+
+/** Consistent date + 12-hour time string (e.g. `21 Dec 2026, 12:00 PM`). */
+export function formatOrderDateTime(iso?: string | null): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return date
+    .toLocaleString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    })
+    .replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase())
 }

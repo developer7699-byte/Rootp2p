@@ -3967,3 +3967,44 @@ answer('2fa-deferred-r1', {
   Q5: [1, 'both screen when user tap/slide sell/withdrawl button if not configured show the plain simple user intitutive banner so user select an option and complete that configration and proceed.'],
   Q6: [0, ''],
 });
+round({
+  id: "R_ROOTER_DISCOUNT_UI_20261221",
+  title: "Gift Card & Game Top-Up Discount % Display",
+  settled: [],
+  qs: [
+    {
+      id: "Q1",
+      t: "Which UI should show Rooter's raw discount % (rooter_discount_percent)?",
+      ctx: "api/src/store/store.controller.spec.ts explicitly blocks discount_percent from customer endpoints. On a Rs 2,500 card where Rooter gives 6% off (Rs 2,350), a 1% margin makes the customer pay Rs 2,373.50 — which is really 5.06% off, not 6%. Showing Rooter's raw % to customers exposes your margin and does not match the price next to it.",
+      o: [
+        "Admin Panel only shows Rooter's raw %; Customer UI shows real customer discount from (faceValue - priceInr) / faceValue",
+        "Show Rooter's raw discount % on Customer UI too (updates API serializer & store.controller.spec.ts)",
+        "Customer UI shows Rooter's raw % only when priceInr < faceValueInr"
+      ],
+      r: 0,
+      why: "Keeps your margin private, preserves the existing store.controller.spec.ts leak guards, and ensures every customer discount badge matches the exact rupee price shown."
+    },
+    {
+      id: "Q2",
+      t: "On packs where the customer pays at or above face value (e.g. Google Play Rs 10 priced at Rs 10.05 because Rooter's -0.5% is smaller than the 1% margin), what should the badge show?",
+      ctx: "Showing a discount badge next to Rs 10.05 for a Rs 10 card looks like a pricing bug to customers.",
+      o: [
+        "Hide the badge whenever priceInr >= faceValueInr (or rounded discount is 0%)",
+        "Still show Rooter's discount % (e.g. 0.5% OFF) next to Rs 10.05"
+      ],
+      r: 0,
+      why: "Never confuses or misleads a customer into expecting a discount on a pack that costs more than face value."
+    },
+    {
+      id: "Q3",
+      t: "Where should the discount % badge appear?",
+      ctx: "Currently neither GiftCardsPage.tsx nor GameTopupPage.tsx shows any discount badge, even though faceValueInr and priceInr are already returned for every pack.",
+      o: [
+        "Both product grid cards ('Up to X% OFF') and pack buttons ('X% OFF' + strikethrough face value)",
+        "Pack selector buttons only (no badge on product grid cards)"
+      ],
+      r: 0,
+      why: "Customers see the saving while browsing and confirm the exact pack discount before buying."
+    }
+  ]
+});
