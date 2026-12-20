@@ -304,7 +304,7 @@ export function emailBrandConfigFrom(
   const logoUrl =
     overrides?.logoUrl?.trim() ||
     env.LOGO_URL?.trim() ||
-    `${appUrl}/rootp2p-icon.jpg?v=2`;
+    `${appUrl}/rootp2p-email-logo.jpg`;
   const supportEmail =
     overrides?.supportEmail?.trim() ||
     env.SUPPORT_EMAIL?.trim() ||
