@@ -27,6 +27,7 @@ import {
   buyGiftCard,
   fetchMyVouchers,
   formatOrderDateTime,
+  formatVoucherExpiry,
   revealVoucher,
   isGamingProduct,
   maxDiscountPercent,
@@ -1142,6 +1143,30 @@ export function GiftCardsPage() {
                             </button>
                           </div>
                         )}
+
+                        {(() => {
+                          const expiry = formatVoucherExpiry(
+                            code.data.expiresAt ?? currentOrder.expiresAt,
+                          )
+                          if (!expiry) return null
+                          return (
+                            <div className="bg-white dark:bg-slate-900 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
+                              <span className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">
+                                {expiry.isExpired ? 'Expired On' : 'Expiry Date'}
+                              </span>
+                              <span
+                                className={cn(
+                                  'font-mono text-xs font-bold',
+                                  expiry.isExpired
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-slate-700 dark:text-slate-200',
+                                )}
+                              >
+                                {expiry.dateText}
+                              </span>
+                            </div>
+                          )
+                        })()}
 
                         <p className="text-[10px] text-slate-500 pt-0.5">
                           Redeem on {currentOrder.productName}&apos;s app or website at checkout.

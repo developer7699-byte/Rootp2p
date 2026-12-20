@@ -1004,7 +1004,7 @@ export function ForgotPasswordPage() {
 }
 
 export function VerifyOtpPage() {
-  const { verifyLogin, verifyRegister, resetPassword, refreshUser } = useAuth()
+  const { verifyLogin, verifyRegister, resendOtp, resetPassword, refreshUser } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const otpState =
@@ -1022,6 +1022,35 @@ export function VerifyOtpPage() {
   const [message, setMessage] = useState('')
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(false)
+  const [resending, setResending] = useState(false)
+  const [cooldown, setCooldown] = useState(30)
+
+  const countingDown = cooldown > 0
+  useEffect(() => {
+    if (!countingDown) return
+    const timer = window.setInterval(() => {
+      setCooldown((c) => (c <= 1 ? 0 : c - 1))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [countingDown])
+
+  const handleResend = async () => {
+    const trimmed = email.trim()
+    if (!trimmed || resending || cooldown > 0) return
+    setMessage('')
+    setNotice('')
+    setResending(true)
+    try {
+      await resendOtp(trimmed, mode)
+      setCode('')
+      setNotice('A new code is on its way.')
+      setCooldown(30)
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Unable to resend code.')
+    } finally {
+      setResending(false)
+    }
+  }
 
   return (
     <AuthLayout
@@ -1037,6 +1066,7 @@ export function VerifyOtpPage() {
         onSubmit={async (e) => {
           e.preventDefault()
           setMessage('')
+          setNotice('')
           setLoading(true)
           try {
             if (isReset) {
@@ -1113,6 +1143,12 @@ export function VerifyOtpPage() {
           showStatus
         />
 
+        {notice && (
+          <p className="text-sm text-center font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 p-2.5 rounded-xl border border-emerald-500/20">
+            {notice}
+          </p>
+        )}
+
         {message && (
           <p className="text-sm text-center font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 p-2.5 rounded-xl border border-rose-500/20">
             {message}
@@ -1142,7 +1178,21 @@ export function VerifyOtpPage() {
         </Button>
       </form>
 
-      <div className="mt-6 text-center text-sm">
+      <div className="mt-5 flex flex-col items-center gap-2.5 text-sm">
+        <div className="text-xs text-slate-500 dark:text-slate-400">
+          {cooldown > 0 ? (
+            <span>Resend in {cooldown}s</span>
+          ) : (
+            <button
+              type="button"
+              disabled={resending || !email.trim()}
+              onClick={handleResend}
+              className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline disabled:opacity-50 disabled:no-underline cursor-pointer disabled:cursor-not-allowed"
+            >
+              {resending ? 'Sending...' : 'Resend OTP'}
+            </button>
+          )}
+        </div>
         <Link to="/login" className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
           Back to Sign in
         </Link>

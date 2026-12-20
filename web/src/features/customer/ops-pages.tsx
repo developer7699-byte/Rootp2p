@@ -64,6 +64,7 @@ import {
   fetchCatalogue,
   fetchMyVouchers,
   formatOrderDateTime,
+  formatVoucherExpiry,
   isGamingOrder,
   isGamingProduct,
   revealVoucher,
@@ -1187,6 +1188,7 @@ function GiftHistoryCode({ order }: { order: GiftCardOrder }) {
   // COMPLETED
   if (revealMut.data && isVisible) {
     const code = revealMut.data
+    const expiry = formatVoucherExpiry(code.expiresAt ?? order.expiresAt)
     return (
       <div className="p-3.5 rounded-2xl bg-gradient-to-br from-emerald-50/90 via-white to-emerald-50/40 dark:from-emerald-950/30 dark:via-[#0f172a] dark:to-emerald-950/20 border border-emerald-500/30 space-y-2.5 shadow-2xs">
         <div className="flex items-center justify-between gap-2">
@@ -1251,6 +1253,24 @@ function GiftHistoryCode({ order }: { order: GiftCardOrder }) {
                 <Copy className="w-3.5 h-3.5" />
               )}
             </button>
+          </div>
+        ) : null}
+
+        {expiry ? (
+          <div className="p-2.5 sm:p-3 rounded-xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3">
+            <span className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">
+              {expiry.isExpired ? 'Expired On' : 'Expiry Date'}
+            </span>
+            <span
+              className={cn(
+                'text-xs font-mono font-bold',
+                expiry.isExpired
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-slate-700 dark:text-slate-200',
+              )}
+            >
+              {expiry.dateText}
+            </span>
           </div>
         ) : null}
       </div>
@@ -1480,6 +1500,7 @@ export function GiftHistory({ scope = 'vouchers' }: { scope?: 'vouchers' | 'gami
         {filteredOrders.map((o) => {
           const asset = brandAsset(orderBrandKeyword(o.productName))
           const badge = orderStatusBadge(o.status)
+          const expiry = formatVoucherExpiry(o.expiresAt)
           return (
             <div
               key={o.id}
@@ -1527,6 +1548,18 @@ export function GiftHistory({ scope = 'vouchers' }: { scope?: 'vouchers' | 'gami
                     <span className="text-[10px] font-mono text-slate-400 block truncate">
                       ID: {o.displayId ?? o.id}
                     </span>
+                    {expiry ? (
+                      <span
+                        className={cn(
+                          'text-[10px] font-semibold block',
+                          expiry.isExpired
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-slate-500 dark:text-slate-400',
+                        )}
+                      >
+                        {expiry.isExpired ? 'Expired' : 'Expires'} {expiry.dateText}
+                      </span>
+                    ) : null}
                   </div>
                 </div>
 

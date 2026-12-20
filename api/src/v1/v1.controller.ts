@@ -38,6 +38,7 @@ import {
   MfaCodeDto,
   RefreshDto,
   RegisterV1Dto,
+  ResendOtpDto,
   ResetPasswordDto,
   SetupPasscodeDto,
   VerifyChangePasswordOtpDto,
@@ -103,6 +104,13 @@ export class V1Controller {
   @Throttle(CREDENTIAL_LIMIT)
   async loginVerify(@Body() dto: EmailCodeDto) {
     return ok(await this.v1.loginVerify(dto.email, dto.code));
+  }
+
+  /** Resend a fresh code for an already-open REGISTER / LOGIN / RESET_PASSWORD challenge. */
+  @Post('auth/otp/resend')
+  @Throttle(CREDENTIAL_LIMIT)
+  async resendOtp(@Body() dto: ResendOtpDto) {
+    return ok(await this.v1.resendOtp(dto.email, dto.purpose));
   }
 
   /** Step one of password recovery: sends a 6-digit RESET_PASSWORD code. */

@@ -105,6 +105,8 @@ export type GiftCardOrder = {
    *  saying there is nothing to show. Optional so an older response that
    *  omits it is treated as "no code" rather than crashing. */
   hasCode?: boolean
+  /** ISO expiry date of the issued vault/sourced card, or null when undated or provider-fulfilled. */
+  expiresAt?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -168,6 +170,8 @@ export type BuyGiftCardInput = {
 export type VoucherCode = {
   code: string
   pin: string | null
+  /** ISO expiry date of the issued vault/sourced card, or null when undated or provider-fulfilled. */
+  expiresAt?: string | null
 }
 
 /**
@@ -320,4 +324,21 @@ export function formatOrderDateTime(iso?: string | null): string {
       hour12: true,
     })
     .replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase())
+}
+
+/** Formatted expiry date for a voucher/gift card (e.g. `31 Dec 2027`). */
+export function formatVoucherExpiry(
+  iso?: string | null,
+): { dateText: string; isExpired: boolean } | null {
+  if (!iso) return null
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return null
+  return {
+    dateText: date.toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }),
+    isExpired: date.getTime() <= Date.now(),
+  }
 }

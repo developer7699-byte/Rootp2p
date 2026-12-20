@@ -46,6 +46,14 @@ export class EmailCodeDto {
   code!: string;
 }
 
+export class ResendOtpDto {
+  @IsEmail()
+  email!: string;
+
+  @IsIn(['REGISTER', 'LOGIN', 'RESET_PASSWORD'])
+  purpose!: 'REGISTER' | 'LOGIN' | 'RESET_PASSWORD';
+}
+
 export class ForgotPasswordDto {
   @IsEmail()
   email!: string;

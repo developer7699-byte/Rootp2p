@@ -112,6 +112,18 @@ export function AppProviders({ children }: { children: ReactNode }) {
           body: JSON.stringify({ email }),
         })
       },
+      resendOtp: async (email: string, mode: OtpMode) => {
+        const purpose =
+          mode === 'register'
+            ? 'REGISTER'
+            : mode === 'reset'
+              ? 'RESET_PASSWORD'
+              : 'LOGIN'
+        await api('/auth/otp/resend', {
+          method: 'POST',
+          body: JSON.stringify({ email, purpose }),
+        })
+      },
       verifyResetOtp: async (email: string, code: string) => {
         return api<{ resetToken: string }>('/auth/forgot-password/verify', {
           method: 'POST',

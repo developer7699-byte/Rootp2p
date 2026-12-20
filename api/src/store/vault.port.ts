@@ -33,6 +33,7 @@ export interface ClaimedCard {
   faceValueInr: string;
   priceInr: string;
   costInr: string;
+  expiresAt?: Date | null;
   secret: SealedSecret;
 }
 

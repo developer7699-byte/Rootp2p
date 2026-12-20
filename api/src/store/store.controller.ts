@@ -384,11 +384,21 @@ export class StoreController {
   @RequiresMoneyGate()
   async orders(@CurrentUser() user: AuthUser) {
     const rows = await this.db
-      .select()
+      .select({
+        order: schema.giftCardOrder,
+        expiresAt: schema.vaultCard.expiresAt,
+      })
       .from(schema.giftCardOrder)
+      .leftJoin(
+        schema.vaultCard,
+        and(
+          eq(schema.vaultCard.soldOrderId, schema.giftCardOrder.id),
+          eq(schema.vaultCard.status, 'SOLD'),
+        ),
+      )
       .where(eq(schema.giftCardOrder.userId, user.sub))
       .orderBy(desc(schema.giftCardOrder.createdAt));
-    return ok(rows.map(publicGiftCardOrder));
+    return ok(rows.map((r) => publicGiftCardOrder(r.order, r.expiresAt ?? null)));
   }
 
   /**
@@ -458,7 +468,22 @@ export class StoreController {
       pin: string;
     };
 
-    return ok({ code: opened.code, pin: opened.pin });
+    const [liveCard] = await this.db
+      .select({ expiresAt: schema.vaultCard.expiresAt })
+      .from(schema.vaultCard)
+      .where(
+        and(
+          eq(schema.vaultCard.soldOrderId, id),
+          eq(schema.vaultCard.status, 'SOLD'),
+        ),
+      )
+      .limit(1);
+
+    return ok({
+      code: opened.code,
+      pin: opened.pin,
+      expiresAt: liveCard?.expiresAt ? liveCard.expiresAt.toISOString() : null,
+    });
   }
 
   /**

@@ -40,7 +40,6 @@ import {
   Award,
   Share2,
   Lock,
-  Hash,
   Calendar,
 } from 'lucide-react'
 import { useAuth, effectiveSecurityMethod, hasSecurityFactor, securityMethodLabel } from '@/lib/auth'
@@ -780,33 +779,6 @@ export function CustomerProfilePage({
                     aria-label="Edit Display Name"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* 2. UID */}
-              <div className="min-h-[56px] flex items-center justify-between gap-3 py-3 px-4">
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
-                    <Hash className="w-4 h-4" />
-                  </span>
-                  <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {t('profile.uid')}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-xs font-mono font-bold text-slate-700 dark:text-slate-300">8920194</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText('8920194')
-                      showToast('UID 8920194 copied!')
-                    }}
-                    className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    title="Copy UID"
-                    aria-label="Copy UID"
-                  >
-                    <Copy className="w-3.5 h-3.5 text-slate-400" />
                   </button>
                 </div>
               </div>

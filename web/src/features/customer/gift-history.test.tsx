@@ -150,3 +150,36 @@ it('shows a completed top-up as delivered to its account, with no reveal control
   expect(screen.queryByRole('button', { name: /reveal/i })).toBeNull()
   expect(mockRevealVoucher).not.toHaveBeenCalled()
 })
+
+it('shows voucher expiry date before and after reveal when present', async () => {
+  mockFetchMyVouchers.mockResolvedValue([
+    order({ id: 'ord-exp', expiresAt: '2027-12-31T00:00:00.000Z' }),
+  ])
+  mockRevealVoucher.mockResolvedValue({
+    code: 'AMZN-EXP-1234',
+    pin: '112233',
+    expiresAt: '2027-12-31T00:00:00.000Z',
+  })
+
+  renderHistory()
+
+  expect(await screen.findByText(/Expires 31 Dec 2027/)).toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: /reveal/i }))
+  expect(await screen.findByText('AMZN-EXP-1234')).toBeInTheDocument()
+  expect(screen.getByText('Expiry Date')).toBeInTheDocument()
+  expect(screen.getByText('31 Dec 2027')).toBeInTheDocument()
+})
+
+it('marks past expiry dates as expired and omits expiry when null', async () => {
+  mockFetchMyVouchers.mockResolvedValue([
+    order({ id: 'ord-past', expiresAt: '2025-01-15T00:00:00.000Z' }),
+    order({ id: 'ord-none', productName: 'Flipkart Gift Card', expiresAt: null }),
+  ])
+
+  renderHistory()
+
+  expect(await screen.findByText(/Expired 15 Jan 2025/)).toBeInTheDocument()
+  expect(screen.getByText('Flipkart Gift Card')).toBeInTheDocument()
+  expect(screen.queryByText(/^Expires /)).toBeNull()
+})

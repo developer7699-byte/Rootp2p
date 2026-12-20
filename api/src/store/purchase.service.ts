@@ -119,11 +119,16 @@ export interface PublicGiftCardOrder {
    * negation.
    */
   hasCode: boolean;
+  /** Expiry date from the live sold vault/sourced card, or null when undated or provider-fulfilled. */
+  expiresAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
 
-export function publicGiftCardOrder(row: GiftCardOrder): PublicGiftCardOrder {
+export function publicGiftCardOrder(
+  row: GiftCardOrder,
+  expiresAt: Date | null = null,
+): PublicGiftCardOrder {
   return {
     id: row.id,
     displayId: row.displayId,
@@ -144,6 +149,7 @@ export function publicGiftCardOrder(row: GiftCardOrder): PublicGiftCardOrder {
     // settlement seals exactly what the provider handed over, so this is the
     // only answer that cannot disagree with what the reveal route will do.
     hasCode: row.secretCiphertext !== null,
+    expiresAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -344,6 +350,7 @@ export class PurchaseService {
     const accountId = await this.accounts.ensureAccount(input.userId, 'USDT');
 
     let created: GiftCardOrder;
+    let claimedExpiresAt: Date | null = null;
     try {
       created = await this.db.transaction(async (tx) => {
         /**
@@ -489,6 +496,7 @@ export class PurchaseService {
         }
 
         if (card) {
+          claimedExpiresAt = card.expiresAt ?? null;
           // The card is marked sold here, by the only code in a position to
           // do it atomically with the journal and the order it is settling.
           // `claim` deliberately does not, because it does not yet know the
@@ -567,7 +575,7 @@ export class PurchaseService {
       },
     });
 
-    return publicGiftCardOrder(created);
+    return publicGiftCardOrder(created, claimedExpiresAt);
   }
 
   /**

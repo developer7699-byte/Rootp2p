@@ -757,12 +757,13 @@ export class VaultService {
       face_value_inr: string;
       price_inr: string;
       cost_inr: string;
+      expires_at: Date | string | null;
       secret_ciphertext: string;
       secret_nonce: string;
       secret_tag: string;
       secret_key_id: string;
     }>(sql`
-      SELECT id, brand_id, face_value_inr, price_inr, cost_inr,
+      SELECT id, brand_id, face_value_inr, price_inr, cost_inr, expires_at,
              secret_ciphertext, secret_nonce, secret_tag, secret_key_id
         FROM vault_card
        WHERE brand_id = ${brandId}
@@ -783,6 +784,7 @@ export class VaultService {
       faceValueInr: row.face_value_inr,
       priceInr: row.price_inr,
       costInr: row.cost_inr,
+      expiresAt: row.expires_at ? new Date(row.expires_at) : null,
       secret: {
         ciphertext: row.secret_ciphertext,
         nonce: row.secret_nonce,

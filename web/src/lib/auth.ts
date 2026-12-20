@@ -40,6 +40,7 @@ export type AuthContextValue = {
    */
   signInWithGoogle: (idToken: string) => Promise<SessionUser>
   verifyRegister: (email: string, code: string) => Promise<SessionUser>
+  resendOtp: (email: string, mode: OtpMode) => Promise<void>
   forgotPassword: (email: string) => Promise<void>
   verifyResetOtp: (email: string, code: string) => Promise<{
     resetToken: string
