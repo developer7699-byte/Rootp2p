@@ -28,3 +28,4 @@ engine/data/
 engine/.env
 engine/**/__pycache__/
 engine/.pytest_cache/
+dev.mjs
