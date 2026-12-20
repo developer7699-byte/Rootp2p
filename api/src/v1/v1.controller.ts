@@ -41,6 +41,7 @@ import {
   ResetPasswordDto,
   SetupPasscodeDto,
   VerifyChangePasswordOtpDto,
+  VerifyResetOtpDto,
   VerifySecurityChangeOtpDto,
 } from './v1.dto';
 
@@ -111,12 +112,24 @@ export class V1Controller {
     return ok(await this.v1.forgotPassword(dto.email));
   }
 
-  /** Step two of password recovery: checks code, resets password, revokes sessions. */
+  /** Step two of password recovery: verifies OTP and returns a short-lived reset token. */
+  @Post('auth/forgot-password/verify')
+  @Throttle(CREDENTIAL_LIMIT)
+  async verifyResetOtp(@Body() dto: VerifyResetOtpDto) {
+    return ok(await this.v1.verifyResetOtp(dto.email, dto.code));
+  }
+
+  /** Step three of password recovery: resets password (via resetToken or code) and revokes sessions. */
   @Post('auth/reset-password')
   @Throttle(CREDENTIAL_LIMIT)
   async resetPassword(@Body() dto: ResetPasswordDto) {
     return ok(
-      await this.v1.resetPassword(dto.email, dto.code, dto.newPassword),
+      await this.v1.resetPassword(
+        dto.email,
+        dto.code,
+        dto.newPassword,
+        dto.resetToken,
+      ),
     );
   }
 

@@ -13,7 +13,14 @@ import {
   grp2,
 } from './wallet-adapter'
 import { createQuote, confirmOrder, type QuoteSnapshot } from './orders-adapter'
-import { fetchPaymentMethods, methodDetails, type PaymentMethod } from './payment-methods-adapter'
+import {
+  addPaymentMethod,
+  fetchPaymentMethods,
+  methodDetails,
+  validateUpi,
+  type AddPaymentMethodInput,
+  type PaymentMethod,
+} from './payment-methods-adapter'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import {
   useUsdtWithdrawal,
@@ -37,6 +44,7 @@ import {
   ArrowDownLeft,
   Send,
   Download,
+  Loader2,
 } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
 import { UsdtLogo } from '@/components/brand/UsdtLogo'
@@ -53,6 +61,7 @@ import {
 } from '@/lib/auth'
 import { cn, inr, usdt } from '@/lib/utils'
 import { SwipeActionButton } from '@/components/ui/SwipeActionButton'
+import { BottomSheet } from '@/components/ui/BottomSheet'
 import { SecuritySetupModal } from './components/SecuritySetupModal'
 
 export type WalletSnap = {
@@ -965,14 +974,17 @@ function QuoteScreen({ side }: { side: 'BUY' | 'SELL' | 'CONVERT' }) {
     side === 'SELL' && auth?.user && !hasSecurityFactor(auth.user),
   )
   const [forceSellSetupModal, setForceSellSetupModal] = useState(false)
-  const [step, setStep] = useState<'AMOUNT' | 'BANK' | 'CONFIRM'>(side === 'CONVERT' ? 'BANK' : 'AMOUNT')
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false)
+  const [isOpeningDrawer, setIsOpeningDrawer] = useState(false)
+  const openTimerRef = useRef<number | null>(null)
+  const [drawerView, setDrawerView] = useState<'summary' | 'add_method'>('summary')
   const [amount, setAmount] = useState('')
   const [hasPaymentMethod, setHasPaymentMethod] = useState(false)
   const [isManagePayments, setIsManagePayments] = useState(false)
   const [showAddModal, setShowAddModal] = useState(false)
   const [addedMethods, setAddedMethods] = useState<{ id: string; type: 'BANK' | 'UPI'; title: string; meta: string }[]>([])
-  
-  // Live BUY quote (v1 engine). Only BUY ever calls the engine.
+
+  // Live BUY/SELL quote (v1 engine). CONVERT stays a client-side demo mock.
   const [quote, setQuote] = useState<QuoteSnapshot | null>(null)
   const [quoteError, setQuoteError] = useState<string | null>(null)
   const quoteSeq = useRef(0)
@@ -992,6 +1004,138 @@ function QuoteScreen({ side }: { side: 'BUY' | 'SELL' | 'CONVERT' }) {
   const [selectedMethodId, setSelectedMethodId] = useState<string | null>(null)
   const sellMethods: PaymentMethod[] = side === 'SELL' ? (payeeMethods.data ?? []) : []
   const selectedMethod = sellMethods.find((m) => m.id === selectedMethodId) ?? null
+
+  // Keep a valid default payout method selected on SELL once accounts load.
+  useEffect(() => {
+    if (side !== 'SELL') return
+    if (sellMethods.length === 0) {
+      if (selectedMethodId !== null) setSelectedMethodId(null)
+      return
+    }
+    if (!selectedMethodId || !sellMethods.some((m) => m.id === selectedMethodId)) {
+      const preferred = sellMethods.find((m) => m.isDefault) ?? sellMethods[0]
+      setSelectedMethodId(preferred.id)
+    }
+  }, [side, sellMethods, selectedMethodId])
+
+  // Inline SELL add-payout-method state inside the order drawer.
+  const [newMethodType, setNewMethodType] = useState<'BANK' | 'UPI'>('BANK')
+  const [newMethodLabel, setNewMethodLabel] = useState('')
+  const [newMethodHolder, setNewMethodHolder] = useState('')
+  const [newMethodAccount, setNewMethodAccount] = useState('')
+  const [newMethodIfsc, setNewMethodIfsc] = useState('')
+  const [newMethodUpi, setNewMethodUpi] = useState('')
+  const [addMethodError, setAddMethodError] = useState<string | null>(null)
+  const [addMethodNote, setAddMethodNote] = useState<string | null>(null)
+  const [isValidatingUpi, setIsValidatingUpi] = useState(false)
+
+  const addSellMethod = useMutation({
+    mutationFn: (input: AddPaymentMethodInput) => addPaymentMethod(input),
+    onSuccess: (created) => {
+      qc.setQueryData<PaymentMethod[]>(['payment-methods'], (old) => {
+        const list = old ?? []
+        return list.some((m) => m.id === created.id) ? list : [...list, created]
+      })
+      void qc.invalidateQueries({ queryKey: ['payment-methods'] })
+      setSelectedMethodId(created.id)
+      setNewMethodLabel('')
+      setNewMethodHolder('')
+      setNewMethodAccount('')
+      setNewMethodIfsc('')
+      setNewMethodUpi('')
+      setAddMethodError(null)
+      setAddMethodNote(null)
+      setDrawerView('summary')
+    },
+    onError: (e: unknown) => {
+      setAddMethodError(e instanceof Error ? e.message : 'Could not save payout method.')
+    },
+  })
+
+  const handleSaveSellMethod = async () => {
+    setAddMethodError(null)
+    setAddMethodNote(null)
+    const label = newMethodLabel.trim()
+    const holderName = newMethodHolder.trim()
+    if (!label || !holderName) {
+      setAddMethodError('Enter a label and the account holder name.')
+      return
+    }
+    if (newMethodType === 'BANK') {
+      const accountNumber = newMethodAccount.trim()
+      const ifscCode = newMethodIfsc.trim().toUpperCase()
+      if (!accountNumber || !ifscCode) {
+        setAddMethodError('Enter the account number and IFSC code.')
+        return
+      }
+      addSellMethod.mutate({
+        type: 'BANK',
+        label,
+        holderName,
+        accountNumber,
+        ifsc: ifscCode,
+      })
+      return
+    }
+    const vpa = newMethodUpi.trim()
+    if (!vpa) {
+      setAddMethodError('Enter your UPI ID.')
+      return
+    }
+    setIsValidatingUpi(true)
+    try {
+      const res = await validateUpi(vpa)
+      if (!res.valid && !res.unavailable) {
+        setAddMethodError('That UPI ID looks invalid.')
+        return
+      }
+      if (res.unavailable) {
+        setAddMethodNote("Couldn't verify the name right now — saving anyway.")
+      } else if (res.holderName) {
+        setAddMethodNote(`Verified: ${res.holderName}`)
+      }
+      addSellMethod.mutate({
+        type: 'UPI',
+        label,
+        holderName,
+        upiVpa: vpa,
+      })
+    } catch (e) {
+      setAddMethodError(e instanceof Error ? e.message : 'Could not validate the UPI ID.')
+    } finally {
+      setIsValidatingUpi(false)
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (openTimerRef.current !== null) window.clearTimeout(openTimerRef.current)
+    }
+  }, [])
+
+  const openOrderDrawer = () => {
+    if (!isValidAmount || isOpeningDrawer) return
+    confirm.reset()
+    setAddMethodError(null)
+    setAddMethodNote(null)
+    setDrawerView('summary')
+    setIsOpeningDrawer(true)
+    if (openTimerRef.current !== null) window.clearTimeout(openTimerRef.current)
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = null
+      setIsOpeningDrawer(false)
+      setIsDrawerOpen(true)
+    }, 1000)
+  }
+
+  const closeOrderDrawer = () => {
+    if (isBroadcasting) return
+    confirm.reset()
+    setAddMethodError(null)
+    setAddMethodNote(null)
+    setDrawerView('summary')
+    setIsDrawerOpen(false)
+  }
 
   const isValidAmount = /^\d*\.?\d*$/.test(amount) && /[1-9]/.test(amount)
 
@@ -1107,366 +1251,468 @@ function QuoteScreen({ side }: { side: 'BUY' | 'SELL' | 'CONVERT' }) {
       </div>
 
       {/* ------------------------------------------------------------- */}
-      {/* BUY / SELL USDT FLOW */}
+      {/* BUY / SELL USDT FLOW (Single Screen + Bottom Confirm Drawer)  */}
       {/* ------------------------------------------------------------- */}
       {(side === 'BUY' || side === 'SELL') && (
         <div className="flex-1 flex flex-col gap-3.5 min-h-0">
-          {/* Step Progress Bar */}
-          <div className="space-y-2 pt-0.5 shrink-0">
-            {/* Capsule Indicator Bars — BUY skips BANK (no pay-from account in v1) */}
-            <div className={cn("grid gap-2", side === 'BUY' ? "grid-cols-2" : "grid-cols-3")}>
-              <div className={cn("h-1 rounded-full transition-all duration-300", step === 'AMOUNT' ? "bg-[#f7a83b]" : "bg-slate-200 dark:bg-slate-800")} />
-              {side !== 'BUY' && (
-                <div className={cn("h-1 rounded-full transition-all duration-300", step === 'BANK' ? "bg-[#f7a83b]" : "bg-slate-200 dark:bg-slate-800")} />
-              )}
-              <div className={cn("h-1 rounded-full transition-all duration-300", step === 'CONFIRM' ? "bg-[#f7a83b]" : "bg-slate-200 dark:bg-slate-800")} />
-            </div>
+          {/* Warm Honey-Gold Framed Card Container */}
+          <div className="p-[1.5px] rounded-[28px] bg-gradient-to-br from-[#f7a83b]/70 via-amber-200/80 to-[#f7a83b]/50 dark:from-[#f7a83b]/45 dark:via-amber-500/20 dark:to-[#f7a83b]/35 shadow-md shadow-amber-500/10 animate-in fade-in zoom-in-95 duration-200">
+            <div className="rounded-[26px] bg-white dark:bg-[#121829] p-4 sm:p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-black text-slate-900 dark:text-white">
+                  {side === 'SELL' ? 'Amount to sell' : 'Amount to buy'}
+                </span>
+                <span className="text-[10px] font-extrabold text-amber-800 dark:text-[#f7a83b] bg-[#f7a83b]/15 px-2.5 py-0.5 rounded-full border border-[#f7a83b]/30">
+                  1 - 10000 USDT
+                </span>
+              </div>
 
-            {/* Step Titles Row */}
-            <div className={cn("grid text-center", side === 'BUY' ? "grid-cols-2" : "grid-cols-3")}>
-              <button
-                type="button"
-                onClick={() => setStep('AMOUNT')}
-                className={cn(
-                  "text-[10px] font-black tracking-wider transition-colors cursor-pointer",
-                  step === 'AMOUNT' ? "text-amber-700 dark:text-[#f7a83b]" : "text-slate-400 dark:text-slate-500 hover:text-slate-700"
-                )}
-              >
-                AMOUNT
-              </button>
-              {side !== 'BUY' && (
-                <button
-                  type="button"
-                  onClick={() => isValidAmount && setStep('BANK')}
-                  className={cn(
-                    "text-[10px] font-black tracking-wider transition-colors",
-                    step === 'BANK'
-                      ? "text-amber-700 dark:text-[#f7a83b] cursor-pointer"
-                      : isValidAmount
-                      ? "text-slate-400 dark:text-slate-500 hover:text-slate-700 cursor-pointer"
-                      : "text-slate-300 dark:text-slate-600 cursor-not-allowed"
+              {/* Amount Input Box */}
+              <div className="flex flex-col gap-2 bg-slate-50/90 dark:bg-slate-900/70 rounded-2xl p-3.5 border border-slate-200/70 dark:border-slate-800 focus-within:border-[#f7a83b] focus-within:ring-2 focus-within:ring-[#f7a83b]/25 transition-all shadow-inner group">
+                <div className="flex items-center gap-2.5 sm:gap-3">
+                  <UsdtLogo className="w-8 h-8 shadow-xs group-hover:scale-105 transition-transform" />
+
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={amount}
+                    onChange={(e) => {
+                      if (/^\d*\.?\d*$/.test(e.target.value)) setAmount(e.target.value)
+                    }}
+                    placeholder="0.00"
+                    className="w-full min-w-0 bg-transparent text-2xl sm:text-[26px] font-black font-mono text-slate-900 dark:text-white placeholder:text-slate-300 dark:placeholder:text-slate-600 focus:outline-none tracking-tight"
+                  />
+                  <span className="text-[11px] font-black text-amber-900 dark:text-[#f7a83b] shrink-0 bg-[#f7a83b]/15 border border-[#f7a83b]/30 px-2.5 py-1 rounded-xl">
+                    USDT
+                  </span>
+                </div>
+
+                {/* Live INR Calculated Value / Prompt Row */}
+                <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 dark:border-slate-800 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                  <span>{side === 'SELL' ? 'You receive ≈' : 'You pay ≈'}</span>
+                  {quoteError ? (
+                    <span className="text-rose-500 font-semibold text-right truncate max-w-[65%]">
+                      {quoteError}
+                    </span>
+                  ) : isValidAmount && quote ? (
+                    <span className="font-mono font-black text-amber-700 dark:text-[#f7a83b] text-xs flex items-center gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#f7a83b] animate-pulse" />
+                      <span>₹{grp2(quote.inrAmount)} INR</span>
+                    </span>
+                  ) : isValidAmount ? (
+                    <span className="font-mono text-slate-400">Fetching live rate…</span>
+                  ) : (
+                    <span className="font-mono text-slate-400">₹0.00 INR</span>
                   )}
-                >
-                  BANK
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => isValidAmount && (side === 'BUY' || selectedMethodId) && setStep('CONFIRM')}
-                className={cn(
-                  "text-[10px] font-black tracking-wider transition-colors",
-                  step === 'CONFIRM'
-                    ? "text-amber-700 dark:text-[#f7a83b] cursor-pointer"
-                    : isValidAmount && (side === 'BUY' || selectedMethodId)
-                    ? "text-slate-400 dark:text-slate-500 hover:text-slate-700 cursor-pointer"
-                    : "text-slate-300 dark:text-slate-600 cursor-not-allowed"
-                )}
-              >
-                CONFIRM
-              </button>
+                </div>
+              </div>
+
+              {/* Balanced Responsive Preset Pills (3 top + 2 bottom, full width) */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-extrabold uppercase text-slate-400 tracking-wider">Quick Select</span>
+                  {amount && (
+                    <button
+                      type="button"
+                      onClick={() => setAmount('')}
+                      className="text-[10px] font-bold text-slate-400 hover:text-amber-700 dark:hover:text-[#f7a83b] cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-6 gap-2">
+                  {presets.map((p, idx) => {
+                    const val = p.split(' ')[0]
+                    const isSelected = amount === val
+                    return (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setAmount(val)}
+                        className={cn(
+                          'py-2 px-1.5 rounded-xl text-[11px] min-[380px]:text-xs font-extrabold border transition-all cursor-pointer active:scale-95 text-center whitespace-nowrap',
+                          idx < 3 ? 'col-span-2' : 'col-span-3',
+                          isSelected
+                            ? 'bg-[#f7a83b] text-slate-950 border-[#f7a83b] shadow-sm shadow-amber-400/25'
+                            : 'bg-slate-50/80 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700/80 hover:border-[#f7a83b]/60'
+                        )}
+                      >
+                        {p}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* STEP 1: AMOUNT INPUT */}
-          {step === 'AMOUNT' && (
-            <div className="flex-1 flex flex-col gap-3.5 animate-in fade-in zoom-in-95 duration-200">
-              {/* Warm Honey-Gold Framed Card Container */}
-              <div className="p-[1.5px] rounded-[28px] bg-gradient-to-br from-[#f7a83b]/70 via-amber-200/80 to-[#f7a83b]/50 dark:from-[#f7a83b]/45 dark:via-amber-500/20 dark:to-[#f7a83b]/35 shadow-md shadow-amber-500/10">
-                <div className="rounded-[26px] bg-white dark:bg-[#121829] p-4 sm:p-5 space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-black text-slate-900 dark:text-white">
-                      {side === 'SELL' ? 'Amount to sell' : 'Amount to buy'}
-                    </span>
-                    <span className="text-[10px] font-extrabold text-amber-800 dark:text-[#f7a83b] bg-[#f7a83b]/15 px-2.5 py-0.5 rounded-full border border-[#f7a83b]/30">
-                      1 - 10000 USDT
-                    </span>
-                  </div>
-
-                  {/* Amount Input Box */}
-                  <div className="flex flex-col gap-2 bg-slate-50/90 dark:bg-slate-900/70 rounded-2xl p-3.5 border border-slate-200/70 dark:border-slate-800 focus-within:border-[#f7a83b] focus-within:ring-2 focus-within:ring-[#f7a83b]/25 transition-all shadow-inner group">
-                    <div className="flex items-center gap-2.5 sm:gap-3">
-                      <UsdtLogo className="w-8 h-8 shadow-xs group-hover:scale-105 transition-transform" />
-
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={amount}
-                        onChange={(e) => {
-                          if (/^\d*\.?\d*$/.test(e.target.value)) setAmount(e.target.value)
-                        }}
-                        placeholder="0.00"
-                        className="w-full min-w-0 bg-transparent text-2xl sm:text-[26px] font-black font-mono text-slate-900 dark:text-white placeholder:text-slate-300 dark:placeholder:text-slate-600 focus:outline-none tracking-tight"
-                      />
-                      <span className="text-[11px] font-black text-amber-900 dark:text-[#f7a83b] shrink-0 bg-[#f7a83b]/15 border border-[#f7a83b]/30 px-2.5 py-1 rounded-xl">
-                        USDT
-                      </span>
-                    </div>
-
-                    {/* Live INR Calculated Value / Prompt Row */}
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 dark:border-slate-800 text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                      <span>{side === 'SELL' ? 'You receive ≈' : 'You pay ≈'}</span>
-                      {quoteError ? (
-                        <span className="text-rose-500 font-semibold text-right truncate max-w-[65%]">
-                          {quoteError}
-                        </span>
-                      ) : isValidAmount && quote ? (
-                        <span className="font-mono font-black text-amber-700 dark:text-[#f7a83b] text-xs flex items-center gap-1.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#f7a83b] animate-pulse" />
-                          <span>₹{grp2(quote.inrAmount)} INR</span>
-                        </span>
-                      ) : isValidAmount ? (
-                        <span className="font-mono text-slate-400">Fetching live rate…</span>
-                      ) : (
-                        <span className="font-mono text-slate-400">₹0.00 INR</span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Balanced Responsive Preset Pills (3 top + 2 bottom, full width) */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-extrabold uppercase text-slate-400 tracking-wider">Quick Select</span>
-                      {amount && (
-                        <button
-                          type="button"
-                          onClick={() => setAmount('')}
-                          className="text-[10px] font-bold text-slate-400 hover:text-amber-700 dark:hover:text-[#f7a83b] cursor-pointer"
-                        >
-                          Clear
-                        </button>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-6 gap-2">
-                      {presets.map((p, idx) => {
-                        const val = p.split(' ')[0]
-                        const isSelected = amount === val
-                        return (
-                          <button
-                            key={p}
-                            type="button"
-                            onClick={() => setAmount(val)}
-                            className={cn(
-                              'py-2 px-1.5 rounded-xl text-[11px] min-[380px]:text-xs font-extrabold border transition-all cursor-pointer active:scale-95 text-center whitespace-nowrap',
-                              idx < 3 ? 'col-span-2' : 'col-span-3',
-                              isSelected
-                                ? 'bg-[#f7a83b] text-slate-950 border-[#f7a83b] shadow-sm shadow-amber-400/25'
-                                : 'bg-slate-50/80 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700/80 hover:border-[#f7a83b]/60'
-                            )}
-                          >
-                            {p}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Trust Badges */}
-              <div className="grid grid-cols-3 gap-2 text-[10px] font-extrabold text-slate-600 dark:text-slate-300 text-center">
-                <div className="p-2.5 rounded-2xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-800 flex items-center justify-center gap-1 hover:border-[#f7a83b]/45 transition-colors">
-                  <span>⚡</span> <span className="truncate">Instant Escrow</span>
-                </div>
-                <div className="p-2.5 rounded-2xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-800 flex items-center justify-center gap-1 hover:border-[#f7a83b]/45 transition-colors">
-                  <span>🛡️</span> <span className="truncate">0% Freeze</span>
-                </div>
-                <div className="p-2.5 rounded-2xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-800 flex items-center justify-center gap-1 hover:border-[#f7a83b]/45 transition-colors">
-                  <span>🔒</span> <span className="truncate">Safe P2P</span>
-                </div>
-              </div>
-
-              {/* Escrow Guarantee Note + Bottom-Docked Primary CTA */}
-              <div className={STICKY_SLIDER_FOOTER}>
-                <div className="p-3 rounded-2xl bg-[#fffaf0] dark:bg-[#171624] border border-[#f7a83b]/30 flex items-center justify-between text-[11px]">
-                  <span className="text-slate-600 dark:text-slate-300 font-semibold">
-                    {side === 'SELL' ? 'Direct INR Payout via Verified Desk' : '0% Platform Fee · Direct UPI'}
-                  </span>
-                  <span className="font-black text-amber-800 dark:text-[#f7a83b] shrink-0">
-                    Escrow Backed
-                  </span>
-                </div>
-
-                <SwipeActionButton
-                  label="Slide to Next Step"
-                  disabledLabel="Enter amount to slide"
-                  disabled={!isValidAmount}
-                  onComplete={() => setStep(side === 'BUY' ? 'CONFIRM' : 'BANK')}
-                />
-              </div>
+          {/* Trust Badges */}
+          <div className="grid grid-cols-3 gap-2 text-[10px] font-extrabold text-slate-600 dark:text-slate-300 text-center">
+            <div className="p-2.5 rounded-2xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-800 flex items-center justify-center gap-1 hover:border-[#f7a83b]/45 transition-colors">
+              <span>⚡</span> <span className="truncate">Instant Escrow</span>
             </div>
-          )}
-
-          {/* STEP 2: BANK ACCOUNT SELECTION */}
-          {step === 'BANK' && (
-            <div className="flex-1 flex flex-col gap-3.5 animate-in fade-in duration-200">
-              <button
-                type="button"
-                onClick={() => setStep('AMOUNT')}
-                className="text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 flex items-center gap-1 cursor-pointer self-start"
-              >
-                <span>← Back</span>
-              </button>
-
-              <div className="rounded-3xl bg-white dark:bg-[#121829] border border-slate-100 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-sm">
-                <div>
-                  <h3 className="text-sm font-black text-slate-900 dark:text-white">Bank account</h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                    Select the account you'll receive the rupees into.
-                  </p>
-                </div>
-
-                {sellMethods.length === 0 ? (
-                  <>
-                    <div className="rounded-2xl bg-[#fffaf0] dark:bg-amber-950/30 border border-[#f7a83b]/40 p-3.5 space-y-1">
-                      <p className="text-xs font-extrabold text-amber-800 dark:text-[#f7a83b]">
-                        {payeeMethods.isLoading ? 'Loading your payout accounts…' : "You don't have a payout account yet."}
-                      </p>
-                      <p className="text-[11px] font-medium text-amber-700/90 dark:text-amber-300/80">
-                        Add one in Manage Payments to continue.
-                      </p>
-                    </div>
-
-                    <Link
-                      to="/customer/profile"
-                      className="w-full rounded-2xl border-2 border-dashed border-[#f7a83b] bg-[#f7a83b]/10 text-amber-800 dark:text-[#f7a83b] font-extrabold py-3 text-xs flex items-center justify-center gap-1 cursor-pointer hover:bg-[#f7a83b]/20 transition-colors"
-                    >
-                      <span>+ Add a payout account</span>
-                    </Link>
-                  </>
-                ) : (
-                  <div className="space-y-2">
-                    {sellMethods.map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setSelectedMethodId(m.id)}
-                        className={cn(
-                          'w-full text-left p-3.5 rounded-2xl border flex items-center justify-between transition-all cursor-pointer',
-                          selectedMethodId === m.id
-                            ? 'border-[#f7a83b] bg-[#f7a83b]/10 ring-2 ring-[#f7a83b]/30'
-                            : 'border-slate-200 dark:border-slate-800 hover:border-[#f7a83b]/50'
-                        )}
-                      >
-                        <div className="min-w-0 pr-2">
-                          <p className="text-xs font-black text-slate-900 dark:text-white truncate">{m.label}</p>
-                          <p className="text-[10px] text-slate-500 font-mono truncate">{methodDetails(m)}</p>
-                        </div>
-                        <span className={cn(
-                          'text-[10px] font-black px-2.5 py-0.5 rounded-full shrink-0',
-                          selectedMethodId === m.id
-                            ? 'text-slate-950 bg-[#f7a83b]'
-                            : 'text-slate-400 bg-slate-100 dark:bg-slate-800'
-                        )}>
-                          {selectedMethodId === m.id ? 'Selected' : 'Select'}
-                        </span>
-                      </button>
-                    ))}
-                    <Link
-                      to="/customer/profile"
-                      className="block w-full text-center text-xs font-extrabold text-amber-700 dark:text-[#f7a83b] hover:underline pt-1 cursor-pointer"
-                    >
-                      + Add another account
-                    </Link>
-                  </div>
-                )}
-              </div>
-
-              <div className={STICKY_SLIDER_FOOTER}>
-                <SwipeActionButton
-                  label="Slide to Review Order"
-                  disabledLabel="Select bank account first"
-                  disabled={!selectedMethodId}
-                  onComplete={() => setStep('CONFIRM')}
-                />
-              </div>
+            <div className="p-2.5 rounded-2xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-800 flex items-center justify-center gap-1 hover:border-[#f7a83b]/45 transition-colors">
+              <span>🛡️</span> <span className="truncate">0% Freeze</span>
             </div>
-          )}
+            <div className="p-2.5 rounded-2xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-800 flex items-center justify-center gap-1 hover:border-[#f7a83b]/45 transition-colors">
+              <span>🔒</span> <span className="truncate">Safe P2P</span>
+            </div>
+          </div>
 
-          {/* STEP 3: CONFIRMATION & MULTI-MERCHANT BROADCAST */}
-          {step === 'CONFIRM' && (
-            <div className="flex-1 flex flex-col gap-3.5 animate-in fade-in duration-200">
-              <button
-                type="button"
-                onClick={() => setStep(side === 'BUY' ? 'AMOUNT' : 'BANK')}
-                className="text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 flex items-center gap-1 cursor-pointer self-start"
-              >
-                <span>{side === 'BUY' ? '← Back to Amount' : '← Back to Bank'}</span>
-              </button>
+          {/* Escrow Guarantee Note + Single Bottom Primary Button */}
+          <div className={STICKY_SLIDER_FOOTER}>
+            <div className="p-3 rounded-2xl bg-[#fffaf0] dark:bg-[#171624] border border-[#f7a83b]/30 flex items-center justify-between text-[11px]">
+              <span className="text-slate-600 dark:text-slate-300 font-semibold">
+                {side === 'SELL' ? 'Direct INR Payout via Verified Desk' : '0% Platform Fee · Direct UPI'}
+              </span>
+              <span className="font-black text-amber-800 dark:text-[#f7a83b] shrink-0">
+                Escrow Backed
+              </span>
+            </div>
 
-              <div className="rounded-3xl bg-white dark:bg-[#121829] border border-slate-100 dark:border-slate-800 p-4 sm:p-5 space-y-3 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-black text-slate-900 dark:text-white">Order Summary</h3>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#f7a83b]/15 text-amber-800 dark:text-[#f7a83b] border border-[#f7a83b]/30">
-                    Live Escrow Broadcast
-                  </span>
+            <button
+              type="button"
+              disabled={!isValidAmount || isOpeningDrawer}
+              onClick={openOrderDrawer}
+              className={cn(
+                'w-full h-[52px] rounded-2xl text-sm font-black tracking-tight transition-all flex items-center justify-center gap-2',
+                isValidAmount
+                  ? 'bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 shadow-md shadow-amber-500/25 cursor-pointer active:scale-[0.99] disabled:opacity-90 disabled:cursor-wait'
+                  : 'bg-slate-100 dark:bg-slate-800/80 text-slate-400 dark:text-slate-500 border border-slate-200/80 dark:border-slate-700/80 cursor-not-allowed'
+              )}
+            >
+              {isOpeningDrawer ? (
+                <>
+                  <Loader2 className="w-6 h-6 animate-spin" />
+                </>
+              ) : isValidAmount ? (
+                'Review Order'
+              ) : (
+                'Enter amount to continue'
+              )}
+            </button>
+          </div>
+
+          {/* Order Confirmation & Payment Method Bottom Drawer */}
+          <BottomSheet
+            open={isDrawerOpen}
+            onClose={closeOrderDrawer}
+            dismissible={!isBroadcasting}
+            showCloseButton={false}
+            title={
+              drawerView === 'add_method'
+                ? 'Add Payout Method'
+                : side === 'SELL'
+                ? 'Confirm Sell'
+                : 'Confirm Buy'
+            }
+            subtitle={
+              drawerView === 'add_method'
+                ? 'Save a bank account or UPI ID to receive INR.'
+                : side === 'SELL'
+                ? 'Select payout account & slide to confirm.'
+                : 'Review amount & slide to confirm.'
+            }
+            headerRight={
+              drawerView === 'summary' ? (
+                <div className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-[#f7a83b]/15 text-amber-800 dark:text-[#f7a83b] border border-[#f7a83b]/30">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#f7a83b] animate-pulse" />
+                  <span>1 USDT = ₹{quote ? grp2(quote.customerRate) : '—'}</span>
                 </div>
-                <div className="space-y-2 text-xs divide-y divide-slate-100 dark:divide-slate-800">
-                  <div className="flex justify-between py-1.5">
-                    <span className="text-slate-500">{side === 'SELL' ? 'Selling' : 'Buying'}</span>
-                    <span className="font-black text-slate-900 dark:text-white font-mono">{quote ? grp2(quote.usdtAmount) : amount} USDT</span>
-                  </div>
-                  <div className="flex justify-between py-1.5">
-                    <span className="text-slate-500">Rate</span>
-                    <span className="font-mono font-bold text-slate-900 dark:text-white">{quote ? `₹${grp2(quote.customerRate)} / USDT` : '—'}</span>
-                  </div>
-                  <div className="flex justify-between py-1.5">
-                    <span className="text-slate-500">Total INR</span>
-                    <span className="font-black text-amber-700 dark:text-[#f7a83b] text-sm font-mono">
-                      {quote ? `₹${grp2(quote.inrAmount)}` : '—'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between py-1.5 gap-2">
-                    <span className="text-slate-500 shrink-0">{side === 'SELL' ? 'Receive to' : 'Payment Channel'}</span>
-                    <span className="font-bold text-slate-800 dark:text-slate-200 text-right truncate">
-                      {side === 'SELL'
-                        ? (selectedMethod ? selectedMethod.label : '—')
-                        : (addedMethods[0]?.title || 'Instant UPI (Google Pay / PhonePe)')}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Broadcast Notice Card */}
-              <div className="p-3.5 rounded-2xl bg-gradient-to-r from-[#fff9eb] to-[#ffefc7]/60 dark:from-amber-950/20 dark:to-orange-950/20 border border-[#f7a83b]/35 space-y-1.5">
-                <div className="flex items-center gap-1.5 text-xs font-black text-amber-900 dark:text-[#f7a83b]">
-                  <span className="w-2 h-2 rounded-full bg-[#f7a83b] animate-ping" />
-                  <span>Multi-Merchant Order Broadcast</span>
-                </div>
-                <p className="text-[11px] text-amber-950/80 dark:text-amber-200/80 leading-relaxed">
-                  Upon confirmation, this {side === 'SELL' ? 'sell' : 'buy'} request will be broadcasted to all online merchant desks simultaneously. <strong>The first merchant to accept will lock your USDT in escrow immediately.</strong>
-                </p>
-              </div>
-
-              <div className={STICKY_SLIDER_FOOTER}>
+              ) : undefined
+            }
+            footer={
+              drawerView === 'summary' ? (
                 <SwipeActionButton
                   label={side === 'SELL' ? 'Slide to Confirm Sell' : 'Slide to Confirm Buy'}
-                  disabledLabel="Fetching live quote..."
+                  disabledLabel={
+                    quoteError
+                      ? 'Quote unavailable'
+                      : !quote
+                      ? 'Fetching live quote...'
+                      : side === 'SELL' && !selectedMethodId
+                      ? 'Select payout account first'
+                      : 'Review order'
+                  }
                   loadingLabel="Broadcasting to Merchants..."
                   disabled={!quote || (side === 'SELL' && !selectedMethodId)}
                   loading={isBroadcasting}
                   onComplete={handleConfirmBuy}
                 />
-              </div>
-            </div>
-          )}
+              ) : (
+                <button
+                  type="button"
+                  disabled={isValidatingUpi || addSellMethod.isPending}
+                  onClick={() => void handleSaveSellMethod()}
+                  className="w-full h-[50px] rounded-2xl bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 text-xs sm:text-sm font-black shadow-md shadow-amber-500/20 disabled:opacity-50 cursor-pointer active:scale-[0.99] transition-all"
+                >
+                  {isValidatingUpi
+                    ? 'Verifying UPI ID...'
+                    : addSellMethod.isPending
+                    ? 'Saving account...'
+                    : 'Save & Select Account'}
+                </button>
+              )
+            }
+          >
+            {drawerView === 'summary' ? (
+              <>
+                {/* Compact Order Summary */}
+                <div className="rounded-2xl bg-slate-50/90 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500 dark:text-slate-400 font-semibold">
+                      {side === 'SELL' ? 'Selling' : 'Buying'}
+                    </span>
+                    <span className="font-black text-slate-900 dark:text-white font-mono">
+                      {quote ? grp2(quote.usdtAmount) : amount} USDT
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500 dark:text-slate-400 font-semibold">Rate</span>
+                    <span className="font-mono font-bold text-slate-900 dark:text-white">
+                      {quote ? `₹${grp2(quote.customerRate)} / USDT` : '—'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                    <span className="text-slate-600 dark:text-slate-300 font-extrabold">
+                      {side === 'SELL' ? 'You receive' : 'Total INR'}
+                    </span>
+                    <span className="font-black text-amber-700 dark:text-[#f7a83b] text-sm font-mono">
+                      {quote ? `₹${grp2(quote.inrAmount)}` : '—'}
+                    </span>
+                  </div>
+                </div>
 
-          {/* Real-time Order Broadcast Modal */}
-          {(isBroadcasting || surfaceError || (step === 'CONFIRM' && quoteError)) && (
-            <div
-              onClick={() => {
-                if (!isBroadcasting) {
-                  confirm.reset()
-                  setQuoteError(null)
-                }
-              }}
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200"
-            >
+                {/* Payment Method Section */}
+                {side === 'SELL' ? (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Payout Account
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddMethodError(null)
+                          setAddMethodNote(null)
+                          setDrawerView('add_method')
+                        }}
+                        className="text-[11px] font-black text-amber-700 dark:text-[#f7a83b] hover:underline flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add new</span>
+                      </button>
+                    </div>
+
+                    {sellMethods.length === 0 ? (
+                      <div className="rounded-2xl bg-[#fffaf0] dark:bg-amber-950/30 border border-[#f7a83b]/40 p-3.5 space-y-2.5">
+                        <div className="space-y-0.5">
+                          <p className="text-xs font-extrabold text-amber-800 dark:text-[#f7a83b]">
+                            {payeeMethods.isLoading
+                              ? 'Loading your payout accounts…'
+                              : "You don't have a payout account yet."}
+                          </p>
+                          <p className="text-[11px] font-medium text-amber-700/90 dark:text-amber-300/80">
+                            Add a bank account or UPI ID here to keep your order ready.
+                          </p>
+                        </div>
+
+                        {!payeeMethods.isLoading && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAddMethodError(null)
+                              setAddMethodNote(null)
+                              setDrawerView('add_method')
+                            }}
+                            className="w-full rounded-xl border-2 border-dashed border-[#f7a83b] bg-[#f7a83b]/10 text-amber-800 dark:text-[#f7a83b] font-extrabold py-2.5 text-xs flex items-center justify-center gap-1 cursor-pointer hover:bg-[#f7a83b]/20 transition-colors"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Add a payout account</span>
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {sellMethods.map((m) => {
+                          const isSelected = selectedMethodId === m.id
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => setSelectedMethodId(m.id)}
+                              className={cn(
+                                'w-full text-left p-3 rounded-2xl border flex items-center justify-between gap-2 transition-all cursor-pointer',
+                                isSelected
+                                  ? 'border-[#f7a83b] bg-[#f7a83b]/10 ring-2 ring-[#f7a83b]/25'
+                                  : 'border-slate-200 dark:border-slate-800 hover:border-[#f7a83b]/50'
+                              )}
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-black text-slate-900 dark:text-white truncate">
+                                  {m.label}
+                                </p>
+                                <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                                  {methodDetails(m)}
+                                </p>
+                              </div>
+                              <span
+                                className={cn(
+                                  'text-[10px] font-black px-2.5 py-0.5 rounded-full shrink-0',
+                                  isSelected
+                                    ? 'text-slate-950 bg-[#f7a83b]'
+                                    : 'text-slate-400 bg-slate-100 dark:bg-slate-800'
+                                )}
+                              >
+                                {isSelected ? 'Selected' : 'Select'}
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  /* BUY: honest read-only channel summary (no fake picker in v1) */
+                  <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0f1626] p-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                        Payment Channel
+                      </p>
+                      <p className="text-xs font-black text-slate-900 dark:text-white truncate">
+                        Instant UPI (Google Pay / PhonePe)
+                      </p>
+                    </div>
+                    <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-[#f7a83b]/15 text-amber-800 dark:text-[#f7a83b] border border-[#f7a83b]/30 shrink-0">
+                      After Match
+                    </span>
+                  </div>
+                )}
+
+                {/* Inline Error Slot (quote expiry / API errors without leaving drawer) */}
+                {(surfaceError || quoteError) && (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-xs font-bold text-rose-600 dark:text-rose-400"
+                  >
+                    {surfaceError ?? quoteError}
+                  </div>
+                )}
+
+                {/* Compact Escrow Broadcast Notice */}
+                <div className="p-3 rounded-2xl bg-gradient-to-r from-[#fff9eb] to-[#ffefc7]/60 dark:from-amber-950/20 dark:to-orange-950/20 border border-[#f7a83b]/35 space-y-1">
+                  <div className="flex items-center gap-1.5 text-[11px] font-black text-amber-900 dark:text-[#f7a83b]">
+                    <span className="w-2 h-2 rounded-full bg-[#f7a83b] animate-ping" />
+                    <span>Multi-Merchant Order Broadcast</span>
+                  </div>
+                  <p className="text-[11px] text-amber-950/80 dark:text-amber-200/80 leading-relaxed">
+                    Confirming broadcasts this {side === 'SELL' ? 'sell' : 'buy'} order to online merchant desks. <strong>The first desk to accept locks escrow.</strong>
+                  </p>
+                </div>
+              </>
+            ) : (
+              /* INLINE ADD PAYOUT METHOD VIEW (SELL only — keeps order amount & quote intact) */
+              <div className="space-y-3.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddMethodError(null)
+                    setAddMethodNote(null)
+                    setDrawerView('summary')
+                  }}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Order</span>
+                </button>
+
+                {/* Method Type Segmented Toggle */}
+                <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800/80">
+                  {(['BANK', 'UPI'] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => {
+                        setNewMethodType(t)
+                        setAddMethodError(null)
+                        setAddMethodNote(null)
+                      }}
+                      className={cn(
+                        'py-2 rounded-xl text-xs font-black transition-all cursor-pointer',
+                        newMethodType === t
+                          ? 'bg-white dark:bg-[#111827] text-slate-900 dark:text-white shadow-xs ring-1 ring-[#f7a83b]/40'
+                          : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                      )}
+                    >
+                      {t === 'BANK' ? 'Bank Transfer' : 'UPI ID'}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="space-y-2.5">
+                  <Input
+                    placeholder="Label (e.g. HDFC Main)"
+                    value={newMethodLabel}
+                    onChange={(e) => setNewMethodLabel(e.target.value)}
+                    className="rounded-2xl"
+                  />
+                  <Input
+                    placeholder="Account holder name"
+                    value={newMethodHolder}
+                    onChange={(e) => setNewMethodHolder(e.target.value)}
+                    className="rounded-2xl"
+                  />
+                  {newMethodType === 'BANK' ? (
+                    <>
+                      <Input
+                        placeholder="Account number"
+                        value={newMethodAccount}
+                        onChange={(e) => setNewMethodAccount(e.target.value)}
+                        className="rounded-2xl font-mono"
+                      />
+                      <Input
+                        placeholder="IFSC code (e.g. HDFC0001234)"
+                        value={newMethodIfsc}
+                        onChange={(e) => setNewMethodIfsc(e.target.value.toUpperCase())}
+                        className="rounded-2xl font-mono uppercase"
+                      />
+                    </>
+                  ) : (
+                    <Input
+                      placeholder="UPI ID (e.g. name@okhdfcbank)"
+                      value={newMethodUpi}
+                      onChange={(e) => setNewMethodUpi(e.target.value)}
+                      className="rounded-2xl font-mono"
+                    />
+                  )}
+                </div>
+
+                {addMethodNote && (
+                  <p className="text-[11px] font-bold text-amber-800 dark:text-[#f7a83b] bg-[#fffaf0] dark:bg-amber-950/30 border border-[#f7a83b]/35 px-3 py-2 rounded-xl">
+                    {addMethodNote}
+                  </p>
+                )}
+
+                {addMethodError && (
+                  <p
+                    role="alert"
+                    className="text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/25 px-3 py-2 rounded-xl"
+                  >
+                    {addMethodError}
+                  </p>
+                )}
+              </div>
+            )}
+          </BottomSheet>
+
+          {/* Real-time Order Broadcast Overlay (only while order request is in flight / redirecting) */}
+          {isBroadcasting && (
+            <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200">
               <div className="w-full max-w-sm bg-white dark:bg-[#111827] rounded-[28px] border border-amber-200 dark:border-amber-900/60 p-6 text-center space-y-4 shadow-2xl relative overflow-hidden">
-                {/* Ambient Radial Glow */}
                 <div className="absolute -top-12 -left-12 w-32 h-32 bg-amber-500/10 rounded-full blur-2xl pointer-events-none" />
                 <div className="absolute -bottom-12 -right-12 w-32 h-32 bg-orange-500/10 rounded-full blur-2xl pointer-events-none" />
 
-                {/* Radar Pulse Icon */}
                 <div className="relative mx-auto w-16 h-16 flex items-center justify-center">
                   <span className="absolute inset-0 rounded-full bg-amber-400/30 animate-ping" />
                   <div className="w-16 h-16 rounded-full bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 flex items-center justify-center text-amber-600 dark:text-amber-400 text-2xl font-black">
@@ -1476,27 +1722,23 @@ function QuoteScreen({ side }: { side: 'BUY' | 'SELL' | 'CONVERT' }) {
 
                 <div className="space-y-1">
                   <h3 className="text-base font-black text-slate-900 dark:text-white">
-                    {isBroadcasting ? 'Broadcasting to Merchants...' : 'Could not place order'}
+                    Broadcasting to Merchants...
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400" role={surfaceError || quoteError ? 'alert' : undefined}>
-                    {surfaceError ?? quoteError ?? 'Placing your order...'}
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Placing your order...
                   </p>
                 </div>
 
-                {isBroadcasting && (
                 <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 text-xs space-y-1 text-left">
                   <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-bold">
                     <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
                     <span>Waiting for first desk to accept & lock escrow...</span>
                   </div>
                 </div>
-                )}
 
-                {isBroadcasting && (
                 <p className="text-[10px] text-slate-400">
                   Redirecting to live order desk screen...
                 </p>
-                )}
               </div>
             </div>
           )}

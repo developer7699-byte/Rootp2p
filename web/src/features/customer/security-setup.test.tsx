@@ -38,6 +38,7 @@ function makeAuth(overrides: Partial<AuthContextValue> = {}, userOverrides: Part
     signInWithGoogle: vi.fn(),
     verifyRegister: vi.fn(),
     forgotPassword: vi.fn(),
+    verifyResetOtp: vi.fn(),
     resetPassword: vi.fn(),
     requestPasswordChangeOtp: vi.fn(),
     verifyPasswordChangeOtp: vi.fn(),

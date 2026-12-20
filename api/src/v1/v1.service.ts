@@ -333,15 +333,66 @@ export class V1Service {
   }
 
   /**
-   * Step two of password recovery: consume the `RESET_PASSWORD` OTP, store
-   * the new bcrypt hash, notify the user, and revoke all existing sessions.
+   * Step two of password recovery: verify and consume the `RESET_PASSWORD` OTP,
+   * then mint a short-lived, single-use token authorizing the new password step.
    */
-  async resetPassword(email: string, code: string, newPassword: string) {
+  async verifyResetOtp(email: string, code: string) {
     const normalized = email.trim().toLowerCase();
     const [user] = await this.db
       .select({
         id: schema.user.id,
         email: schema.user.email,
+        passwordHash: schema.user.passwordHash,
+        status: schema.user.status,
+        deletedAt: schema.user.deletedAt,
+      })
+      .from(schema.user)
+      .where(eq(schema.user.email, normalized))
+      .limit(1);
+
+    if (
+      !user ||
+      user.deletedAt ||
+      user.status === 'SUSPENDED' ||
+      user.status === 'CLOSED'
+    ) {
+      throw new BadRequestException('Invalid code.');
+    }
+
+    await this.otp.consume(user.id, user.email, 'RESET_PASSWORD', code.trim());
+
+    const resetToken = await this.jwt.signAsync(
+      {
+        sub: user.id,
+        purpose: 'RESET_PASSWORD',
+        fp: user.passwordHash ? user.passwordHash.slice(0, 20) : 'none',
+      },
+      {
+        secret: this.passwordChangeSecret(),
+        expiresIn: 600,
+      },
+    );
+
+    return { verified: true as const, resetToken };
+  }
+
+  /**
+   * Final step of password recovery: authorize via either the short-lived
+   * `resetToken` (from `verifyResetOtp`) or the raw `RESET_PASSWORD` OTP code,
+   * store the new bcrypt hash, notify the user, and revoke all existing sessions.
+   */
+  async resetPassword(
+    email: string,
+    code: string | undefined,
+    newPassword: string,
+    resetToken?: string,
+  ) {
+    const normalized = email.trim().toLowerCase();
+    const [user] = await this.db
+      .select({
+        id: schema.user.id,
+        email: schema.user.email,
+        passwordHash: schema.user.passwordHash,
         status: schema.user.status,
         deletedAt: schema.user.deletedAt,
       })
@@ -358,7 +409,37 @@ export class V1Service {
       throw new BadRequestException('Invalid code. Ask for a new one.');
     }
 
-    await this.otp.consume(user.id, user.email, 'RESET_PASSWORD', code.trim());
+    if (resetToken?.trim()) {
+      let payload: { sub?: string; purpose?: string; fp?: string };
+      try {
+        payload = await this.jwt.verifyAsync<{
+          sub?: string;
+          purpose?: string;
+          fp?: string;
+        }>(resetToken.trim(), { secret: this.passwordChangeSecret() });
+      } catch {
+        throw new BadRequestException(
+          'Verification expired. Please start again.',
+        );
+      }
+
+      if (payload.sub !== user.id || payload.purpose !== 'RESET_PASSWORD') {
+        throw new BadRequestException('Invalid verification token.');
+      }
+
+      const expectedFp = user.passwordHash
+        ? user.passwordHash.slice(0, 20)
+        : 'none';
+      if (payload.fp !== expectedFp) {
+        throw new BadRequestException(
+          'This verification token has already been used.',
+        );
+      }
+    } else if (code?.trim()) {
+      await this.otp.consume(user.id, user.email, 'RESET_PASSWORD', code.trim());
+    } else {
+      throw new BadRequestException('Verification code is required.');
+    }
 
     await this.commitPasswordUpdate(
       user.id,

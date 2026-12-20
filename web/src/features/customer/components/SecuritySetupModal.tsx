@@ -344,7 +344,7 @@ export function SecuritySetupModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="security-setup-title"
-      className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[60] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150"
     >
       <div className="bg-white dark:bg-[#0f1422] border border-slate-200/90 dark:border-slate-800/90 rounded-[32px] w-full max-w-[420px] p-6 sm:p-7 space-y-5 shadow-[0_24px_70px_rgba(0,0,0,0.45)] max-h-[92vh] overflow-y-auto no-scrollbar">
         {/* Header */}

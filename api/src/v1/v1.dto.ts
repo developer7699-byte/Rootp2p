@@ -51,13 +51,26 @@ export class ForgotPasswordDto {
   email!: string;
 }
 
-export class ResetPasswordDto {
+export class VerifyResetOtpDto {
   @IsEmail()
   email!: string;
 
   @IsString()
   @IsNotEmpty()
   code!: string;
+}
+
+export class ResetPasswordDto {
+  @IsEmail()
+  email!: string;
+
+  @IsOptional()
+  @IsString()
+  code?: string;
+
+  @IsOptional()
+  @IsString()
+  resetToken?: string;
 
   @IsString()
   @MinLength(8)
