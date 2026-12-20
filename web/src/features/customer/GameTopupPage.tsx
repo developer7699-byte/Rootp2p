@@ -7,7 +7,6 @@ import {
   Check,
   CheckCircle2,
   Copy,
-  Flame,
   Gamepad2,
   Loader2,
   Receipt,
@@ -15,7 +14,6 @@ import {
   ShieldCheck,
   Sparkles,
   X,
-  Zap,
 } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
 import { Button } from '@/components/ui/button'
@@ -36,10 +34,10 @@ import {
   type GiftCardProduct,
 } from '../store/store-adapter'
 import { brandAsset } from '../store/brand-assets'
+import { VoucherProcessingTimer } from './components/VoucherProcessingTimer'
 import { dp2, grp2 } from './wallet-adapter'
 
 type Step = 'select' | 'confirm' | 'success'
-type GameFilter = 'ALL' | 'DIRECT_UID' | 'VOUCHER_KEYS'
 type Quote = { priceInr: string; usdt: string }
 
 const CATALOGUE_KEY = ['store', 'catalogue'] as const
@@ -66,11 +64,9 @@ export function GameTopupPage() {
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null)
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null)
   const [isModalOpen, setIsModalOpen] = useState(false)
-  const [amountInput, setAmountInput] = useState('')
   const [uidInput, setUidInput] = useState('')
   const [uidError, setUidError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
-  const [filterTab, setFilterTab] = useState<GameFilter>('ALL')
   const [step, setStep] = useState<Step>('select')
   const [quote, setQuote] = useState<Quote | null>(null)
   const [priceNotice, setPriceNotice] = useState<string | null>(null)
@@ -102,16 +98,9 @@ export function GameTopupPage() {
     [allProducts],
   )
 
-  const directUidGames = useMemo(
-    () => gamingProducts.filter((p) => p.requiresUid),
-    [gamingProducts],
-  )
-
   const filteredGames = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     const list = gamingProducts.filter((p) => {
-      if (filterTab === 'DIRECT_UID' && !p.requiresUid) return false
-      if (filterTab === 'VOUCHER_KEYS' && p.requiresUid) return false
       if (!q) return true
       return (
         p.name.toLowerCase().includes(q) ||
@@ -123,10 +112,9 @@ export function GameTopupPage() {
       const aStock = a.packs.some((pack) => pack.inStock) ? 1 : 0
       const bStock = b.packs.some((pack) => pack.inStock) ? 1 : 0
       if (bStock !== aStock) return bStock - aStock
-      // Direct UID top-ups bubble up cleanly within in-stock items
       return (b.requiresUid ? 1 : 0) - (a.requiresUid ? 1 : 0)
     })
-  }, [gamingProducts, filterTab, searchQuery])
+  }, [gamingProducts, searchQuery])
 
   const inStockCount = useMemo(
     () => filteredGames.filter((p) => p.packs.some((pack) => pack.inStock)).length,
@@ -171,7 +159,10 @@ export function GameTopupPage() {
     },
   })
   const currentOrder = orderStatus.data ?? order
-  const isTopup = !!currentOrder?.gamingUid
+  // Gate strictly on server `hasCode`, never `gamingUid` — Rooter sells
+  // free-fire-diamonds as a redeem code while still asking for a UID.
+  const isTopup =
+    currentOrder?.status === 'COMPLETED' && !currentOrder?.hasCode
   const code = useQuery({
     queryKey: ['store', 'voucher-code', orderId],
     queryFn: () => revealVoucher(orderId!),
@@ -185,13 +176,12 @@ export function GameTopupPage() {
 
   const reachability = catalogue.data?.reachability
   const rateAvailable = selectedPack?.usdtAmount != null
-  const canBuy = reachability === 'OK' && rateAvailable
+  const canBuy = reachability === 'OK' && selectedPack != null && rateAvailable
 
   function openGameModal(product: GiftCardProduct) {
     setSelectedProductId(product.productId)
     const firstPack = product.packs.find((p) => p.inStock) ?? null
     setSelectedOptionId(firstPack?.optionId ?? null)
-    setAmountInput('')
     setUidInput(product.lastGamingUid ?? '')
     setUidError(null)
     setStep('select')
@@ -205,7 +195,6 @@ export function GameTopupPage() {
 
   function closeModal() {
     setIsModalOpen(false)
-    setAmountInput('')
     setUidInput('')
     setUidError(null)
     setStep('select')
@@ -214,22 +203,6 @@ export function GameTopupPage() {
     setBuyError(null)
     setOrder(null)
     setCopied(false)
-  }
-
-  function handleAmountInputChange(raw: string) {
-    const cleaned = raw.replace(/[^0-9.]/g, '')
-    setAmountInput(cleaned)
-    if (!cleaned || !selectedProduct) return
-    const match = inStockPacks.find((p) => {
-      const faceCompact = formatInrCompact(p.faceValueInr)
-      const priceCompact = formatInrCompact(p.priceInr)
-      return (
-        faceCompact === cleaned ||
-        priceCompact === cleaned ||
-        p.label.toLowerCase().includes(cleaned.toLowerCase())
-      )
-    })
-    if (match) setSelectedOptionId(match.optionId)
   }
 
   async function quoteAfterPriceChange(
@@ -438,7 +411,7 @@ export function GameTopupPage() {
                     {gamingProducts.length} Live Games
                   </span>
                   <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                    Auto-Saved Player UID
+                    Instant Game Keys &amp; Codes
                   </span>
                 </div>
               </div>
@@ -446,105 +419,6 @@ export function GameTopupPage() {
                 <Gamepad2 className="w-6 h-6 sm:w-7 sm:h-7 stroke-[2.2]" />
               </div>
             </div>
-          </div>
-
-          {/* Direct UID Top-Up Highlight Row */}
-          {directUidGames.length > 0 && filterTab === 'ALL' && !searchQuery.trim() && (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between px-0.5">
-                <div className="flex items-center gap-1.5">
-                  <Flame className="w-4 h-4 text-[#f7a83b] fill-[#f7a83b]/30" />
-                  <h2 className="text-[13px] font-black text-slate-900 dark:text-white tracking-tight">
-                    Direct Player UID Top-Ups
-                  </h2>
-                </div>
-                <span className="text-[10px] font-bold text-slate-400">
-                  Credited in-game
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                {directUidGames.slice(0, 4).map((p) => {
-                  const asset = brandAsset(p.keyword)
-                  const minPrice = minPriceInr(p.packs)
-                  const isOos = minPrice === null
-                  return (
-                    <button
-                      key={`uid-${p.productId}`}
-                      type="button"
-                      disabled={isOos}
-                      onClick={() => {
-                        if (!isOos) openGameModal(p)
-                      }}
-                      className={cn(
-                        'group relative flex flex-col justify-between p-3 rounded-[22px] border text-left transition-all duration-200',
-                        isOos
-                          ? 'border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/50 opacity-75 cursor-not-allowed'
-                          : 'border-[#f7a83b]/30 bg-gradient-to-br from-[#f7a83b]/[0.08] via-white to-white dark:from-[#f7a83b]/12 dark:via-[#111827] dark:to-[#111827] hover:border-[#f7a83b]/70 shadow-xs hover:shadow-md hover:shadow-amber-500/10 cursor-pointer hover:-translate-y-0.5 active:scale-[0.98]',
-                      )}
-                    >
-                      <div className="flex items-start justify-between gap-2 w-full">
-                        {asset.logo ? (
-                          <div className="w-9 h-9 rounded-xl bg-white p-1.5 border border-slate-100 shadow-xs shrink-0 flex items-center justify-center">
-                            <img src={asset.logo} alt="" className="w-full h-full object-contain" />
-                          </div>
-                        ) : (
-                          <span
-                            className="w-9 h-9 rounded-xl text-white text-xs font-extrabold grid place-items-center shrink-0"
-                            style={{ backgroundColor: asset.colour }}
-                          >
-                            {p.name.slice(0, 1).toUpperCase()}
-                          </span>
-                        )}
-                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-[#f7a83b]/15 text-[#b45309] dark:text-[#ffd166] border border-[#f7a83b]/25 whitespace-nowrap">
-                          <Zap className="w-2.5 h-2.5" />
-                          {isOos ? 'Sold Out' : 'Direct UID'}
-                        </span>
-                      </div>
-
-                      <p className="mt-2.5 text-[12px] font-extrabold text-slate-900 dark:text-white leading-tight line-clamp-2 min-h-[30px]">
-                        {p.name}
-                      </p>
-
-                      <div className="mt-2 pt-2 border-t border-[#f7a83b]/15 flex items-center justify-between gap-1 w-full">
-                        <span className="text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400">
-                          {minPrice ? `Min ₹${formatInrCompact(grp2(minPrice))}` : 'Restocking'}
-                        </span>
-                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#f7a83b]/15 text-[10px] font-black text-[#b45309] dark:text-[#ffd166] group-hover:bg-[#f7a83b] group-hover:text-slate-950 transition-colors">
-                          {isOos ? 'OOS' : 'Top Up'}
-                          {!isOos && <ArrowRight className="w-2.5 h-2.5" />}
-                        </span>
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Filter Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-            {(
-              [
-                { id: 'ALL', label: 'All Games' },
-                { id: 'DIRECT_UID', label: 'Direct Player UID' },
-                { id: 'VOUCHER_KEYS', label: 'Game Keys & Cards' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFilterTab(tab.id)}
-                className={cn(
-                  'px-3.5 py-1.5 rounded-full text-xs font-extrabold whitespace-nowrap shrink-0 transition-all cursor-pointer border',
-                  filterTab === tab.id
-                    ? 'bg-gradient-to-r from-slate-900 to-slate-800 dark:from-[#ffd166] dark:to-[#f7a83b] text-white dark:text-slate-950 border-transparent shadow-sm'
-                    : 'bg-white dark:bg-[#111827] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-[#f7a83b]/40',
-                )}
-              >
-                {tab.label}
-              </button>
-            ))}
           </div>
 
           {/* All Gaming Catalogue Grid */}
@@ -570,16 +444,13 @@ export function GameTopupPage() {
                     Try clearing filters or browsing all gift vouchers.
                   </p>
                 </div>
-                {(searchQuery || filterTab !== 'ALL') && (
+                {searchQuery && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setSearchQuery('')
-                      setFilterTab('ALL')
-                    }}
+                    onClick={() => setSearchQuery('')}
                     className="px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-[#ffd166] text-white dark:text-slate-950 text-[11px] font-extrabold cursor-pointer"
                   >
-                    Reset Filters
+                    Clear Search
                   </button>
                 )}
               </div>
@@ -719,7 +590,9 @@ export function GameTopupPage() {
                     {step === 'success'
                       ? 'Order Status'
                       : step === 'confirm'
-                        ? 'Verify Player UID & Price'
+                        ? selectedProduct.requiresUid
+                          ? 'Verify Player UID & Price'
+                          : 'Confirm Updated Price'
                         : 'Select pack & pay in USDT'}
                   </p>
                 </div>
@@ -762,10 +635,15 @@ export function GameTopupPage() {
                       </Button>
                     </>
                   ) : currentOrder?.status !== 'COMPLETED' ? (
-                    <div className="py-6 space-y-3">
-                      <Loader2 className="w-8 h-8 mx-auto animate-spin text-purple-500" />
-                      <p className="text-xs text-slate-500 font-semibold">Finalising your game top-up…</p>
-                    </div>
+                    <VoucherProcessingTimer
+                      createdAt={currentOrder?.createdAt}
+                      status={currentOrder?.status}
+                      itemLabel="game top-up"
+                      ordersPath="/customer/game-topup/orders"
+                      accent="purple"
+                      onRefresh={() => void orderStatus.refetch()}
+                      isFetching={orderStatus.isFetching}
+                    />
                   ) : isTopup ? (
                     <>
                       <div className="w-16 h-16 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto ring-8 ring-emerald-500/10">
@@ -860,11 +738,11 @@ export function GameTopupPage() {
                       <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
                         {selectedProduct.uidLabel ?? 'Player ID'}
                       </span>
-                      <span className="text-2xl font-black font-mono tracking-wide block break-all">
+                      <span className="text-2xl font-black font-mono tracking-wide text-slate-900 dark:text-white block break-all">
                         {uidInput.trim()}
                       </span>
-                      <p className="text-[11px] text-rose-600 dark:text-rose-400 font-bold">
-                        Check this carefully. Top-ups sent to the wrong UID cannot be refunded.
+                      <p className="text-[11px] leading-snug text-rose-600 dark:text-rose-400 font-bold">
+                        Check this is right. A top-up sent to the wrong ID cannot be refunded.
                       </p>
                     </div>
                   )}
@@ -917,40 +795,17 @@ export function GameTopupPage() {
                     </div>
                   )}
 
-                  {inStockPacks.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <label
-                          htmlFor="game-amount-input"
-                          className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400"
-                        >
-                          Enter or Pick Pack (INR)
-                        </label>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Choose Pack
+                      </span>
+                      {inStockPacks.length > 0 && (
                         <span className="text-[10px] font-bold text-purple-600 dark:text-purple-400">
                           {inStockPacks.length} Available
                         </span>
-                      </div>
-                      <div className="relative">
-                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-black text-slate-400">
-                          ₹
-                        </span>
-                        <input
-                          id="game-amount-input"
-                          type="text"
-                          inputMode="numeric"
-                          value={amountInput}
-                          onChange={(e) => handleAmountInputChange(e.target.value)}
-                          placeholder={selectedPack ? `e.g. ${formatInrCompact(selectedPack.faceValueInr)}` : 'Type amount'}
-                          className="w-full pl-8 pr-4 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm font-mono font-black focus:outline-none focus:ring-2 focus:ring-purple-500/40"
-                        />
-                      </div>
+                      )}
                     </div>
-                  )}
-
-                  <div className="space-y-2">
-                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
-                      Choose Pack
-                    </span>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {inStockPacks.map((pack) => {
                         const active = selectedPack?.optionId === pack.optionId
@@ -958,10 +813,7 @@ export function GameTopupPage() {
                           <button
                             key={pack.optionId}
                             type="button"
-                            onClick={() => {
-                              setSelectedOptionId(pack.optionId)
-                              setAmountInput(formatInrCompact(pack.faceValueInr))
-                            }}
+                            onClick={() => setSelectedOptionId(pack.optionId)}
                             className={cn(
                               'py-2.5 px-2.5 rounded-2xl border text-center transition-all cursor-pointer',
                               active
@@ -1037,7 +889,7 @@ export function GameTopupPage() {
                   <Button
                     onClick={handleBuyTap}
                     disabled={!canBuy || buy.isPending}
-                    className="w-full py-3.5 rounded-2xl font-black bg-gradient-to-r from-[#ffd166] via-[#f7a83b] to-[#f59e26] hover:opacity-95 text-slate-950 shadow-lg text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="w-full py-3.5 rounded-2xl font-black bg-gradient-to-r from-[#ffd166] via-[#f7a83b] to-[#f59e26] hover:opacity-95 text-slate-950 shadow-lg text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {buy.isPending ? (
                       <span>Processing…</span>

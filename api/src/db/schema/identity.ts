@@ -10,7 +10,13 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { merchantStatus, otpPurpose, roleName, userStatus } from './enums';
+import {
+  merchantStatus,
+  otpPurpose,
+  roleName,
+  securityMethod,
+  userStatus,
+} from './enums';
 
 export const role = pgTable('role', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -56,6 +62,19 @@ export const user = pgTable('user', {
    * itself" (§8.4) exists to prevent.
    */
   mfaLastCounter: bigint('mfa_last_counter', { mode: 'bigint' }),
+  /**
+   * Deferred 2FA preference: null until the user chooses a factor on
+   * Sell/Withdraw (or enrols TOTP). Existing TOTP-enrolled users fall back
+   * to `'TOTP'` via effectiveSecurityMethod().
+   */
+  securityMethod: securityMethod('security_method'),
+  passcodeHash: text('passcode_hash'),
+  passcodeFailedAttempts: integer('passcode_failed_attempts')
+    .notNull()
+    .default(0),
+  passcodeLockedUntil: timestamp('passcode_locked_until', {
+    withTimezone: true,
+  }),
   /**
    * Google's stable subject claim. The link is keyed on this rather than on
    * the email, because a Workspace address can be reassigned to a new person

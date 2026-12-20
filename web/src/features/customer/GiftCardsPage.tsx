@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils'
 import { useLanguage } from '@/lib/language'
 import {
   fetchCatalogue,
+  fetchCustomQuote,
   buyGiftCard,
   fetchMyVouchers,
   revealVoucher,
@@ -35,6 +36,7 @@ import {
   type BuyGiftCardInput,
 } from '../store/store-adapter'
 import { brandAsset } from '../store/brand-assets'
+import { VoucherProcessingTimer } from './components/VoucherProcessingTimer'
 import { dp2, grp2 } from './wallet-adapter'
 
 type Step = 'select' | 'confirm' | 'success'
@@ -104,13 +106,10 @@ export function GiftCardsPage() {
 
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null)
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null)
+  const [isCustomSelected, setIsCustomSelected] = useState(false)
+  const [customAmountInput, setCustomAmountInput] = useState('')
+  const [debouncedCustomAmount, setDebouncedCustomAmount] = useState('')
   const [isModalOpen, setIsModalOpen] = useState(false)
-  const [amountInput, setAmountInput] = useState('')
-  /** The player ID, for a game top-up. Pre-filled with the last one this
-   *  customer used for this game, because retyping it is where the one
-   *  unrecoverable mistake in this product happens. */
-  const [uidInput, setUidInput] = useState('')
-  const [uidError, setUidError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL')
   const [step, setStep] = useState<Step>('select')
@@ -184,14 +183,66 @@ export function GiftCardsPage() {
   const inStockPacks: GiftCardPack[] = selectedProduct?.packs.filter((p) => p.inStock) ?? []
   const selectedPack =
     inStockPacks.find((p) => p.optionId === selectedOptionId) ?? inStockPacks[0] ?? null
+  const supportsCustom = Boolean(selectedProduct?.allowCustom)
+  const minCustomNum = selectedProduct?.minCustomInr
+    ? Math.ceil(Number(selectedProduct.minCustomInr))
+    : 10
+  const maxCustomNum = selectedProduct?.maxCustomInr
+    ? Math.floor(Number(selectedProduct.maxCustomInr))
+    : 10000
+  const customTrimmed = customAmountInput.trim()
+  const customInt = /^\d+$/.test(customTrimmed) ? Number(customTrimmed) : NaN
+  const customValidationError =
+    !isCustomSelected || customTrimmed === ''
+      ? null
+      : !Number.isFinite(customInt)
+        ? 'Enter a whole rupee amount.'
+        : customInt < minCustomNum
+          ? `Minimum amount is ₹${minCustomNum.toLocaleString('en-IN')}.`
+          : customInt > maxCustomNum
+            ? `Maximum amount is ₹${maxCustomNum.toLocaleString('en-IN')}.`
+            : null
+  const customAmountValid =
+    isCustomSelected && customTrimmed !== '' && customValidationError === null
+
+  useEffect(() => {
+    if (!customAmountValid) {
+      setDebouncedCustomAmount('')
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedCustomAmount(customTrimmed)
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [customAmountValid, customTrimmed])
+
+  const customQuote = useQuery({
+    queryKey: ['store', 'custom-quote', selectedProduct?.keyword, debouncedCustomAmount],
+    queryFn: () => fetchCustomQuote(selectedProduct!.keyword, debouncedCustomAmount),
+    enabled:
+      isModalOpen &&
+      step === 'select' &&
+      supportsCustom &&
+      isCustomSelected &&
+      debouncedCustomAmount !== '' &&
+      debouncedCustomAmount === customTrimmed,
+    retry: false,
+  })
+  const activeCustomQuote =
+    customAmountValid && customQuote.data?.faceValueInr === `${customTrimmed}.00`
+      ? customQuote.data
+      : null
+  const customQuoting =
+    customAmountValid &&
+    (debouncedCustomAmount !== customTrimmed || customQuote.isFetching)
 
   useEffect(() => {
     if (!selectedProduct) return
     const packs = selectedProduct.packs.filter((p) => p.inStock)
-    if (packs.length > 0 && !packs.some((p) => p.optionId === selectedOptionId)) {
+    if (!isCustomSelected && packs.length > 0 && !packs.some((p) => p.optionId === selectedOptionId)) {
       setSelectedOptionId(packs[0].optionId)
     }
-  }, [selectedProduct, selectedOptionId])
+  }, [selectedProduct, selectedOptionId, isCustomSelected])
 
   useEffect(() => {
     if (!isModalOpen) return
@@ -247,18 +298,33 @@ export function GiftCardsPage() {
   })
 
   const reachability = catalogue.data?.reachability
-  const rateAvailable = selectedPack?.usdtAmount != null
-  const canBuy = reachability === 'OK' && rateAvailable
+  const activeOptionId = isCustomSelected
+    ? (activeCustomQuote?.optionId ?? null)
+    : (selectedPack?.optionId ?? null)
+  const activePriceInr = isCustomSelected
+    ? (activeCustomQuote?.priceInr ?? null)
+    : (selectedPack?.priceInr ?? null)
+  const activeUsdt = isCustomSelected
+    ? (activeCustomQuote?.usdtAmount ?? null)
+    : (selectedPack?.usdtAmount ?? null)
+  const activeLabel = isCustomSelected
+    ? (activeCustomQuote?.label ?? (customTrimmed ? `Custom ₹${customTrimmed}` : 'Custom'))
+    : (selectedPack?.label ?? null)
+  const rateAvailable = activeUsdt != null
+  const canBuy =
+    reachability === 'OK' &&
+    activeOptionId != null &&
+    activePriceInr != null &&
+    rateAvailable &&
+    !customQuoting
 
   function openProductModal(product: GiftCardProduct) {
     setSelectedProductId(product.productId)
     const firstPack = product.packs.find((p) => p.inStock) ?? null
     setSelectedOptionId(firstPack?.optionId ?? null)
-    setAmountInput('')
-    // Offered back, not remembered by the browser: the server derives it from
-    // this customer's own completed top-ups for this game.
-    setUidInput(product.lastGamingUid ?? '')
-    setUidError(null)
+    setIsCustomSelected(firstPack === null && Boolean(product.allowCustom))
+    setCustomAmountInput('')
+    setDebouncedCustomAmount('')
     setStep('select')
     setQuote(null)
     setPriceNotice(null)
@@ -270,33 +336,15 @@ export function GiftCardsPage() {
 
   function closeModal() {
     setIsModalOpen(false)
-    setAmountInput('')
-    setUidInput('')
-    setUidError(null)
+    setIsCustomSelected(false)
+    setCustomAmountInput('')
+    setDebouncedCustomAmount('')
     setStep('select')
     setQuote(null)
     setPriceNotice(null)
     setBuyError(null)
     setOrder(null)
     setCopied(false)
-  }
-
-  function handleAmountInputChange(raw: string) {
-    const cleaned = raw.replace(/[^0-9.]/g, '')
-    setAmountInput(cleaned)
-    if (!cleaned || !selectedProduct) return
-    const match = inStockPacks.find((p) => {
-      const faceCompact = formatInrCompact(p.faceValueInr)
-      const priceCompact = formatInrCompact(p.priceInr)
-      return (
-        faceCompact === cleaned ||
-        priceCompact === cleaned ||
-        p.label.toLowerCase().includes(cleaned.toLowerCase())
-      )
-    })
-    if (match) {
-      setSelectedOptionId(match.optionId)
-    }
   }
 
   async function quoteAfterPriceChange(
@@ -324,36 +372,20 @@ export function GiftCardsPage() {
   }
 
   async function handleBuyTap() {
-    if (!selectedPack || !canBuy || !selectedPack.usdtAmount) return
-    const pack = selectedPack
-    const shownUsdt = pack.usdtAmount as string
+    if (!activeOptionId || !activePriceInr || !activeUsdt || !canBuy) return
+    const optionId = activeOptionId
+    const shownPriceInr = activePriceInr
+    const shownUsdt = activeUsdt
     setBuyError(null)
-
-    // A game top-up asks twice. The provider has no endpoint that validates a
-    // player ID — it is checked only while the order is placed — and an ID
-    // that is valid but belongs to somebody else is not an error anywhere in
-    // the chain: the currency lands in a stranger's account and nothing can
-    // pull it back. So the first tap confirms the ID rather than paying.
-    if (selectedProduct?.requiresUid) {
-      const uid = uidInput.trim()
-      if (!uid) {
-        setUidError(`Enter your ${selectedProduct.uidLabel ?? 'player ID'} first.`)
-        return
-      }
-      setUidError(null)
-      setQuote({ priceInr: pack.priceInr, usdt: shownUsdt })
-      setStep('confirm')
-      return
-    }
 
     try {
       const result = await buy.mutateAsync({
         input: {
-          optionId: pack.optionId,
-          shownPriceInr: pack.priceInr,
+          optionId,
+          shownPriceInr,
           shownUsdt,
         },
-        key: keyFor(pack.optionId),
+        key: keyFor(optionId),
       })
       rotateKey()
       setOrder(result)
@@ -362,8 +394,8 @@ export function GiftCardsPage() {
       if (err instanceof PriceChangedError) {
         rotateKey()
         setQuote(
-          await quoteAfterPriceChange(pack.optionId, err, {
-            priceInr: pack.priceInr,
+          await quoteAfterPriceChange(optionId, err, {
+            priceInr: shownPriceInr,
             usdt: shownUsdt,
           }),
         )
@@ -376,17 +408,16 @@ export function GiftCardsPage() {
   }
 
   async function handleConfirmTap() {
-    if (!selectedPack || !quote) return
-    const pack = selectedPack
+    if (!activeOptionId || !quote) return
+    const optionId = activeOptionId
     try {
       const result = await buy.mutateAsync({
         input: {
-          optionId: pack.optionId,
+          optionId,
           shownPriceInr: quote.priceInr,
           shownUsdt: quote.usdt,
-          ...(selectedProduct?.requiresUid ? { gamingUid: uidInput.trim() } : {}),
         },
-        key: keyFor(pack.optionId),
+        key: keyFor(optionId),
       })
       rotateKey()
       setOrder(result)
@@ -394,7 +425,7 @@ export function GiftCardsPage() {
     } catch (err) {
       if (err instanceof PriceChangedError) {
         rotateKey()
-        setQuote(await quoteAfterPriceChange(pack.optionId, err, quote))
+        setQuote(await quoteAfterPriceChange(optionId, err, quote))
         setPriceNotice(err.message)
       } else {
         setBuyError(err instanceof Error ? err.message : 'That purchase could not be completed.')
@@ -891,10 +922,15 @@ export function GiftCardsPage() {
                       </Button>
                     </>
                   ) : currentOrder?.status !== 'COMPLETED' ? (
-                    <div className="py-6 space-y-3">
-                      <Loader2 className="w-8 h-8 mx-auto animate-spin text-amber-500" />
-                      <p className="text-xs text-slate-500 font-semibold">Finalising your gift card…</p>
-                    </div>
+                    <VoucherProcessingTimer
+                      createdAt={currentOrder?.createdAt}
+                      status={currentOrder?.status}
+                      itemLabel="gift card"
+                      ordersPath="/customer/gift-cards/orders"
+                      accent="amber"
+                      onRefresh={() => void orderStatus.refetch()}
+                      isFetching={orderStatus.isFetching}
+                    />
                   ) : isTopup ? (
                     <>
                       <div className="w-16 h-16 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto ring-8 ring-emerald-500/10">
@@ -1032,7 +1068,7 @@ export function GiftCardsPage() {
                       Confirm your purchase
                     </h4>
                     <p className="text-xs text-slate-500">
-                      {selectedProduct.name} — {selectedPack?.label}
+                      {selectedProduct.name} — {activeLabel}
                     </p>
                   </div>
 
@@ -1040,20 +1076,6 @@ export function GiftCardsPage() {
                     <div className="p-3 rounded-2xl bg-amber-400/10 border border-amber-400/25 flex items-start gap-2.5 text-[11px] text-slate-700 dark:text-slate-300">
                       <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
                       <p className="leading-snug">{priceNotice}</p>
-                    </div>
-                  )}
-
-                  {selectedProduct.requiresUid && (
-                    <div className="p-4 rounded-2xl bg-rose-500/5 border border-rose-500/25 space-y-2 text-center">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                        {selectedProduct.uidLabel ?? 'Player ID'}
-                      </span>
-                      <span className="text-2xl font-black font-mono tracking-wide text-slate-900 dark:text-white block break-all">
-                        {uidInput.trim()}
-                      </span>
-                      <p className="text-[11px] leading-snug text-rose-600 dark:text-rose-400 font-bold">
-                        Check this is right. A top-up sent to the wrong ID cannot be refunded.
-                      </p>
                     </div>
                   )}
 
@@ -1113,52 +1135,28 @@ export function GiftCardsPage() {
                     </div>
                   )}
 
-                  {/* Quick Amount Entry (matches available live denominations) */}
-                  {inStockPacks.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <label
-                          htmlFor="voucher-amount-input"
-                          className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400"
-                        >
-                          Enter or Pick Amount (INR)
-                        </label>
+                  {/* Available Denomination Chips */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Choose Denomination
+                      </span>
+                      {inStockPacks.length > 0 && (
                         <span className="text-[10px] font-bold text-amber-700 dark:text-[#f7a83b]">
                           {inStockPacks.length} Available
                         </span>
-                      </div>
-                      <div className="relative">
-                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-black text-slate-400">
-                          ₹
-                        </span>
-                        <input
-                          id="voucher-amount-input"
-                          type="text"
-                          inputMode="numeric"
-                          value={amountInput}
-                          onChange={(e) => handleAmountInputChange(e.target.value)}
-                          placeholder={selectedPack ? `e.g. ${formatInrCompact(selectedPack.faceValueInr)}` : 'Type denomination'}
-                          className="w-full pl-8 pr-4 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm font-mono font-black text-slate-900 dark:text-white placeholder:text-slate-400 placeholder:font-sans placeholder:font-medium focus:outline-none focus:ring-2 focus:ring-[#f7a83b]/45"
-                        />
-                      </div>
+                      )}
                     </div>
-                  )}
-
-                  {/* Available Denomination Chips */}
-                  <div className="space-y-2">
-                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
-                      Choose Denomination
-                    </span>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {inStockPacks.map((pack) => {
-                        const active = selectedPack?.optionId === pack.optionId
+                        const active = !isCustomSelected && selectedPack?.optionId === pack.optionId
                         return (
                           <button
                             key={pack.optionId}
                             type="button"
                             onClick={() => {
+                              setIsCustomSelected(false)
                               setSelectedOptionId(pack.optionId)
-                              setAmountInput(formatInrCompact(pack.faceValueInr))
                             }}
                             className={cn(
                               'py-2.5 px-2.5 rounded-2xl border text-center transition-all cursor-pointer',
@@ -1179,7 +1177,35 @@ export function GiftCardsPage() {
                           </button>
                         )
                       })}
-                      {inStockPacks.length === 0 && (
+                      {supportsCustom && (
+                        <button
+                          key="__custom__"
+                          type="button"
+                          onClick={() => {
+                            setIsCustomSelected(true)
+                            setBuyError(null)
+                          }}
+                          className={cn(
+                            'py-2.5 px-2.5 rounded-2xl border text-center transition-all cursor-pointer',
+                            isCustomSelected
+                              ? 'border-[#f59e26] bg-gradient-to-r from-[#ffd166] via-[#f7a83b] to-[#f59e26] text-slate-950 font-black shadow-md shadow-amber-500/20'
+                              : 'border-dashed border-amber-400/50 dark:border-[#f7a83b]/40 bg-amber-500/[0.06] dark:bg-[#f7a83b]/[0.06] text-slate-800 dark:text-slate-100 hover:border-[#f7a83b] font-bold text-xs',
+                          )}
+                        >
+                          <span className="text-xs font-black block truncate">Custom</span>
+                          <span
+                            className={cn(
+                              'text-[10px] font-mono block mt-0.5 truncate',
+                              isCustomSelected
+                                ? 'text-slate-900 font-bold'
+                                : 'text-amber-700 dark:text-[#ffd166]',
+                            )}
+                          >
+                            ₹{minCustomNum.toLocaleString('en-IN')}–₹{maxCustomNum.toLocaleString('en-IN')}
+                          </span>
+                        </button>
+                      )}
+                      {inStockPacks.length === 0 && !supportsCustom && (
                         <p className="text-[11px] text-slate-500 col-span-full py-2">
                           No packs are currently in stock for this brand.
                         </p>
@@ -1187,15 +1213,72 @@ export function GiftCardsPage() {
                     </div>
                   </div>
 
+                  {/* Custom Amount Input (shown when the Custom chip is selected) */}
+                  {supportsCustom && isCustomSelected && (
+                    <div className="space-y-1.5 animate-in fade-in slide-in-from-top-1 duration-150">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="custom-voucher-amount"
+                          className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+                        >
+                          Custom Amount (INR)
+                        </label>
+                        <span className="text-[10px] font-mono font-bold text-amber-700 dark:text-[#ffd166]">
+                          Min ₹{minCustomNum.toLocaleString('en-IN')} • Max ₹{maxCustomNum.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                      <div className="relative">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-black text-slate-400">
+                          ₹
+                        </span>
+                        <input
+                          id="custom-voucher-amount"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          autoFocus
+                          value={customAmountInput}
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/\D/g, '')
+                            setCustomAmountInput(digits)
+                            setBuyError(null)
+                          }}
+                          placeholder={`Enter ₹${minCustomNum.toLocaleString('en-IN')} – ₹${maxCustomNum.toLocaleString('en-IN')}`}
+                          className="w-full pl-8 pr-10 py-3 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm font-mono font-black text-slate-900 dark:text-white placeholder:text-slate-400 placeholder:font-sans placeholder:font-medium focus:outline-none focus:ring-2 focus:ring-[#f7a83b]/45 focus:border-[#f7a83b]"
+                        />
+                        {customQuoting && (
+                          <Loader2 className="w-4 h-4 animate-spin text-[#f7a83b] absolute right-3.5 top-1/2 -translate-y-1/2" />
+                        )}
+                      </div>
+                      {customValidationError ? (
+                        <p className="text-[11px] font-bold text-rose-500">{customValidationError}</p>
+                      ) : customQuote.isError ? (
+                        <p className="text-[11px] font-bold text-rose-500">
+                          {customQuote.error instanceof Error
+                            ? customQuote.error.message
+                            : 'Could not quote this amount.'}
+                        </p>
+                      ) : (
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                          Whole rupee amounts between ₹{minCustomNum.toLocaleString('en-IN')} and ₹{maxCustomNum.toLocaleString('en-IN')}.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {/* Compact USDT & INR Summary */}
-                  {selectedPack && (
+                  {(selectedPack || isCustomSelected) && (
                     <div className="p-3.5 rounded-2xl bg-[#111827] text-white border border-slate-800 flex items-center justify-between gap-2 text-xs shadow-sm">
                       <div>
                         <span className="text-slate-400 block text-[10px] font-bold uppercase tracking-wider">
                           Total USDT to Deduct
                         </span>
                         <span className="text-base sm:text-lg font-black text-[#ffd166] font-mono mt-0.5 block">
-                          {selectedPack.usdtAmount ? `${dp2(selectedPack.usdtAmount)} USDT` : '—'}
+                          {customQuoting
+                            ? 'Quoting…'
+                            : activeUsdt
+                              ? `${dp2(activeUsdt)} USDT`
+                              : '—'}
                         </span>
                       </div>
                       <div className="text-right shrink-0">
@@ -1203,34 +1286,13 @@ export function GiftCardsPage() {
                           Voucher Value
                         </span>
                         <span className="text-sm sm:text-base font-black text-white font-mono mt-0.5 block">
-                          ₹{grp2(selectedPack.priceInr)}
+                          {customQuoting
+                            ? '—'
+                            : activePriceInr
+                              ? `₹${grp2(activePriceInr)}`
+                              : '—'}
                         </span>
                       </div>
-                    </div>
-                  )}
-
-                  {selectedProduct.requiresUid && (
-                    <div className="space-y-1.5">
-                      <label
-                        htmlFor="gift-card-player-id"
-                        className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block"
-                      >
-                        {selectedProduct.uidLabel ?? 'Player ID'}
-                      </label>
-                      <input
-                        id="gift-card-player-id"
-                        value={uidInput}
-                        onChange={(e) => {
-                          setUidInput(e.target.value)
-                          setUidError(null)
-                        }}
-                        inputMode="numeric"
-                        autoComplete="off"
-                        className="w-full px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm font-mono font-bold text-slate-900 dark:text-white"
-                      />
-                      {uidError && (
-                        <p className="text-[11px] font-bold text-rose-500">{uidError}</p>
-                      )}
                     </div>
                   )}
 
@@ -1242,13 +1304,17 @@ export function GiftCardsPage() {
                   <Button
                     onClick={handleBuyTap}
                     disabled={!canBuy || buy.isPending}
-                    className="w-full py-3.5 rounded-2xl font-black bg-gradient-to-r from-[#ffd166] via-[#f7a83b] to-[#f59e26] hover:opacity-95 text-slate-950 shadow-lg shadow-amber-500/25 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="w-full py-3.5 rounded-2xl font-black bg-gradient-to-r from-[#ffd166] via-[#f7a83b] to-[#f59e26] hover:opacity-95 text-slate-950 shadow-lg shadow-amber-500/25 text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {buy.isPending ? (
                       <span>Processing…</span>
                     ) : (
                       <>
-                        <span>Buy {selectedProduct.name}</span>
+                        <span>
+                          {isCustomSelected && activeLabel
+                            ? `Buy ${activeLabel}`
+                            : `Buy ${selectedProduct.name}`}
+                        </span>
                         <ArrowRight className="w-4 h-4 stroke-[2.5]" />
                       </>
                     )}

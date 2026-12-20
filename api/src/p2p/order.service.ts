@@ -88,6 +88,22 @@ export class OrderService {
     }
 
     if (quote.side === 'SELL') {
+      // Deferred 2FA gate (Q2): a SELL order requires any configured factor
+      // (EMAIL_OTP, TOTP, or PASSCODE) before locking customer USDT.
+      const [actor] = await this.db
+        .select({
+          securityMethod: schema.user.securityMethod,
+          mfaEnrolledAt: schema.user.mfaEnrolledAt,
+        })
+        .from(schema.user)
+        .where(eq(schema.user.id, actorId))
+        .limit(1);
+      if (!actor?.securityMethod && !actor?.mfaEnrolledAt) {
+        throw new ForbiddenException(
+          'Set up a 2FA verification method before selling USDT.',
+        );
+      }
+
       // The customer receives the rupees, so their payee is frozen here —
       // before the lock, so "no payment method" (422) moves nothing and the
       // order stays a recoverable QUOTED row.

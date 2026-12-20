@@ -95,19 +95,59 @@ export interface VaultStockReader {
  * (`syncFromCatalogue` sets `slug = product.keyword`). A provider pack id
  * could not address a denomination only the vault holds, and a vault card id
  * could not address one only the provider holds.
+ *
+ * When a single provider product sells multiple distinct plans at the same
+ * face value (for example `youtube-premium` Student and Premium Lite at ₹89),
+ * `packId` is appended (`<brandSlug>:<faceValueInr>:<packId>`) so each plan
+ * gets a unique option id and pins to its exact provider pack endpoint.
  */
-export function optionIdFor(brandSlug: string, faceValueInr: string): string {
+export function optionIdFor(
+  brandSlug: string,
+  faceValueInr: string,
+  packId?: number | null,
+): string {
+  if (packId !== undefined && packId !== null) {
+    return `${brandSlug}:${faceValueInr}:${packId}`;
+  }
   return `${brandSlug}:${faceValueInr}`;
 }
 
-/** `null` for anything that is not `<brandSlug>:<faceValueInr>`. */
-export function parseOptionId(
-  optionId: string,
-): { brandSlug: string; faceValueInr: string } | null {
-  const at = optionId.lastIndexOf(':');
-  if (at <= 0 || at === optionId.length - 1) return null;
-  return {
-    brandSlug: optionId.slice(0, at),
-    faceValueInr: optionId.slice(at + 1),
-  };
+/**
+ * `<brandSlug>:custom:<wholeRupees>` — unambiguous address for a custom-amount
+ * voucher on a provider product with `allowCustom: true` (distinct from a
+ * fixed pack at the same face value, which may carry a different discount).
+ */
+export function customOptionIdFor(brandSlug: string, amountInr: string): string {
+  return `${brandSlug}:custom:${amountInr}`;
+}
+
+/**
+ * `null` for anything that is not `<brandSlug>:<faceValueInr>`,
+ * `<brandSlug>:<faceValueInr>:<packId>`, or `<brandSlug>:custom:<wholeRupees>`.
+ */
+export function parseOptionId(optionId: string): {
+  brandSlug: string;
+  faceValueInr: string;
+  packId: number | null;
+  isCustom: boolean;
+} | null {
+  const parts = optionId.split(':');
+  if (parts.length === 2) {
+    const [brandSlug, faceValueInr] = parts;
+    if (!brandSlug || !faceValueInr) return null;
+    return { brandSlug, faceValueInr, packId: null, isCustom: false };
+  }
+  if (parts.length === 3) {
+    const [brandSlug, middle, third] = parts;
+    if (!brandSlug || !middle || !third) return null;
+    if (middle === 'custom') {
+      if (!/^\d+$/.test(third)) return null;
+      return { brandSlug, faceValueInr: third, packId: null, isCustom: true };
+    }
+    if (!/^\d+$/.test(third)) return null;
+    const packId = Number(third);
+    if (!Number.isSafeInteger(packId) || packId <= 0) return null;
+    return { brandSlug, faceValueInr: middle, packId, isCustom: false };
+  }
+  return null;
 }

@@ -181,6 +181,31 @@ export class CatalogueService {
   }
 
   /**
+   * Resolves a custom-amount voucher live against the provider, applying the
+   * same `giftcard.markupBps` as fixed packs so quote and buy never disagree.
+   */
+  async customPackForOrder(
+    keyword: string,
+    amountInr: string,
+    now: number = Date.now(),
+  ): Promise<PackForOrder | null> {
+    await this.ensureFresh(now);
+    if (this.reachability(now) === 'UNREACHABLE') return null;
+    if (!this.provider.customPackForOrder) return null;
+
+    let pack: PackForOrder | null = null;
+    try {
+      pack = await this.provider.customPackForOrder(keyword, amountInr);
+    } catch {
+      return null;
+    }
+    if (!pack) return null;
+
+    const markupBps = await this.settings.integer('giftcard.markupBps');
+    return { ...pack, priceInr: customerPriceInr(pack.priceInr, markupBps) };
+  }
+
+  /**
    * The live per-pack read, with the provider's own failure turned into
    * `null`. Nothing is swallowed that a caller could act on differently: a
    * pack the provider does not sell and a provider that cannot be asked are

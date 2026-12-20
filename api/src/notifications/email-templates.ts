@@ -1,3 +1,5 @@
+import { formatNotificationAmounts } from '../money/money';
+
 /**
  * Transactional & security email template engine (PRD §10).
  *
@@ -14,7 +16,9 @@ export type OtpEmailPurpose =
   | 'REGISTER'
   | 'LOGIN'
   | 'RESET_PASSWORD'
-  | 'ADMIN_2FA';
+  | 'ADMIN_2FA'
+  | 'SECURITY_CHANGE'
+  | 'ACTION_2FA';
 
 export type NotificationEventType =
   | 'DEPOSIT'
@@ -37,6 +41,7 @@ export interface SocialLinkItem {
 export interface EmailBrandConfig {
   platformName: string;
   appUrl: string;
+  logoUrl: string;
   supportEmail: string;
   socialLinks: SocialLinkItem[];
 }
@@ -91,6 +96,8 @@ export const EMAIL_EVENT_CATALOG = [
   'OTP:LOGIN',
   'OTP:RESET_PASSWORD',
   'OTP:ADMIN_2FA',
+  'OTP:SECURITY_CHANGE',
+  'OTP:ACTION_2FA',
   'DEPOSIT',
   'WITHDRAWAL',
   'SETTLEMENT',
@@ -163,6 +170,30 @@ const OTP_META: Record<
     securityTip:
       'Admin authentication attempts are audit-logged. If you did not initiate this request, lock the staff account immediately.',
   },
+  SECURITY_CHANGE: {
+    subject: (brand) => `Verify your ${brand} security preference change`,
+    badge: 'SECURITY CHANGE',
+    headline: 'Confirm verification method update',
+    intro: (brand) =>
+      `Enter the 6-digit code below to unlock changing your 2-factor verification method on ${brand}.`,
+    accentHex: '#f59e0b',
+    badgeBg: '#fef3c7',
+    badgeText: '#b45309',
+    securityTip:
+      'If you did not request to change your 2FA preference, do not share this code and review your active sessions right away.',
+  },
+  ACTION_2FA: {
+    subject: (brand) => `Your ${brand} withdrawal verification code`,
+    badge: 'TRANSACTION 2FA',
+    headline: 'Authorize your money action',
+    intro: (brand) =>
+      `Use the one-time code below to authorize your withdrawal or payout address change on ${brand}.`,
+    accentHex: '#0ea5e9',
+    badgeBg: '#e0f2fe',
+    badgeText: '#0369a1',
+    securityTip:
+      'Never share this code with anyone. If you did not initiate this withdrawal or address change, change your password immediately.',
+  },
 };
 
 const NOTIFICATION_THEMES: Record<NotificationEventType, EventTheme> = {
@@ -212,12 +243,12 @@ const NOTIFICATION_THEMES: Record<NotificationEventType, EventTheme> = {
   },
   GIFT_CARD: {
     badge: 'DIGITAL VOUCHER',
-    accentHex: '#6366f1',
-    badgeBg: '#eef2ff',
-    badgeText: '#4338ca',
+    accentHex: '#f59e0b',
+    badgeBg: '#fef3c7',
+    badgeText: '#b45309',
     iconGlyph: '🎁',
     ctaLabel: 'View My Vouchers',
-    ctaPath: '/customer/gift-cards',
+    ctaPath: '/customer/gift-cards/orders',
     securityNote:
       'For your protection, sealed gift card codes and PINs are never sent in email text — reveal them safely inside your account.',
   },
@@ -270,6 +301,10 @@ export function emailBrandConfigFrom(
     env.WEB_URL?.trim() ||
     'https://rootp2p.app';
   const appUrl = rawAppUrl.replace(/\/+$/, '');
+  const logoUrl =
+    overrides?.logoUrl?.trim() ||
+    env.LOGO_URL?.trim() ||
+    `${appUrl}/rootp2p-email-logo.jpg`;
   const supportEmail =
     overrides?.supportEmail?.trim() ||
     env.SUPPORT_EMAIL?.trim() ||
@@ -320,6 +355,7 @@ export function emailBrandConfigFrom(
   return {
     platformName,
     appUrl,
+    logoUrl,
     supportEmail,
     socialLinks: overrides?.socialLinks ?? defaultSocials,
   };
@@ -351,6 +387,19 @@ function resolveTheme(rawType: string): EventTheme {
   return NOTIFICATION_THEMES[normalized] ?? NOTIFICATION_THEMES.SYSTEM;
 }
 
+function sanitizeEmailBody(rawBody: string, platformName: string): string {
+  const withFriendlyPaths = rawBody
+    .replace(
+      /View it at \/v1\/store\/orders\/[A-Za-z0-9-]+\/code\.?/gi,
+      `Open My Vouchers in your ${platformName} account to reveal your code securely.`,
+    )
+    .replace(
+      /\/v1\/store\/orders\/[A-Za-z0-9-]+\/code/gi,
+      `My Vouchers`,
+    );
+  return formatNotificationAmounts(withFriendlyPaths);
+}
+
 function formatUtcTimestamp(input?: Date | string | null): string {
   const date = input ? new Date(input) : new Date();
   if (Number.isNaN(date.getTime())) return new Date().toISOString();
@@ -361,16 +410,16 @@ function renderSocialFooterHtml(brand: EmailBrandConfig): string {
   const cells = brand.socialLinks
     .map(
       (item) => `
-      <td align="center" valign="top" style="padding: 0 8px;">
+      <td align="center" valign="top" class="social-cell" style="padding: 0 6px;">
         <a href="${safeHref(item.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration: none; display: inline-block; text-align: center;" aria-label="${escapeHtml(item.label)}">
           <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin: 0 auto;">
             <tr>
-              <td align="center" valign="middle" width="36" height="36" style="width: 36px; height: 36px; border-radius: 999px; background-color: ${escapeHtml(item.bgColor)}; color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 800; line-height: 36px; text-align: center;">
+              <td align="center" valign="middle" width="34" height="34" style="width: 34px; height: 34px; border-radius: 999px; background-color: ${escapeHtml(item.bgColor)}; color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 13px; font-weight: 800; line-height: 34px; text-align: center;">
                 ${escapeHtml(item.glyph)}
               </td>
             </tr>
             <tr>
-              <td align="center" style="padding-top: 5px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 10px; font-weight: 600; color: #64748b; letter-spacing: 0.02em;">
+              <td align="center" style="padding-top: 5px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 10px; font-weight: 600; color: #64748b; letter-spacing: 0.01em; white-space: nowrap;">
                 ${escapeHtml(item.label)}
               </td>
             </tr>
@@ -381,7 +430,7 @@ function renderSocialFooterHtml(brand: EmailBrandConfig): string {
     .join('');
 
   return `
-    <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin: 0 auto;">
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin: 0 auto; max-width: 100%;">
       <tr>${cells}</tr>
     </table>`;
 }
@@ -426,10 +475,10 @@ function wrapEmailShell(params: {
 
   const ctaHtml = cta
     ? `
-      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin: 24px 0 6px 0;">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin: 22px 0 6px 0;">
         <tr>
           <td align="left">
-            <a href="${safeHref(cta.url)}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background-color: ${escapeHtml(cta.colorHex)}; color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 700; line-height: 1; text-decoration: none; padding: 14px 26px; border-radius: 12px; letter-spacing: 0.01em;">
+            <a href="${safeHref(cta.url)}" target="_blank" rel="noopener noreferrer" class="cta-btn" style="display: inline-block; background-color: ${escapeHtml(cta.colorHex)}; color: #0b1020; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 800; line-height: 1.2; text-decoration: none; padding: 14px 26px; border-radius: 12px; letter-spacing: 0.01em; text-align: center; box-sizing: border-box;">
               ${escapeHtml(cta.label)} &rarr;
             </a>
           </td>
@@ -446,6 +495,20 @@ function wrapEmailShell(params: {
   <meta name="color-scheme" content="light" />
   <meta name="supported-color-schemes" content="light" />
   <title>${escapeHtml(subject)}</title>
+  <style type="text/css">
+    body, table, td, p, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+    img { -ms-interpolation-mode: bicubic; border: 0; outline: none; text-decoration: none; }
+    @media only screen and (max-width: 480px) {
+      .email-outer { padding: 14px 8px !important; }
+      .email-card { border-radius: 16px !important; }
+      .email-pad { padding: 20px 16px !important; }
+      .email-header { padding: 16px !important; }
+      .email-h1 { font-size: 20px !important; }
+      .cta-btn { display: block !important; width: 100% !important; padding: 14px 18px !important; }
+      .social-cell { padding: 0 4px !important; }
+      .otp-code { font-size: 28px !important; letter-spacing: 6px !important; padding-left: 6px !important; }
+    }
+  </style>
 </head>
 <body style="margin: 0; padding: 0; background-color: #f1f5f9; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;">
   <!-- Hidden Preheader Text -->
@@ -454,42 +517,39 @@ function wrapEmailShell(params: {
     &nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
   </div>
 
-  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color: #f1f5f9; padding: 28px 12px;">
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="email-outer" style="background-color: #f1f5f9; padding: 24px 12px;">
     <tr>
       <td align="center" valign="top">
         <!-- Main 600px Email Card -->
-        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width: 600px; background-color: #ffffff; border-radius: 20px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="email-card" style="max-width: 600px; width: 100%; background-color: #ffffff; border-radius: 20px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);">
           <!-- Top Accent Bar -->
           <tr>
             <td height="5" style="height: 5px; background-color: ${escapeHtml(accentHex)}; font-size: 0; line-height: 0;">&nbsp;</td>
           </tr>
 
-          <!-- Masthead Header -->
+          <!-- Masthead Header (matches website RootP2P logo cleanly on mobile & desktop) -->
           <tr>
-            <td style="background-color: #0b1020; padding: 22px 28px;">
+            <td class="email-header" style="background-color: #0b1020; padding: 20px 24px;">
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
                 <tr>
                   <td align="left" valign="middle">
-                    <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-                      <tr>
-                        <td align="center" valign="middle" width="34" height="34" style="width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, #f59e0b, #6366f1); background-color: #f59e0b; color: #0b1020; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 900; text-align: center;">
-                          RP
-                        </td>
-                        <td style="padding-left: 11px;">
-                          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 17px; font-weight: 800; color: #f8fafc; letter-spacing: -0.02em; line-height: 1.2;">
-                            ${escapeHtml(brand.platformName)}
-                          </div>
-                          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 11px; color: #94a3b8; letter-spacing: 0.03em;">
-                            Trusted P2P Escrow &amp; Digital Vault
-                          </div>
-                        </td>
-                      </tr>
-                    </table>
-                  </td>
-                  <td align="right" valign="middle">
-                    <span style="display: inline-block; padding: 5px 11px; border-radius: 999px; background-color: ${escapeHtml(badgeBg)}; color: ${escapeHtml(badgeColor)}; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 10px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap;">
-                      ${escapeHtml(badgeText)}
-                    </span>
+                    <a href="${appHref}" target="_blank" rel="noopener noreferrer" style="text-decoration: none; display: inline-block;">
+                      <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                        <tr>
+                          <td align="center" valign="middle" width="40" height="40" style="width: 40px; height: 40px;">
+                            <img src="${safeHref(brand.logoUrl)}" alt="${escapeHtml(brand.platformName)}" width="40" height="40" style="display: block; width: 40px; height: 40px; border-radius: 10px; object-fit: cover; border: 1px solid rgba(251, 146, 60, 0.45);" />
+                          </td>
+                          <td style="padding-left: 12px;" valign="middle">
+                            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 19px; font-weight: 900; color: #f8fafc; letter-spacing: -0.03em; line-height: 1.15;">
+                              Root<span style="color: #f59e0b;">P2P</span>
+                            </div>
+                            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 10px; font-weight: 700; color: #94a3b8; letter-spacing: 0.14em; text-transform: uppercase; margin-top: 2px;">
+                              P2P Liquidity
+                            </div>
+                          </td>
+                        </tr>
+                      </table>
+                    </a>
                   </td>
                 </tr>
               </table>
@@ -498,11 +558,16 @@ function wrapEmailShell(params: {
 
           <!-- Primary Content Area -->
           <tr>
-            <td style="padding: 30px 28px 24px 28px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
-              <p style="margin: 0 0 8px 0; font-size: 14px; font-weight: 600; color: #64748b;">
+            <td class="email-pad" style="padding: 26px 24px 22px 24px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+              <div style="margin: 0 0 14px 0;">
+                <span style="display: inline-block; padding: 5px 11px; border-radius: 999px; background-color: ${escapeHtml(badgeBg)}; color: ${escapeHtml(badgeColor)}; font-size: 10px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap;">
+                  ${escapeHtml(badgeText)}
+                </span>
+              </div>
+              <p style="margin: 0 0 6px 0; font-size: 14px; font-weight: 600; color: #64748b;">
                 ${escapeHtml(greeting)}
               </p>
-              <h1 style="margin: 0 0 12px 0; font-size: 22px; font-weight: 800; color: #0f172a; line-height: 1.3; letter-spacing: -0.02em;">
+              <h1 class="email-h1" style="margin: 0 0 12px 0; font-size: 22px; font-weight: 800; color: #0f172a; line-height: 1.3; letter-spacing: -0.02em;">
                 ${escapeHtml(headline)}
               </h1>
               <p style="margin: 0 0 22px 0; font-size: 15px; line-height: 1.6; color: #475569;">
@@ -531,7 +596,7 @@ function wrapEmailShell(params: {
 
           <!-- Footer with Social Media Icons & Platform Links -->
           <tr>
-            <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 24px 28px; text-align: center; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+            <td class="email-pad" style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 24px 24px; text-align: center; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
               <p style="margin: 0 0 14px 0; font-size: 11px; font-weight: 800; color: #475569; text-transform: uppercase; letter-spacing: 0.08em;">
                 Connect With ${escapeHtml(brand.platformName)}
               </p>
@@ -594,7 +659,7 @@ export function renderOtpEmail(input: OtpEmailInput): RenderedEmail {
           <div style="font-size: 11px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 10px;">
             One-Time Verification Code
           </div>
-          <div style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 34px; font-weight: 900; letter-spacing: 8px; color: #0f172a; line-height: 1.2; padding-left: 8px;">
+          <div class="otp-code" style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 34px; font-weight: 900; letter-spacing: 8px; color: #0f172a; line-height: 1.2; padding-left: 8px;">
             ${escapeHtml(input.code)}
           </div>
           <div style="margin-top: 12px;">
@@ -645,8 +710,10 @@ export function renderNotificationEmail(
 ): RenderedEmail {
   const brand = emailBrandConfigFrom(process.env, input.config);
   const theme = resolveTheme(input.type);
-  const subject = input.title;
-  const preheader = input.body.slice(0, 140);
+  const cleanTitle = formatNotificationAmounts(input.title);
+  const cleanBody = sanitizeEmailBody(input.body, brand.platformName);
+  const subject = cleanTitle;
+  const preheader = cleanBody.slice(0, 140);
   const ctaLabel = input.ctaLabel ?? theme.ctaLabel;
   const ctaUrl = `${brand.appUrl}${input.ctaPath ?? theme.ctaPath}`;
   const timestamp = formatUtcTimestamp(input.createdAt);
@@ -655,21 +722,17 @@ export function renderNotificationEmail(
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid ${escapeHtml(theme.accentHex)}; border-radius: 14px;">
       <tr>
         <td style="padding: 18px 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
-          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-bottom: 10px;">
-            <tr>
-              <td align="left" valign="middle">
-                <span style="display: inline-block; padding: 3px 9px; border-radius: 999px; background-color: ${escapeHtml(theme.badgeBg)}; color: ${escapeHtml(theme.badgeText)}; font-size: 10px; font-weight: 800; letter-spacing: 0.05em;">
-                  ${escapeHtml(theme.iconGlyph)}&nbsp;&nbsp;${escapeHtml(theme.badge)}
-                </span>
-              </td>
-              <td align="right" valign="middle" style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 11px; color: #64748b;">
-                ${escapeHtml(timestamp)}
-              </td>
-            </tr>
-          </table>
-          <p style="margin: 0; font-size: 15px; line-height: 1.65; font-weight: 600; color: #0f172a;">
-            ${escapeHtml(input.body)}
+          <div style="margin-bottom: 10px;">
+            <span style="display: inline-block; padding: 3px 9px; border-radius: 999px; background-color: ${escapeHtml(theme.badgeBg)}; color: ${escapeHtml(theme.badgeText)}; font-size: 10px; font-weight: 800; letter-spacing: 0.05em;">
+              ${escapeHtml(theme.iconGlyph)}&nbsp;&nbsp;${escapeHtml(theme.badge)}
+            </span>
+          </div>
+          <p style="margin: 0 0 12px 0; font-size: 15px; line-height: 1.65; font-weight: 600; color: #0f172a;">
+            ${escapeHtml(cleanBody)}
           </p>
+          <div style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 10px;">
+            ${escapeHtml(timestamp)}
+          </div>
         </td>
       </tr>
     </table>`;
@@ -683,7 +746,7 @@ export function renderNotificationEmail(
     badgeColor: theme.badgeText,
     accentHex: theme.accentHex,
     greeting: greetingLine(input.displayName),
-    headline: input.title,
+    headline: cleanTitle,
     intro: `Here is the latest update on your ${brand.platformName} account:`,
     centerBlockHtml,
     cta: {
@@ -698,10 +761,10 @@ export function renderNotificationEmail(
   const text = [
     `${greetingLine(input.displayName)}`,
     ``,
-    `[${theme.badge}] ${input.title}`,
+    `[${theme.badge}] ${cleanTitle}`,
     `Time: ${timestamp}`,
     ``,
-    `${input.body}`,
+    `${cleanBody}`,
     ``,
     `${ctaLabel}: ${ctaUrl}`,
     ``,

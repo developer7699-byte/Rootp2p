@@ -14,6 +14,8 @@ describe('email-templates (multi-event mail system)', () => {
       'OTP:LOGIN',
       'OTP:RESET_PASSWORD',
       'OTP:ADMIN_2FA',
+      'OTP:SECURITY_CHANGE',
+      'OTP:ACTION_2FA',
       'DEPOSIT',
       'WITHDRAWAL',
       'SETTLEMENT',

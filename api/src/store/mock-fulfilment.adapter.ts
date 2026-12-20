@@ -342,7 +342,7 @@ export class MockFulfilmentAdapter implements FulfilmentProvider {
       if (existing) return this.pendingSnapshot(existing.providerOrderId);
     }
 
-    if (!this.packIndex.has(req.packId)) {
+    if (req.packId === null || !this.packIndex.has(req.packId)) {
       throw new Error(
         `MockFulfilmentAdapter has no pack ${req.packId} to order.`,
       );

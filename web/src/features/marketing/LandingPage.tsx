@@ -1317,7 +1317,7 @@ function AnimatedBrandBanner() {
             >
               {/* Rock-Solid Banner Artwork */}
               <img
-                src="/rootp2p-banner.jpg"
+                src="/rootp2p-banner.jpg?v=2"
                 alt="Root P2P Exchange — Instant USDT to INR P2P Liquidity"
                 className="block w-full h-auto select-none"
               />

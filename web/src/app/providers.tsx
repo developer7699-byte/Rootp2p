@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '@/lib/api'
-import { AuthContext, type OtpMode, type SessionUser } from '@/lib/auth'
+import { AuthContext, type OtpMode, type SecurityMethod, type SessionUser } from '@/lib/auth'
 import { ThemeProvider } from '@/lib/theme'
 import { LanguageProvider } from '@/lib/language'
 
@@ -112,9 +112,16 @@ export function AppProviders({ children }: { children: ReactNode }) {
           body: JSON.stringify({ email }),
         })
       },
+      verifyResetOtp: async (email: string, code: string) => {
+        return api<{ resetToken: string }>('/auth/forgot-password/verify', {
+          method: 'POST',
+          body: JSON.stringify({ email, code }),
+        })
+      },
       resetPassword: async (payload: {
         email: string
-        code: string
+        code?: string
+        resetToken?: string
         newPassword: string
       }) => {
         await api('/auth/reset-password', {
@@ -171,6 +178,52 @@ export function AppProviders({ children }: { children: ReactNode }) {
         await api('/auth/mfa/confirm', {
           method: 'POST',
           body: JSON.stringify({ code }),
+        })
+        const me = normalizeUser(await api<SessionUser>('/auth/me'))
+        setUser(me)
+        return me
+      },
+      setupSecurityEmailOtp: async () => {
+        await api('/auth/security/setup/email-otp', { method: 'POST' })
+        const me = normalizeUser(await api<SessionUser>('/auth/me'))
+        setUser(me)
+        return me
+      },
+      setupSecurityPasscode: async (passcode: string) => {
+        await api('/auth/security/setup/passcode', {
+          method: 'POST',
+          body: JSON.stringify({ passcode }),
+        })
+        const me = normalizeUser(await api<SessionUser>('/auth/me'))
+        setUser(me)
+        return me
+      },
+      requestActionOtp: async () => {
+        await api('/auth/security/action-otp', { method: 'POST' })
+      },
+      requestSecurityChangeOtp: async () => {
+        await api('/auth/security/change/request', { method: 'POST' })
+      },
+      verifySecurityChangeOtp: async (code: string) => {
+        return api<{
+          verificationToken: string
+          currentMethod: SecurityMethod | null
+          mfaEnrolled: boolean
+          passcodeSet: boolean
+        }>('/auth/security/change/verify-otp', {
+          method: 'POST',
+          body: JSON.stringify({ code }),
+        })
+      },
+      confirmSecurityPreference: async (payload: {
+        verificationToken: string
+        method: SecurityMethod
+        passcode?: string
+        totpCode?: string
+      }) => {
+        await api('/auth/security/change/confirm', {
+          method: 'POST',
+          body: JSON.stringify(payload),
         })
         const me = normalizeUser(await api<SessionUser>('/auth/me'))
         setUser(me)

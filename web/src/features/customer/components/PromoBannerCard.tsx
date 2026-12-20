@@ -474,7 +474,7 @@ export function PromoBannerCard({ onOpenAction }: PromoBannerCardProps) {
             <div className="relative z-10 flex items-center justify-between gap-1.5 flex-wrap">
               <div className="flex items-center gap-1.5 min-w-0">
                 <img
-                  src="/rootp2p-icon.jpg"
+                  src="/rootp2p-icon.jpg?v=2"
                   alt="RootP2P"
                   className="w-6 h-6 rounded-lg object-cover shadow-sm border border-orange-300/50 shrink-0"
                 />

@@ -263,13 +263,17 @@ export class StoreSettlementService {
       // slice 3), but nothing routes one here yet — that split belongs to
       // the router task this slice still owes. Every row `submit` sees
       // today is PROVIDER-sourced and always carries a packId.
+      const isCustom = row.packId === null;
       created = await this.provider.createOrder({
-        packId: row.packId!,
+        packId: row.packId,
+        isCustom,
         productKeyword: row.productKeyword,
         // The cost frozen at purchase, never a figure re-read from the
         // catalogue: the engine checks it against its own current price and
         // refuses a drifted order, which is the check working as intended.
-        amountInr: row.providerCostInr,
+        amountInr: isCustom
+          ? inr(row.faceValueInr).toFixed(0)
+          : row.providerCostInr,
         externalOrderId: row.id,
         idempotencyKey: row.idempotency,
         // The player ID the customer confirmed, frozen at purchase. The
@@ -478,7 +482,7 @@ export class StoreSettlementService {
             userId: row.userId,
             type: 'GIFT_CARD',
             title: 'Your gift card is ready',
-            body: `Your ${row.productName} ${row.packLabel} gift card is ready. View it at /v1/store/orders/${row.id}/code.`,
+            body: `Your ${row.productName} ${row.packLabel} gift card is ready. Open My Vouchers to reveal your code securely.`,
             email: true,
           },
       tx,

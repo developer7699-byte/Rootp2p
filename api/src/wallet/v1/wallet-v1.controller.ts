@@ -12,6 +12,7 @@ import { CurrentUser, type AuthUser } from '../../auth/current-user';
 import {
   MoneyGateGuard,
   RequiresMoneyGate,
+  RequiresSecurityFactor,
 } from '../../auth/v1/money-gate.guard';
 import { resolveNetwork } from '../../chain/chain.config';
 import { CHAIN_SERVICES, type ChainServices } from '../../chain/chain.module';
@@ -144,6 +145,7 @@ export class WalletV1Controller {
   }
 
   @Post('allowlist')
+  @RequiresSecurityFactor()
   async addAllowlist(
     @CurrentUser() user: AuthUser,
     @Body() dto: AddAllowlistAddressDto,
@@ -156,6 +158,7 @@ export class WalletV1Controller {
   }
 
   @Post('withdrawals')
+  @RequiresSecurityFactor()
   async withdraw(
     @CurrentUser() user: AuthUser,
     @Body() dto: RequestWithdrawalDto,

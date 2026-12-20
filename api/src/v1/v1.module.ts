@@ -7,6 +7,7 @@ import { AuditModule } from '../audit/audit.module';
 import { EmailOtpService } from '../auth/v1/email-otp.service';
 import { GoogleOauthService } from '../auth/v1/google-oauth.service';
 import { MfaService } from '../auth/v1/mfa.service';
+import { SecurityFactorService } from '../auth/v1/security-factor.service';
 import { SessionService } from '../auth/v1/session.service';
 import { MoneyGateGuard } from '../auth/v1/money-gate.guard';
 import { AdminGuard } from '../auth/v1/admin.guard';
@@ -40,12 +41,13 @@ import { V1Service } from './v1.service';
     EmailOtpService,
     GoogleOauthService,
     MfaService,
+    SecurityFactorService,
     SessionService,
     MoneyGateGuard,
     AdminGuard,
     StaffGuard,
     AdminReadService,
   ],
-  exports: [EmailOtpService],
+  exports: [EmailOtpService, SecurityFactorService],
 })
 export class V1Module {}

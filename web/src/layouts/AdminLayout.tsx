@@ -514,8 +514,13 @@ export function AdminLayout() {
                 <Menu className="w-4.5 h-4.5" />
               </button>
 
-              <div className="min-w-0">
-                <h1 className="text-xs sm:text-base font-extrabold text-nx-text tracking-tight flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <img
+                  src="/rootp2p-icon.jpg?v=2"
+                  alt="Root P2P"
+                  className="w-7 h-7 rounded-lg object-cover ring-1 ring-orange-400/40 shadow-xs lg:hidden shrink-0"
+                />
+                <h1 className="text-xs sm:text-base font-extrabold text-nx-text tracking-tight flex items-center gap-2 min-w-0">
                   <span className="truncate">{t('admin.consoleTitle')}</span>
                   <span className="text-[9px] sm:text-[10px] font-mono text-nx-accent bg-nx-accent/10 px-2 py-0.5 rounded-full border border-nx-accent/25 shrink-0">
                     {roleLabel}

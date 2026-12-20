@@ -6,11 +6,9 @@ import {
   Wallet,
   ArrowDownToLine,
   ArrowUpFromLine,
-  Banknote,
   QrCode,
   Gamepad2,
   Receipt,
-  ArrowDownCircle,
   Gift,
   Smartphone,
   Users,
@@ -52,6 +50,7 @@ interface FullServicesMenuProps {
   onOpenAbout?: () => void
   onOpenMerchant?: () => void
   onOpenPayoutApi?: () => void
+  onOpenGiftCardApi?: () => void
   onOpenBulkPayout?: () => void
   onOpenAffiliate?: () => void
 }
@@ -68,6 +67,7 @@ export function FullServicesMenu({
   onOpenAbout,
   onOpenMerchant,
   onOpenPayoutApi,
+  onOpenGiftCardApi,
   onOpenBulkPayout,
   onOpenAffiliate,
 }: FullServicesMenuProps) {
@@ -99,7 +99,6 @@ export function FullServicesMenu({
         { id: 'wallet', label: 'Wallet', icon: Wallet, to: '/customer/wallet' },
         { id: 'buy', label: 'Buy Crypto', icon: ArrowDownToLine, to: '/customer/buy' },
         { id: 'sell', label: 'Sell Crypto', icon: ArrowUpFromLine, to: '/customer/sell' },
-        { id: 'cash', label: 'Cardless Cash', icon: Banknote, action: onOpenCardlessCash },
       ],
     },
     {
@@ -109,7 +108,6 @@ export function FullServicesMenu({
         { id: 'gaming', label: 'Game Topup (FF/BGMI)', icon: Gamepad2, action: () => onOpenBills?.('gaming' as any) },
         { id: 'bills', label: 'Bill Payments', icon: Receipt, action: () => onOpenBills?.('electricity') },
         { id: 'recharge', label: 'Mobile Recharge', icon: Smartphone, action: () => onOpenBills?.('recharge') },
-        { id: 'request', label: 'Request Money', icon: ArrowDownCircle, to: '/customer/request' },
         { id: 'gifts', label: 'Gift Cards', icon: Gift, to: '/customer/gift-cards' },
       ],
     },
@@ -128,6 +126,7 @@ export function FullServicesMenu({
       items: [
         { id: 'merchant', label: 'Merchant Desk', icon: Store, to: '/merchant/dashboard', badge: 'Live', badgeColor: 'bg-[#f7a83b] text-slate-950 font-black' },
         { id: 'payout-api', label: 'Payout API', icon: Link2, action: onOpenPayoutApi },
+        { id: 'giftcard-api', label: 'Gift Card API', icon: Gift, action: onOpenGiftCardApi },
         // Hidden for now — uncomment to re-enable Bulk Payout
         // { id: 'bulk-payout', label: 'Bulk Payout', icon: Layers, action: onOpenBulkPayout },
       ],
@@ -164,11 +163,11 @@ export function FullServicesMenu({
             {sec.title}
           </h3>
 
-          <div className="grid grid-cols-4 gap-y-4 gap-x-2">
+          <div className="grid grid-cols-4 items-start gap-y-4 gap-x-2">
             {sec.items.map((item) => {
               const Icon = item.icon
               const btnContent = (
-                <div className="flex flex-col items-center justify-start group cursor-pointer text-center relative">
+                <div className="w-full flex flex-col items-center justify-start group cursor-pointer text-center relative">
                   {/* Soon badge */}
                   {item.soon && (
                     <span className="absolute -top-1.5 right-1.5 text-[8px] font-black px-1.5 py-0.2 rounded-full bg-amber-400 text-amber-950 shadow-xs z-10 scale-90">
@@ -186,7 +185,7 @@ export function FullServicesMenu({
                   {/* Circular / Rounded Square Icon Container */}
                   <div
                     className={cn(
-                      'w-13 h-13 rounded-2xl flex items-center justify-center transition-all duration-200 mb-1.5 shadow-xs',
+                      'w-13 h-13 rounded-2xl flex items-center justify-center transition-all duration-200 mb-1.5 shadow-xs shrink-0',
                       'bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200',
                       'group-hover:bg-slate-100 dark:group-hover:bg-slate-700 group-hover:scale-105 active:scale-95',
                       'border border-slate-200/50 dark:border-slate-700/60'
@@ -196,7 +195,7 @@ export function FullServicesMenu({
                   </div>
 
                   {/* Label */}
-                  <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 leading-tight line-clamp-2 max-w-[76px] group-hover:text-slate-900 dark:group-hover:text-white transition-colors">
+                  <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 leading-tight line-clamp-2 min-h-[28px] max-w-[76px] group-hover:text-slate-900 dark:group-hover:text-white transition-colors">
                     {item.label}
                   </span>
                 </div>
@@ -208,7 +207,7 @@ export function FullServicesMenu({
                     key={item.id}
                     type="button"
                     onClick={item.action}
-                    className="focus:outline-none"
+                    className="w-full flex flex-col items-center justify-start focus:outline-none"
                   >
                     {btnContent}
                   </button>
@@ -222,6 +221,7 @@ export function FullServicesMenu({
                     href={item.href}
                     target="_blank"
                     rel="noopener noreferrer"
+                    className="w-full flex flex-col items-center justify-start"
                   >
                     {btnContent}
                   </a>
@@ -230,14 +230,18 @@ export function FullServicesMenu({
 
               if (item.to) {
                 return (
-                  <Link key={item.id} to={item.to}>
+                  <Link
+                    key={item.id}
+                    to={item.to}
+                    className="w-full flex flex-col items-center justify-start"
+                  >
                     {btnContent}
                   </Link>
                 )
               }
 
               return (
-                <div key={item.id} className="opacity-70">
+                <div key={item.id} className="w-full flex flex-col items-center justify-start opacity-70">
                   {btnContent}
                 </div>
               )

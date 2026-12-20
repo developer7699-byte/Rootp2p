@@ -10,6 +10,7 @@ import { isAddress } from 'viem';
 import * as schema from '../../db/schema';
 import { AuditService } from '../../audit/audit.service';
 import { MfaService } from '../../auth/v1/mfa.service';
+import type { SecurityFactorService } from '../../auth/v1/security-factor.service';
 import { DRIZZLE } from '../../ledger/account.service';
 import {
   fixedSettings,
@@ -41,7 +42,7 @@ const HOUR_MS = 3_600_000;
 export class AllowlistService {
   constructor(
     @Inject(DRIZZLE) private readonly db: Db,
-    private readonly mfa: MfaService,
+    private readonly mfa: MfaService | SecurityFactorService,
     private readonly audit: AuditService,
     private readonly settings: SettingsReader = fixedSettings(),
     private readonly networkCode = 'BSC_TESTNET',
@@ -60,7 +61,11 @@ export class AllowlistService {
         `"${address}" is not a BSC address. A withdrawal to a mistyped address is unrecoverable.`,
       );
     }
-    await this.mfa.verify(userId, otpCode, now);
+    if ('verifyAction' in this.mfa) {
+      await this.mfa.verifyAction(userId, otpCode, now);
+    } else {
+      await this.mfa.verify(userId, otpCode, now);
+    }
 
     const cooldownHours = await this.settings.integer(
       'withdrawal.addressCooldownHours',

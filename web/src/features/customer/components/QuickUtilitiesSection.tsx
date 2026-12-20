@@ -48,6 +48,7 @@ export function QuickUtilitiesSection({ onOpenBills }: QuickUtilitiesSectionProp
       bg: 'bg-rose-500/12',
       cat: 'gaming' as const,
       live: true,
+      badge: 'HOT',
     },
     {
       id: 'recharge',
@@ -128,12 +129,14 @@ export function QuickUtilitiesSection({ onOpenBills }: QuickUtilitiesSectionProp
                   <span
                     className={cn(
                       'px-1.5 py-0.5 rounded-full text-[8.5px] font-black border shrink-0',
-                      item.live
-                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25'
-                        : 'bg-slate-200/70 dark:bg-slate-700/60 text-slate-500 dark:text-slate-300 border-slate-300/60 dark:border-slate-600',
+                      'badge' in item && item.badge
+                        ? 'bg-gradient-to-r from-amber-400 to-[#f7a83b] text-slate-950 border-amber-400/50 shadow-xs'
+                        : item.live
+                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25'
+                          : 'bg-slate-200/70 dark:bg-slate-700/60 text-slate-500 dark:text-slate-300 border-slate-300/60 dark:border-slate-600',
                     )}
                   >
-                    {item.live ? t('dash.live') : t('dash.preview')}
+                    {'badge' in item && item.badge ? item.badge : item.live ? t('dash.live') : t('dash.preview')}
                   </span>
                 </div>
 

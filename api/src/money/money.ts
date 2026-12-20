@@ -73,6 +73,65 @@ export function inrString(value: Decimal): string {
   return value.toFixed(INR_SCALE);
 }
 
+export interface MoneyDisplayConfig {
+  /** Minimum decimal places to keep (e.g. 2 → "1.00"). */
+  minDecimals: number;
+  /** Maximum decimal places to keep when non-zero digits exist (e.g. 6 → "0.0952"). */
+  maxDecimals: number;
+}
+
+/**
+ * Single configurable place controlling how high-precision ledger amounts are
+ * formatted for human-readable surfaces (emails, notifications, messages).
+ * Change `minDecimals` / `maxDecimals` here to update formatting globally.
+ */
+export const DEFAULT_MONEY_DISPLAY_CONFIG: MoneyDisplayConfig = {
+  minDecimals: 2,
+  maxDecimals: 6,
+};
+
+/**
+ * Pure string formatter (no JS `number` math — PRD §5.1).
+ * Trims unnecessary trailing zeros while keeping between `minDecimals` and
+ * `maxDecimals` fractional digits:
+ *   - "1.000000000000000000"    → "1.00"
+ *   - "0.100000000000000000"    → "0.10"
+ *   - "0.095200000000000000"    → "0.0952"
+ *   - "12.345678900000000000"   → "12.345678"
+ */
+export function formatMoneyDisplay(
+  raw: string,
+  config: MoneyDisplayConfig = DEFAULT_MONEY_DISPLAY_CONFIG,
+): string {
+  const match = raw.match(/^(-?\d+)\.(\d+)$/);
+  if (!match) return raw;
+
+  const [, whole, frac] = match;
+  const minDec = Math.max(0, config.minDecimals);
+  const maxDec = Math.max(minDec, config.maxDecimals);
+
+  const capped = frac.slice(0, maxDec);
+  const trimmed = capped.replace(/0+$/, '');
+  const finalFrac =
+    trimmed.length >= minDec ? trimmed : trimmed.padEnd(minDec, '0');
+
+  return finalFrac.length > 0 ? `${whole}.${finalFrac}` : whole;
+}
+
+/**
+ * Cleans all high-precision decimal strings (3+ fractional digits) inside
+ * notification titles/bodies and email text, leaving OTPs, IDs, dates, and
+ * normal 2-dp prices untouched.
+ */
+export function formatNotificationAmounts(
+  text: string,
+  config: MoneyDisplayConfig = DEFAULT_MONEY_DISPLAY_CONFIG,
+): string {
+  return text.replace(/(?<!\w)(-?\d+\.\d{3,})(?!\w)/g, (amount) =>
+    formatMoneyDisplay(amount, config),
+  );
+}
+
 /**
  * An indicative INR value for a USDT amount, for display only (PRD §13.5).
  *

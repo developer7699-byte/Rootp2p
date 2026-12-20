@@ -121,6 +121,30 @@ describe('BuyGiftCardDto', () => {
       errorsOn(BuyGiftCardDto, { ...buy, gamingUid: '<script>' }),
     ).resolves.toContain('gamingUid');
   });
+
+  it('accepts an optionId pinned to a specific packId for colliding plans', async () => {
+    await expect(
+      errorsOn(BuyGiftCardDto, { ...buy, optionId: 'youtube-premium:89.00:7200' }),
+    ).resolves.toEqual([]);
+  });
+
+  it('refuses an optionId with a non-numeric packId suffix', async () => {
+    await expect(
+      errorsOn(BuyGiftCardDto, { ...buy, optionId: 'youtube-premium:89.00:abc' }),
+    ).resolves.toContain('optionId');
+  });
+
+  it('accepts a custom-amount optionId with whole rupees', async () => {
+    await expect(
+      errorsOn(BuyGiftCardDto, { ...buy, optionId: 'bigbasket-gift-cards:custom:250' }),
+    ).resolves.toEqual([]);
+  });
+
+  it('refuses a custom-amount optionId with decimals', async () => {
+    await expect(
+      errorsOn(BuyGiftCardDto, { ...buy, optionId: 'bigbasket-gift-cards:custom:25.50' }),
+    ).resolves.toContain('optionId');
+  });
 });
 
 describe('SetMarginDto', () => {

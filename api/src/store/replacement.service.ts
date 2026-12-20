@@ -168,7 +168,7 @@ export class ReplacementService {
             userId: order.userId,
             type: 'GIFT_CARD',
             title: 'Your replacement gift card is ready',
-            body: `We have replaced the code on your ${order.productName} ${order.packLabel}. View it at /v1/store/orders/${orderId}/code.`,
+            body: `We have replaced the code on your ${order.productName} ${order.packLabel}. Open My Vouchers to reveal your code securely.`,
             email: true,
           },
           tx,

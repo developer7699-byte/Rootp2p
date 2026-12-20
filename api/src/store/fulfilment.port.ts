@@ -53,6 +53,12 @@ export interface Product {
   category: string;
   requiresUid: boolean;
   uidLabel: string | null;
+  /** Whether the provider accepts an arbitrary integer rupee amount for this product. */
+  allowCustom?: boolean;
+  /** Minimum custom rupee value (e.g. `"10.00"`), present when `allowCustom` is true. */
+  minCustomInr?: string | null;
+  /** Maximum custom rupee value (e.g. `"10000.00"`), present when `allowCustom` is true. */
+  maxCustomInr?: string | null;
   packs: Pack[];
 }
 
@@ -90,10 +96,13 @@ export interface PackForOrder extends Pack {
    * provider's words rather than ours. Null for a voucher.
    */
   uidLabel: string | null;
+  /** True when this option represents a customer-entered custom rupee voucher. */
+  isCustom?: boolean;
 }
 
 export interface CreateOrderRequest {
-  packId: number;
+  /** Null when `isCustom` is true — custom orders address by keyword + amount. */
+  packId: number | null;
   /** The engine's `product_keyword`. Required: it answers 422 without one. */
   productKeyword: string;
   /**
@@ -104,6 +113,8 @@ export interface CreateOrderRequest {
    * it re-derive one.
    */
   amountInr: string;
+  /** True for custom-amount gift card orders (`POST /api/v1/orders` with `is_custom: true`). */
+  isCustom?: boolean;
   externalOrderId: string;
   idempotencyKey: string;
   gamingUid?: string;
@@ -188,6 +199,15 @@ export interface ProviderOrder {
 export interface FulfilmentProvider {
   catalogue(): Promise<Catalogue>;
   packForOrder(packId: number): Promise<PackForOrder | null>;
+  /**
+   * Optional: resolves a live custom-amount voucher for a product whose
+   * provider entry reports `allowCustom: true`. Returns `null` when custom
+   * amounts are unsupported, disabled, or outside `[minCustom, maxCustom]`.
+   */
+  customPackForOrder?(
+    keyword: string,
+    amountInr: string,
+  ): Promise<PackForOrder | null>;
   createOrder(req: CreateOrderRequest): Promise<ProviderOrder>;
   readOrder(providerOrderId: string): Promise<ProviderOrder>;
 }

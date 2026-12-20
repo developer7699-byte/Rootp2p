@@ -241,6 +241,7 @@ export type SettingKey =
   | 'dispute.penaltyBps'
   | 'dispute.defaultsBeforePause'
   | 'giftcard.markupBps'
+  | 'giftcard.topupsEnabled'
   | 'giftcard.priceToleranceBps'
   | 'reconciliation.dustToleranceUsdt'
 
@@ -292,6 +293,7 @@ export const SETTING_FAMILIES: { family: string; subtitle: string; keys: Setting
       'wallet.gasFloorBnb',
       'reconciliation.dustToleranceUsdt',
       'giftcard.markupBps',
+      'giftcard.topupsEnabled',
       'giftcard.priceToleranceBps',
     ],
   },

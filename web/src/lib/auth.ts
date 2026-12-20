@@ -1,13 +1,19 @@
 import { createContext, useContext } from 'react'
 
+export type SecurityMethod = 'EMAIL_OTP' | 'TOTP' | 'PASSCODE'
+
 export type SessionUser = {
   id: string
   email: string
   displayName: string
   roles: string[]
   status: string
-  // Null until the authenticator is enrolled (PRD §9.1 money gate).
+  // Null until the authenticator is enrolled (PRD §9.1 / mandatory for admins).
   mfaEnrolledAt?: string | null
+  // Deferred 2FA verification preference (null until configured on Sell/Withdraw or Security tab).
+  securityMethod?: SecurityMethod | null
+  securityConfigured?: boolean
+  passcodeSet?: boolean
   /**
    * Null until the email is verified — the other half of the §9.1 money
    * gate. `GET /v1/me` has always returned it (it spreads the row); this
@@ -35,9 +41,13 @@ export type AuthContextValue = {
   signInWithGoogle: (idToken: string) => Promise<SessionUser>
   verifyRegister: (email: string, code: string) => Promise<SessionUser>
   forgotPassword: (email: string) => Promise<void>
+  verifyResetOtp: (email: string, code: string) => Promise<{
+    resetToken: string
+  }>
   resetPassword: (payload: {
     email: string
-    code: string
+    code?: string
+    resetToken?: string
     newPassword: string
   }) => Promise<void>
   requestPasswordChangeOtp: () => Promise<void>
@@ -50,10 +60,27 @@ export type AuthContextValue = {
     currentPassword?: string
     newPassword: string
   }) => Promise<void>
-  // Authenticator enrolment (the money gate). beginMfa returns the shared
+  // Authenticator enrolment (the money gate / TOTP option). beginMfa returns the shared
   // secret, shown once; confirmMfa verifies a code and reloads the user.
   beginMfa: () => Promise<string>
   confirmMfa: (code: string) => Promise<SessionUser>
+  // Deferred 2FA verification preference helpers (optional on test mocks).
+  setupSecurityEmailOtp?: () => Promise<SessionUser>
+  setupSecurityPasscode?: (passcode: string) => Promise<SessionUser>
+  requestActionOtp?: () => Promise<void>
+  requestSecurityChangeOtp?: () => Promise<void>
+  verifySecurityChangeOtp?: (code: string) => Promise<{
+    verificationToken: string
+    currentMethod: SecurityMethod | null
+    mfaEnrolled: boolean
+    passcodeSet: boolean
+  }>
+  confirmSecurityPreference?: (payload: {
+    verificationToken: string
+    method: SecurityMethod
+    passcode?: string
+    totpCode?: string
+  }) => Promise<SessionUser>
   // Reload /auth/me (e.g. after opening a merchant desk grants the MERCHANT role).
   refreshUser: () => Promise<SessionUser>
   logout: () => Promise<void>
@@ -80,6 +107,26 @@ export function homeFor(user: SessionUser): string {
     return '/admin/dashboard'
   if (user.roles.includes('MERCHANT')) return '/merchant/dashboard'
   return '/customer/dashboard'
+}
+
+export function hasSecurityFactor(user: SessionUser | null | undefined): boolean {
+  return Boolean(user?.securityMethod || user?.mfaEnrolledAt)
+}
+
+export function effectiveSecurityMethod(
+  user: SessionUser | null | undefined,
+): SecurityMethod | null {
+  if (!user) return null
+  if (user.securityMethod) return user.securityMethod
+  if (user.mfaEnrolledAt) return 'TOTP'
+  return null
+}
+
+export function securityMethodLabel(method: SecurityMethod | null | undefined): string {
+  if (method === 'EMAIL_OTP') return 'Email OTP'
+  if (method === 'TOTP') return 'Authenticator (TOTP)'
+  if (method === 'PASSCODE') return '6-digit Passcode'
+  return 'Not set up'
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null)

@@ -395,7 +395,7 @@ export class SourcingService {
           userId: order.userId,
           type: 'GIFT_CARD',
           title: 'Your gift card is ready',
-          body: `Your ${order.productName} ${order.packLabel} gift card is ready. View it at /v1/store/orders/${order.id}/code.`,
+          body: `Your ${order.productName} ${order.packLabel} gift card is ready. Open My Vouchers to reveal your code securely.`,
           email: true,
         },
         tx,

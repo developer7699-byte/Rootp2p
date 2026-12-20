@@ -16,6 +16,7 @@ import { CurrentUser, type AuthUser } from '../auth/current-user';
 import { ok, pageSize } from '../common/http';
 import * as schema from '../db/schema';
 import { DRIZZLE } from '../ledger/account.service';
+import { formatNotificationAmounts } from '../money/money';
 import { V1AuthGuard } from '../v1/v1-auth.guard';
 
 type Db = NodePgDatabase<typeof schema>;
@@ -47,7 +48,7 @@ export class NotificationController {
   async list(@CurrentUser() user: AuthUser, @Query('limit') limit?: string) {
     const take = pageSize(limit, DEFAULT_LIMIT, MAX_LIMIT);
 
-    const rows = await this.db
+    const rawRows = await this.db
       .select({
         id: schema.notification.id,
         displayId: schema.notification.displayId,
@@ -71,6 +72,12 @@ export class NotificationController {
           isNull(schema.notification.readAt),
         ),
       );
+
+    const rows = rawRows.map((row) => ({
+      ...row,
+      title: formatNotificationAmounts(row.title),
+      body: formatNotificationAmounts(row.body),
+    }));
 
     return ok({ rows, unreadCount: Number(unread?.count ?? 0) });
   }

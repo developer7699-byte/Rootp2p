@@ -5,7 +5,7 @@ export function Logo({ compact = false, className }: { compact?: boolean; classN
     <div className={cn('group flex items-center gap-2.5 select-none shrink-0', className)}>
       <div className="relative flex items-center justify-center shrink-0">
         <img
-          src="/rootp2p-icon.jpg"
+          src="/rootp2p-icon.jpg?v=2"
           alt="Root P2P"
           className="h-9 w-9 rounded-xl object-cover shadow-[0_4px_12px_rgba(249,115,22,0.3)] ring-1 ring-orange-400/40 transition-transform duration-200 group-hover:scale-[1.04]"
         />

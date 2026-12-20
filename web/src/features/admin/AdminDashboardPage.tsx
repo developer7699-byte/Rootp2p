@@ -137,14 +137,14 @@ export function AdminHome() {
   const hasLiveSeries = liveTrend !== null
   const chartData: ChartRow[] = liveTrend
     ? liveTrend.map((p) => ({
-        day: p.label,
-        date: p.date,
-        volumeNum: Number(p.volumeInr) || 0,
-        revenueNum: Number(p.revenueUsdt) || 0,
-        volumeInrStr: p.volumeInr,
-        revenueStr: p.revenueUsdt,
-        ordersCount: p.ordersCount,
-      }))
+      day: p.label,
+      date: p.date,
+      volumeNum: Number(p.volumeInr) || 0,
+      revenueNum: Number(p.revenueUsdt) || 0,
+      volumeInrStr: p.volumeInr,
+      revenueStr: p.revenueUsdt,
+      ordersCount: p.ordersCount,
+    }))
     : []
 
   return (
@@ -361,101 +361,101 @@ export function AdminHome() {
 
       {/* 7-Day Liquidity & Fee Trend (Live PostgreSQL data only — demo placeholder hidden) */}
       {(overview.isPending || hasLiveSeries) && (
-      <div className="p-5 sm:p-6 rounded-2xl bg-nx-card border border-nx-border shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-extrabold text-nx-text flex items-center gap-2 flex-wrap">
-              <Activity className="w-5 h-5 text-nx-accent shrink-0" />
-              <span>7-Day Liquidity Trend</span>
-            </h2>
-            <p className="text-xs text-nx-muted">
-              Live 7-day P2P INR order volume &amp; platform fee revenue (PostgreSQL)
-            </p>
+        <div className="p-5 sm:p-6 rounded-2xl bg-nx-card border border-nx-border shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-extrabold text-nx-text flex items-center gap-2 flex-wrap">
+                <Activity className="w-5 h-5 text-nx-accent shrink-0" />
+                <span>7-Day Liquidity Trend</span>
+              </h2>
+              <p className="text-xs text-nx-muted">
+                Live 7-day P2P INR order volume &amp; platform fee revenue (PostgreSQL)
+              </p>
+            </div>
+            <div className="flex items-center gap-4 text-xs shrink-0">
+              <span className="flex items-center gap-1.5 text-nx-accent font-bold">
+                <span className="w-2.5 h-2.5 rounded-full bg-nx-accent" /> INR Volume
+              </span>
+              <span className="flex items-center gap-1.5 text-emerald-500 font-bold">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Revenue (USDT)
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-4 text-xs shrink-0">
-            <span className="flex items-center gap-1.5 text-nx-accent font-bold">
-              <span className="w-2.5 h-2.5 rounded-full bg-nx-accent" /> INR Volume
-            </span>
-            <span className="flex items-center gap-1.5 text-emerald-500 font-bold">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Revenue (USDT)
-            </span>
-          </div>
-        </div>
 
-        {overview.isPending ? (
-          <Skeleton className="h-[250px] sm:h-[280px] w-full rounded-2xl" />
-        ) : (
-          <div className="h-[250px] sm:h-[280px] w-full pt-1">
-            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-              <AreaChart data={chartData} margin={{ top: 12, right: 8, left: 4, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="volGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#6366f1" stopOpacity={0.32} />
-                    <stop offset="95%" stopColor="#6366f1" stopOpacity={0.02} />
-                  </linearGradient>
-                  <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
-                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.18)" vertical={false} />
-                <XAxis
-                  dataKey="day"
-                  stroke="#94a3b8"
-                  fontSize={11}
-                  axisLine={false}
-                  tickLine={false}
-                  tickMargin={8}
-                />
-                <YAxis
-                  yAxisId="vol"
-                  width={62}
-                  stroke="#94a3b8"
-                  fontSize={11}
-                  axisLine={false}
-                  tickLine={false}
-                  tickMargin={6}
-                  tickFormatter={formatCompactInr}
-                />
-                <YAxis
-                  yAxisId="rev"
-                  orientation="right"
-                  width={54}
-                  stroke="#10b981"
-                  fontSize={11}
-                  axisLine={false}
-                  tickLine={false}
-                  tickMargin={6}
-                  tickFormatter={(val: number) =>
-                    hasLiveSeries ? formatCompactUsdt(val) : formatCompactInr(val)
-                  }
-                />
-                <Tooltip content={<LiquidityTooltip isLive={hasLiveSeries} />} />
-                <Area
-                  yAxisId="vol"
-                  type="monotone"
-                  dataKey="volumeNum"
-                  stroke="#6366f1"
-                  strokeWidth={2.5}
-                  fillOpacity={1}
-                  fill="url(#volGrad)"
-                  activeDot={{ r: 5, strokeWidth: 2 }}
-                />
-                <Area
-                  yAxisId="rev"
-                  type="monotone"
-                  dataKey="revenueNum"
-                  stroke="#10b981"
-                  strokeWidth={2}
-                  fillOpacity={1}
-                  fill="url(#revGrad)"
-                  activeDot={{ r: 4, strokeWidth: 2 }}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        )}
-      </div>
+          {overview.isPending ? (
+            <Skeleton className="h-[250px] sm:h-[280px] w-full rounded-2xl" />
+          ) : (
+            <div className="h-[250px] sm:h-[280px] w-full pt-1">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <AreaChart data={chartData} margin={{ top: 12, right: 8, left: 4, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="volGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#6366f1" stopOpacity={0.32} />
+                      <stop offset="95%" stopColor="#6366f1" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.18)" vertical={false} />
+                  <XAxis
+                    dataKey="day"
+                    stroke="#94a3b8"
+                    fontSize={11}
+                    axisLine={false}
+                    tickLine={false}
+                    tickMargin={8}
+                  />
+                  <YAxis
+                    yAxisId="vol"
+                    width={62}
+                    stroke="#94a3b8"
+                    fontSize={11}
+                    axisLine={false}
+                    tickLine={false}
+                    tickMargin={6}
+                    tickFormatter={formatCompactInr}
+                  />
+                  <YAxis
+                    yAxisId="rev"
+                    orientation="right"
+                    width={54}
+                    stroke="#10b981"
+                    fontSize={11}
+                    axisLine={false}
+                    tickLine={false}
+                    tickMargin={6}
+                    tickFormatter={(val: number) =>
+                      hasLiveSeries ? formatCompactUsdt(val) : formatCompactInr(val)
+                    }
+                  />
+                  <Tooltip content={<LiquidityTooltip isLive={hasLiveSeries} />} />
+                  <Area
+                    yAxisId="vol"
+                    type="monotone"
+                    dataKey="volumeNum"
+                    stroke="#6366f1"
+                    strokeWidth={2.5}
+                    fillOpacity={1}
+                    fill="url(#volGrad)"
+                    activeDot={{ r: 5, strokeWidth: 2 }}
+                  />
+                  <Area
+                    yAxisId="rev"
+                    type="monotone"
+                    dataKey="revenueNum"
+                    stroke="#10b981"
+                    strokeWidth={2}
+                    fillOpacity={1}
+                    fill="url(#revGrad)"
+                    activeDot={{ r: 4, strokeWidth: 2 }}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
       )}
 
       {/* Live Recent P2P Escrow Orders */}

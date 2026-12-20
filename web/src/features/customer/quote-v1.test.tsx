@@ -50,6 +50,20 @@ function engine() {
     if (path === '/wallet/payment-methods' && (init?.method ?? 'GET') === 'GET') {
       return methodsImpl() as never
     }
+    if (path === '/wallet/payment-methods' && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body)) as Record<string, string>
+      return {
+        id: 'pm-new',
+        type: body.type,
+        label: body.label,
+        holderName: body.holderName,
+        accountNumber: body.accountNumber ?? null,
+        ifsc: body.ifsc ?? null,
+        upiVpa: body.upiVpa ?? null,
+        isDefault: false,
+        createdAt: '2026-12-20T00:00:00.000Z',
+      } as never
+    }
     return {} as never
   })
 }
@@ -78,9 +92,9 @@ async function typeAmount(v: string) {
   return u
 }
 async function toConfirm(u: ReturnType<typeof userEvent.setup>) {
-  // BUY skips the (SELL-only, parked) BANK step: AMOUNT → CONFIRM directly.
-  // The step control is labelled "CONFIRM" now, not "next step".
-  await u.click(screen.getByRole('button', { name: /^CONFIRM$/ }))
+  // Single-screen flow: tapping "Review Order" shows a 1s loading state before opening the drawer.
+  await u.click(screen.getByRole('button', { name: /^Review Order$/i }))
+  await screen.findByRole('dialog', undefined, { timeout: 2500 })
 }
 
 beforeEach(() => {
@@ -187,8 +201,8 @@ it('BUY regenerates the key for a new quote', async () => {
   await toConfirm(u)
   await swipe(/Slide to Confirm Buy/i)
   await screen.findByText('nope')
-  await u.click(screen.getByText('Could not place order')) // backdrop dismiss
-  await u.click(screen.getByRole('button', { name: /^amount$/i }))
+  fireEvent.keyDown(window, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await u.type(screen.getByPlaceholderText('0.00'), '5')
   await waitFor(() => expect(n).toBe(2))
   await waitFor(() => screen.getByText('₹10,088.50 INR'))
@@ -210,7 +224,6 @@ it('BUY retry of the same quote reuses the key', async () => {
   await toConfirm(u)
   await swipe(/Slide to Confirm Buy/i)
   await screen.findByText('nope')
-  await u.click(screen.getByText('Could not place order'))
   await swipe(/Slide to Confirm Buy/i, () => keys.length === 2)
   expect(keys[1]).toBe(keys[0])
 })
@@ -256,7 +269,7 @@ it('BUY surfaces a createQuote failure', async () => {
   mount(<QuoteFlow side="BUY" />)
   const u = await typeAmount('0.5')
   await toConfirm(u)
-  expect(await screen.findByText('The smallest order is 1 USDT')).toBeInTheDocument()
+  expect(await screen.findByRole('alert')).toHaveTextContent('The smallest order is 1 USDT')
 })
 
 it('BUY on success invalidates wallet/overview/orders and routes to the order', async () => {
@@ -289,9 +302,8 @@ it('SELL confirms with quoteId + the selected payout methodId + an Idempotency-K
   mount(<QuoteFlow side="SELL" />)
   const u = await typeAmount('100')
   await waitFor(() => screen.getByText('₹10,088.50 INR'))
-  await u.click(screen.getByRole('button', { name: /^BANK$/ }))
-  await u.click(screen.getByRole('button', { name: /HDFC Main/i }))
-  await swipe(/Slide to Review Order/i)
+  await toConfirm(u)
+  await u.click(await screen.findByRole('button', { name: /HDFC Main/i }))
   await swipe(/Slide to Confirm Sell/i)
   expect(await screen.findByText('ORDER PAGE')).toBeInTheDocument()
   expect(seenBody).toEqual({ quoteId: 'q1', paymentMethodId: 'pm-1' })
@@ -303,14 +315,90 @@ it('SELL cannot review or confirm without choosing a payout method', async () =>
   mount(<QuoteFlow side="SELL" />)
   const u = await typeAmount('100')
   await waitFor(() => screen.getByText('₹10,088.50 INR'))
-  await u.click(screen.getByRole('button', { name: /^BANK$/ }))
+  await toConfirm(u)
   // `disabledLabel` is the visible text; the slider's accessible name stays
   // its `label`, so the disabled state is read off aria rather than the name.
-  expect(screen.getByText(/Select bank account first/i)).toBeInTheDocument()
+  expect(await screen.findByText(/Select payout account first/i)).toBeInTheDocument()
   expect(
-    screen.getByRole('button', { name: /Slide to Review Order/i }),
+    screen.getByRole('button', { name: /Slide to Confirm Sell/i }),
   ).toHaveAttribute('aria-disabled', 'true')
   expect(calls('/p2p/orders')).toHaveLength(0)
+})
+
+it('SELL can add a payout account inline inside the drawer without losing the quote', async () => {
+  const saved: Record<string, unknown>[] = []
+  methodsImpl = () => saved
+  mockApi.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === '/p2p/quotes') return quoteImpl(JSON.parse(String(init?.body))) as never
+    if (path === '/p2p/orders' && init?.method === 'POST') {
+      const key = (init.headers as Record<string, string>)['Idempotency-Key']
+      return confirmImpl(JSON.parse(String(init.body)), key) as never
+    }
+    if (path === '/wallet/payment-methods' && (init?.method ?? 'GET') === 'GET') {
+      return methodsImpl() as never
+    }
+    if (path === '/wallet/payment-methods' && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body)) as Record<string, string>
+      const created = {
+        id: 'pm-new',
+        type: body.type,
+        label: body.label,
+        holderName: body.holderName,
+        accountNumber: body.accountNumber ?? null,
+        ifsc: body.ifsc ?? null,
+        upiVpa: body.upiVpa ?? null,
+        isDefault: false,
+        createdAt: '2026-12-20T00:00:00.000Z',
+      }
+      saved.push(created)
+      return created as never
+    }
+    return {} as never
+  })
+  let seenBody: { quoteId: string; paymentMethodId?: string } | null = null
+  confirmImpl = (body) => {
+    seenBody = body as { quoteId: string; paymentMethodId?: string }
+    return { id: 'o-sell-2' }
+  }
+  mount(<QuoteFlow side="SELL" />)
+  const u = await typeAmount('100')
+  await waitFor(() => screen.getByText('₹10,088.50 INR'))
+  await toConfirm(u)
+  await u.click(await screen.findByRole('button', { name: /Add a payout account/i }))
+  await u.type(screen.getByPlaceholderText(/Label/i), 'ICICI Savings')
+  await u.type(screen.getByPlaceholderText(/Account holder name/i), 'Alice')
+  await u.type(screen.getByPlaceholderText(/Account number/i), '123456789012')
+  await u.type(screen.getByPlaceholderText(/IFSC code/i), 'icic0001234')
+  await u.click(screen.getByRole('button', { name: /Save & Select Account/i }))
+  expect(await screen.findByText('ICICI Savings')).toBeInTheDocument()
+  expect(screen.getByText('₹10,088.50')).toBeInTheDocument()
+  await swipe(/Slide to Confirm Sell/i)
+  expect(await screen.findByText('ORDER PAGE')).toBeInTheDocument()
+  expect(seenBody).toEqual({ quoteId: 'q1', paymentMethodId: 'pm-new' })
+})
+
+it('shows a 1s loading state on Review Order, then opens the drawer without a close button', async () => {
+  mount(<QuoteFlow side="BUY" />)
+  const u = await typeAmount('100')
+  await waitFor(() => screen.getByText('₹10,088.50 INR'))
+  await u.click(screen.getByRole('button', { name: /^Review Order$/i }))
+  expect(screen.getByRole('button', { name: /Preparing order/i })).toBeDisabled()
+  expect(screen.queryByRole('dialog', { name: /Confirm Buy/i })).toBeNull()
+  expect(
+    await screen.findByRole('dialog', { name: /Confirm Buy/i }, { timeout: 2500 }),
+  ).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^Close$/i })).toBeNull()
+})
+
+it('Escape closes the drawer and preserves the typed amount', async () => {
+  mount(<QuoteFlow side="BUY" />)
+  const u = await typeAmount('100')
+  await waitFor(() => screen.getByText('₹10,088.50 INR'))
+  await toConfirm(u)
+  expect(screen.getByRole('dialog', { name: /Confirm Buy/i })).toBeInTheDocument()
+  fireEvent.keyDown(window, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: /Confirm Buy/i })).toBeNull())
+  expect(screen.getByPlaceholderText('0.00')).toHaveValue('100')
 })
 
 it('CONVERT stays a flagged mock (ConvertFlow), no v1 call', async () => {
@@ -327,10 +415,10 @@ it('BUY with no quote shows no fabricated rate or total in header or CONFIRM sum
   expect(container.textContent).not.toContain('91.50')
   const u = await typeAmount('0.5')
   await toConfirm(u)
-  await screen.findByText('The smallest order is 1 USDT')
+  expect(await screen.findByRole('alert')).toHaveTextContent('The smallest order is 1 USDT')
   expect(container.textContent).not.toContain('91.50')
   expect(container.textContent).not.toContain('0.00')
-  expect(screen.getByText(/^1 USDT = ₹—$/)).toBeInTheDocument()
+  expect(screen.getAllByText(/^1 USDT = ₹—$/).length).toBeGreaterThanOrEqual(1)
 })
 
 it('BUY once a quote lands the header and CONFIRM summary show the real rate and total', async () => {
@@ -361,13 +449,12 @@ it('BUY after an expiry rejection re-quotes with a new key so a second confirm c
   await swipe(/Slide to Confirm Buy/i)
   await screen.findByText(/has expired/)
   await waitFor(() => expect(n).toBe(2))
-  await u.click(screen.getByText('Could not place order')) // dismiss
   await waitFor(() =>
     expect(
       screen.getByRole('button', { name: /Slide to Confirm Buy/i }),
-    ).toBeInTheDocument(),
+    ).toHaveAttribute('aria-disabled', 'false'),
   )
-  await swipe(/Slide to Confirm Buy/i)
+  await swipe(/Slide to Confirm Buy/i, () => keys.length === 2)
   expect(await screen.findByText('ORDER PAGE')).toBeInTheDocument()
   expect(quoteIds).toEqual(['q1', 'q2'])
   expect(keys[1]).not.toBe(keys[0])

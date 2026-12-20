@@ -36,6 +36,7 @@ import {
   AboutModal,
   BecomeMerchantModal,
   PayoutApiModal,
+  GiftCardApiModal,
   BulkPayoutModal,
   AffiliateModal,
 } from './components/InfoModals'
@@ -71,6 +72,7 @@ export function CustomerDashboard() {
   const [isAboutOpen, setIsAboutOpen] = useState(false)
   const [isMerchantOpen, setIsMerchantOpen] = useState(false)
   const [isPayoutApiOpen, setIsPayoutApiOpen] = useState(false)
+  const [isGiftCardApiOpen, setIsGiftCardApiOpen] = useState(false)
   const [isBulkPayoutOpen, setIsBulkPayoutOpen] = useState(false)
   const [isAffiliateOpen, setIsAffiliateOpen] = useState(false)
 
@@ -202,6 +204,7 @@ export function CustomerDashboard() {
             onOpenAbout={() => setIsAboutOpen(true)}
             onOpenMerchant={() => setIsMerchantOpen(true)}
             onOpenPayoutApi={() => setIsPayoutApiOpen(true)}
+            onOpenGiftCardApi={() => setIsGiftCardApiOpen(true)}
             onOpenBulkPayout={() => setIsBulkPayoutOpen(true)}
             onOpenAffiliate={() => setIsAffiliateOpen(true)}
           />
@@ -263,10 +266,10 @@ export function CustomerDashboard() {
                       t.rank === 1
                         ? 'w-6 h-6 rounded-full bg-amber-400 text-amber-950 flex items-center justify-center text-xs font-black shrink-0'
                         : t.rank === 2
-                        ? 'w-6 h-6 rounded-full bg-slate-300 text-slate-800 flex items-center justify-center text-xs font-black shrink-0'
-                        : t.rank === 3
-                        ? 'w-6 h-6 rounded-full bg-amber-700 text-white flex items-center justify-center text-xs font-black shrink-0'
-                        : 'w-6 h-6 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center text-xs font-bold shrink-0'
+                          ? 'w-6 h-6 rounded-full bg-slate-300 text-slate-800 flex items-center justify-center text-xs font-black shrink-0'
+                          : t.rank === 3
+                            ? 'w-6 h-6 rounded-full bg-amber-700 text-white flex items-center justify-center text-xs font-black shrink-0'
+                            : 'w-6 h-6 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center text-xs font-bold shrink-0'
                     }
                   >
                     {t.rank}
@@ -399,6 +402,11 @@ export function CustomerDashboard() {
       <PayoutApiModal
         isOpen={isPayoutApiOpen}
         onClose={() => setIsPayoutApiOpen(false)}
+      />
+
+      <GiftCardApiModal
+        isOpen={isGiftCardApiOpen}
+        onClose={() => setIsGiftCardApiOpen(false)}
       />
 
       <BulkPayoutModal

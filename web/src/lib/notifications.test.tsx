@@ -56,6 +56,9 @@ it('renders what the server returned, not a seeded array', async () => {
     'SELL order complete',
     'Deposit credited',
   ])
+  expect(result.current.notifications[1].body).toBe(
+    '150.00 USDT is now available in your wallet.',
+  )
   expect(mockApi).toHaveBeenCalledWith('/notifications')
 })
 

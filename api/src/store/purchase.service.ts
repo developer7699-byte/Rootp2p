@@ -509,7 +509,7 @@ export class PurchaseService {
               userId: input.userId,
               type: 'GIFT_CARD',
               title: 'Your gift card is ready',
-              body: `Your ${option.productName} ${option.label} gift card is ready. View it at /v1/store/orders/${row.id}/code.`,
+              body: `Your ${option.productName} ${option.label} gift card is ready. Open My Vouchers to reveal your code securely.`,
               email: true,
             },
             tx,

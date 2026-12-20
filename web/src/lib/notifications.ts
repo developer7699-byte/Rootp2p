@@ -51,13 +51,32 @@ function group(type: string): AppNotification['type'] {
     : 'SYSTEM'
 }
 
+const MIN_AMOUNT_DECIMALS = 2
+const MAX_AMOUNT_DECIMALS = 6
+
+function formatMoneyDisplay(raw: string): string {
+  const match = raw.match(/^(-?\d+)\.(\d+)$/)
+  if (!match) return raw
+  const [, whole, frac] = match
+  const trimmed = frac.slice(0, MAX_AMOUNT_DECIMALS).replace(/0+$/, '')
+  const finalFrac =
+    trimmed.length >= MIN_AMOUNT_DECIMALS
+      ? trimmed
+      : trimmed.padEnd(MIN_AMOUNT_DECIMALS, '0')
+  return finalFrac.length > 0 ? `${whole}.${finalFrac}` : whole
+}
+
+function formatNotificationAmounts(text: string): string {
+  return text.replace(/(?<!\w)(-?\d+\.\d{3,})(?!\w)/g, formatMoneyDisplay)
+}
+
 function formatNotificationBody(body: string): string {
-  return body
-    .replace(
+  return formatNotificationAmounts(
+    body.replace(
       /\s*View it at \/v1\/store\/orders\/[a-zA-Z0-9-]+\/code\.?/gi,
       ' Open My Vouchers to reveal and redeem your code.',
-    )
-    .trim()
+    ),
+  ).trim()
 }
 
 function ago(iso: string): string {
@@ -77,7 +96,7 @@ function toAppNotification(row: ServerNotification): AppNotification {
 
   return {
     id: row.id,
-    title: row.title,
+    title: formatNotificationAmounts(row.title),
     body: formatNotificationBody(row.body),
     time: ago(row.createdAt),
     type: group(row.type),
