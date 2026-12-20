@@ -128,6 +128,7 @@ export class EmailOtpService {
         rendered.subject,
         rendered.text,
         rendered.html,
+        rendered.attachments,
       );
     } catch (err) {
       // In non-production dev/demo setups using OTP_STATIC_DEV (blocked in

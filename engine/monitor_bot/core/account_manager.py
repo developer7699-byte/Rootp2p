@@ -14,6 +14,7 @@ from monitor_bot.core.database import (
     AccountTransaction,
     AppSetting,
     Database,
+    to_utc_iso,
     utcnow,
 )
 from monitor_bot.core.security import SecretCipher
@@ -329,12 +330,11 @@ class AccountManager:
                         await session.commit()
                         return acc, "OK"
 
-                # Check if any primary account is merely busy (has enough balance once free)
-                primary_capable_but_busy = any(
+                # Check if any primary account is only temporarily busy or cooling down
+                primary_capable_but_waiting = any(
                     a.is_active
                     and a.is_healthy
-                    and not a.is_in_cooldown
-                    and a.is_busy
+                    and (a.is_busy or a.is_in_cooldown)
                     and Path(a.session_path).is_file()
                     and a.available_balance >= amount
                     for a in primary_accounts
@@ -343,7 +343,7 @@ class AccountManager:
                 # 2. Primary accounts 1-4 exhausted for this amount -> check Account 5 (Reserve)
                 if reserve_account is not None:
                     now = time.monotonic()
-                    if not primary_capable_but_busy and alert_callback and (now - self._last_reserve_alert_ts) > 120:
+                    if not primary_capable_but_waiting and alert_callback and (now - self._last_reserve_alert_ts) > 120:
                         self._last_reserve_alert_ts = now
                         summary_lines = [
                             f"• Acc #{a.id}: ₹{a.available_balance:.2f} ({'Healthy' if a.is_healthy else 'Unhealthy'})"
@@ -374,18 +374,32 @@ class AccountManager:
                     if (
                         reserve_account.is_active
                         and reserve_account.is_healthy
-                        and not reserve_account.is_in_cooldown
-                        and reserve_account.is_busy
+                        and (reserve_account.is_busy or reserve_account.is_in_cooldown)
+                        and Path(reserve_account.session_path).is_file()
                         and reserve_account.available_balance >= amount
                     ):
                         return None, "ALL_ACCOUNTS_BUSY"
 
-                if primary_capable_but_busy:
+                if primary_capable_but_waiting:
                     return None, "ALL_ACCOUNTS_BUSY"
+
+                account_diag = "; ".join(
+                    f"#{a.id}(active={a.is_active},healthy={a.is_healthy},"
+                    f"busy={a.is_busy},cooldown={a.is_in_cooldown},"
+                    f"session={Path(a.session_path).is_file()},"
+                    f"bal={a.balance:.2f},res={a.reserved_balance:.2f},avail={a.available_balance:.2f})"
+                    for a in accounts
+                )
 
             # 3. No account (including Reserve Account #5) can fulfill -> Auto-Pause + Critical Alert
             reason = (
                 f"Insufficient balance or unhealthy sessions across all accounts for ₹{amount:.2f}"
+            )
+            logger.warning(
+                "Auto-pausing fulfillment for order %s (need ₹%.2f): %s",
+                order_id,
+                amount,
+                account_diag,
             )
             await self.set_purchases_paused(True, reason=reason)
             now = time.monotonic()
@@ -451,14 +465,35 @@ class AccountManager:
                         )
                         acc.last_health_check_at = utcnow()
 
+                def _resolve_closing_balance(before: float, spent: float, reported: Optional[float]) -> float:
+                    expected = round(max(0.0, before - spent), 2)
+                    if reported is None or reported < 0:
+                        return expected
+                    cand = round(float(reported), 2)
+                    # Reject stale unchanged readings (e.g. cached header before debit)
+                    if spent >= 1.0 and abs(cand - before) < 0.01:
+                        logger.warning(
+                            "Ignoring stale wallet_after=₹%.2f for order %s (unchanged from ₹%.2f, spent ₹%.2f); using ₹%.2f",
+                            cand, order_id, before, spent, expected,
+                        )
+                        return expected
+                    # Reject wild jumps (e.g. receipt text matching the order amount instead of wallet)
+                    max_drift = max(25.0, spent * 0.5)
+                    if before > 0 and abs(cand - expected) > max_drift:
+                        logger.warning(
+                            "Ignoring implausible wallet_after=₹%.2f for order %s (expected ~₹%.2f from ₹%.2f - ₹%.2f); using ₹%.2f",
+                            cand, order_id, expected, before, spent, expected,
+                        )
+                        return expected
+                    return cand
+
                 if outcome == "COMPLETED":
                     spent = round(
                         max(0.0, float(actual_spent if actual_spent is not None else res_amt)), 2
                     )
-                    if wallet_after is not None and wallet_after >= 0:
-                        acc.balance = round(float(wallet_after), 2)
-                    else:
-                        acc.balance = round(max(0.0, (acc.balance or 0.0) - spent), 2)
+                    acc.balance = _resolve_closing_balance(
+                        float(acc.balance or 0.0), spent, wallet_after
+                    )
                     session.add(
                         AccountTransaction(
                             account_id=acc.id,
@@ -473,10 +508,9 @@ class AccountManager:
                     spent = round(
                         max(0.0, float(actual_spent if actual_spent is not None else res_amt)), 2
                     )
-                    if wallet_after is not None and wallet_after >= 0:
-                        acc.balance = round(float(wallet_after), 2)
-                    else:
-                        acc.balance = round(max(0.0, (acc.balance or 0.0) - spent), 2)
+                    acc.balance = _resolve_closing_balance(
+                        float(acc.balance or 0.0), spent, wallet_after
+                    )
                     session.add(
                         AccountTransaction(
                             account_id=acc.id,
@@ -542,9 +576,7 @@ class AccountManager:
                     "available_balance": a.available_balance,
                     "has_session_file": Path(a.session_path).is_file(),
                     "health_note": a.health_note or "",
-                    "last_health_check_at": (
-                        a.last_health_check_at.isoformat() if a.last_health_check_at else None
-                    ),
+                    "last_health_check_at": to_utc_iso(a.last_health_check_at),
                 }
                 for a in accounts
             ]

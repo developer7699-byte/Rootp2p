@@ -551,7 +551,7 @@ async def _extract_wallet_and_auth_state(page) -> dict:
 
             let labeledBalance = null;
             const labeledMatch = bodyText.match(
-                /(?:wallet balance|closing wallet balance|available balance|my balance|rooter wallet|wallet)\s*[:\-]?\s*(?:₹|Rs\.?\s*)\s*([0-9,]+(?:\.[0-9]+)?)/i
+                /(?:wallet\s+balance|closing\s+(?:wallet\s+)?balance|available\s+(?:wallet\s+)?balance|my\s+balance)\s*[:\-]?\s*(?:₹|Rs\.?\s*)\s*([0-9,]+(?:\.[0-9]+)?)/i
             );
             if (labeledMatch) labeledBalance = labeledMatch[1].replace(/,/g, '');
 
@@ -560,7 +560,17 @@ async def _extract_wallet_and_auth_state(page) -> dict:
             return { hasHeader, isErrorPage, hasLoginPrompt, headerBalance, labeledBalance, hasUserAuth };
         }
     """)
-    balance_str = data.get("labeledBalance") or data.get("headerBalance")
+    # Prefer the header wallet pill (e.g. "Refer & Earn ₹636") over body text
+    # so receipt/checkout payment amounts never override the real wallet balance.
+    if data.get("headerBalance") is not None:
+        balance_str = data.get("headerBalance")
+        balance_source = "header"
+    elif data.get("labeledBalance") is not None:
+        balance_str = data.get("labeledBalance")
+        balance_source = "labeled"
+    else:
+        balance_str = None
+        balance_source = None
     wallet_balance = _to_float(balance_str)
     has_header = bool(data.get("hasHeader"))
     is_error_page = bool(data.get("isErrorPage"))
@@ -573,6 +583,7 @@ async def _extract_wallet_and_auth_state(page) -> dict:
     return {
         "logged_in": logged_in,
         "wallet_balance": wallet_balance,
+        "balance_source": balance_source,
         "has_login_prompt": bool(data.get("hasLoginPrompt")),
         "has_header": has_header,
         "is_error_page": is_error_page,
@@ -1887,20 +1898,29 @@ async def purchase_product(
                     topup_verified_signal = True
                     break
 
-                if loop_idx == 3 and "/product/" in (extracted.get("currentUrl") or "") and not extracted.get("hasPendingWords") and not provider_order_id:
+                if (
+                    loop_idx == 3
+                    and not order_request_fired
+                    and "/product/" in (extracted.get("currentUrl") or "")
+                    and not extracted.get("hasPendingWords")
+                    and not provider_order_id
+                ):
                     after_auth = await _extract_wallet_and_auth_state(page)
-                    wallet_after = after_auth.get("wallet_balance")
-                    if wallet_before is not None and wallet_after is not None and abs(wallet_before - wallet_after) < 0.05:
+                    after_bal = after_auth.get("wallet_balance")
+                    if (
+                        wallet_before is not None
+                        and after_bal is not None
+                        and after_auth.get("balance_source") == "header"
+                        and abs(wallet_before - after_bal) < 0.05
+                    ):
                         explicit_failure = api_errors[-1] if api_errors else "Checkout did not submit (wallet unchanged)."
                         break
 
-            # Read live closing wallet balance for automatic ledger sync
-            try:
-                final_auth = await _extract_wallet_and_auth_state(page)
-                if final_auth.get("wallet_balance") is not None:
-                    wallet_after = final_auth["wallet_balance"]
-            except Exception:
-                pass
+            # Do not scrape wallet_after from the checkout/receipt page: Rooter's
+            # receipt DOM lags behind the real header balance and previously showed
+            # the order amount (e.g. ₹9.75). AccountManager updates balance via
+            # exact ledger subtraction; manual/periodic health checks sync from homepage.
+            wallet_after = None
 
             final_shot = _shot_path("final_receipt", run_id)
             await page.screenshot(path=final_shot)

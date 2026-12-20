@@ -691,3 +691,93 @@ def test_unhealthy_session_rejected_and_catalog_sync_falls_back_unauthenticated(
             await rt.db.close()
 
     asyncio.run(_run())
+
+
+def test_wallet_extraction_header_priority_ledger_guards_cooldown_and_utc_iso(tmp_path: Path):
+    from datetime import datetime, timedelta, timezone
+    from monitor_bot.core.database import Account, to_utc_iso
+    from monitor_bot.rooter_client import _extract_wallet_and_auth_state
+
+    class FakeReceiptPage:
+        async def evaluate(self, _script):
+            return {
+                "hasHeader": True,
+                "isErrorPage": False,
+                "hasLoginPrompt": False,
+                "headerBalance": "636",
+                "labeledBalance": "9.75",
+                "hasUserAuth": True,
+            }
+
+    async def _run():
+        # 1. Header pill always wins over body/labeled balance
+        auth_state = await _extract_wallet_and_auth_state(FakeReceiptPage())
+        assert auth_state["wallet_balance"] == 636.0
+        assert auth_state["balance_source"] == "header"
+
+        # 2. Naive UTC datetimes serialize with trailing 'Z'
+        naive = datetime(2026, 12, 20, 18, 57, 49)
+        assert to_utc_iso(naive) == "2026-12-20T18:57:49Z"
+        assert to_utc_iso(None) is None
+
+        cfg = _make_test_config(tmp_path)
+        rt = RuntimeServices(cfg)
+        notifier = FakeNotifier()
+        rt.notifier = notifier
+        await rt.db.init()
+        try:
+            await _setup_funded_accounts(rt, {1: 636.0})
+
+            # 3. Bogus wallet_after=9.75 (order amount) is ignored -> uses exact subtraction
+            acc, code = await rt.account_manager.allocate_account_for_order(
+                order_id="ORD_BOGUS_WA", required_amount=9.75, alert_callback=notifier.send_alert
+            )
+            assert code == "OK" and acc.id == 1
+            await rt.account_manager.finalize_account_order(
+                account_id=1,
+                order_id="ORD_BOGUS_WA",
+                reserved_amount=9.75,
+                actual_spent=9.75,
+                outcome="COMPLETED",
+                wallet_after=9.75,
+            )
+            acc1 = await rt.account_manager.get_account(1)
+            assert acc1.balance == 626.25
+
+            # 4. Stale unchanged wallet_after=626.25 is ignored -> uses exact subtraction
+            acc, code = await rt.account_manager.allocate_account_for_order(
+                order_id="ORD_STALE_WA", required_amount=9.75, alert_callback=notifier.send_alert
+            )
+            assert code == "OK" and acc.id == 1
+            await rt.account_manager.finalize_account_order(
+                account_id=1,
+                order_id="ORD_STALE_WA",
+                reserved_amount=9.75,
+                actual_spent=9.75,
+                outcome="COMPLETED",
+                wallet_after=626.25,
+            )
+            acc1 = await rt.account_manager.get_account(1)
+            assert acc1.balance == 616.50
+
+            # 5. Temporary cooldown returns ALL_ACCOUNTS_BUSY instead of pausing the engine
+            async with rt.db.session_factory() as session:
+                row = await session.get(Account, 1)
+                row.cooldown_until = datetime.now(timezone.utc) + timedelta(seconds=60)
+                await session.commit()
+
+            acc_wait, wait_code = await rt.account_manager.allocate_account_for_order(
+                order_id="ORD_COOL", required_amount=9.95, alert_callback=notifier.send_alert
+            )
+            assert acc_wait is None
+            assert wait_code == "ALL_ACCOUNTS_BUSY"
+            paused, _ = await rt.account_manager.is_purchases_paused()
+            assert paused is False
+
+            # 6. Summary endpoint exposes UTC 'Z' suffix on last_health_check_at
+            summary = await rt.account_manager.list_accounts_summary()
+            assert summary[0]["last_health_check_at"].endswith("Z")
+        finally:
+            await rt.db.close()
+
+    asyncio.run(_run())

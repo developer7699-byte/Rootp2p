@@ -4008,3 +4008,58 @@ round({
     }
   ]
 });
+
+round({
+  id: 'email-logo-20261221',
+  title: 'Email Template Logo',
+  settled: [
+    'api/src/notifications/email-templates.ts already renders web/public/rootp2p-email-logo.jpg (128x128 cropped icon of the same artwork, no text) at 40x40px next to the HTML RootP2P / P2P Liquidity text.',
+    'The uploaded image (1254x1254) matches web/public/rootp2p-logo.jpg (same orange circuit background and white R mark, with "Root P2P" text below).',
+    'APP_URL, WEB_URL, and LOGO_URL are not set in api/.env, so email-templates.ts currently defaults to https://rootp2p.app/rootp2p-email-logo.jpg.',
+    'ResendEmailSender currently sends only from, to, subject, text, and html — no inline CID attachments.'
+  ],
+  qs: [
+    {
+      id: 'Q1',
+      t: 'Which version of the logo should appear in the email header?',
+      ctx: 'The template currently displays a 40x40px cropped icon (no text) beside the HTML "RootP2P / P2P Liquidity" wordmark, matching web/src/components/brand/Logo.tsx. At 40x40px, the baked-in "Root P2P" text from the full image would be too small to read and would duplicate the HTML text.',
+      o: [
+        'Keep the cropped icon (no text) at 40x40px beside the HTML RootP2P text',
+        'Use the full uploaded logo (with "Root P2P" text) larger and remove the HTML text',
+        'Put the full uploaded logo (with "Root P2P" text) inside the 40x40px slot and keep the HTML text'
+      ],
+      r: 0,
+      why: 'The cropped icon stays crisp at 40x40px and matches the web app header.'
+    },
+    {
+      id: 'Q2',
+      t: 'How should the email deliver the logo image?',
+      ctx: 'Right now the template uses a remote URL (https://rootp2p.app/rootp2p-email-logo.jpg), which breaks if that URL is not live or if a mail client blocks external images. api/Dockerfile also does not copy web/public/.',
+      o: [
+        'Inline CID attachment via Resend (bundle the resized JPEG in api/ and attach it)',
+        'Keep the remote URL and rely on APP_URL / LOGO_URL being hosted and set in env',
+        'Embed as a base64 data URI directly in the HTML'
+      ],
+      r: 0,
+      why: 'Inline CID attachments render reliably in Gmail, Apple Mail, Outlook, and dev without needing an external host. Base64 data URIs are blocked by Gmail.'
+    },
+    {
+      id: 'Q3',
+      t: 'What should the default domain fallback be in email-templates.ts?',
+      ctx: 'email-templates.ts defaults APP_URL to https://rootp2p.app, while api/.env MAIL_FROM and supportEmail use rootp2p.com and a few customer UI strings use rootp2p.io.',
+      o: [
+        'Leave the default as https://rootp2p.app and override via APP_URL / LOGO_URL in env',
+        'Change the default APP_URL to https://rootp2p.com',
+        'Change the default APP_URL to https://rootp2p.io'
+      ],
+      r: 0,
+      why: 'Keeping config in env avoids hardcoding a wrong domain across environments.'
+    }
+  ]
+});
+
+answer('email-logo-20261221', {
+  Q1: [0, ''],
+  Q2: [0, ''],
+  Q3: [0, 'https://app.rootp2p.com']
+});

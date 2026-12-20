@@ -154,7 +154,7 @@ function render() {
     d.open = !r.done;
     const label = r.closed ? "closed" : r.done ? "answered" : "open";
     d.innerHTML = `<summary>${esc(r.title)}<span class="rmeta">${r.qs.length} questions · ${label}</span></summary>`;
-    if (r.settled) d.insertAdjacentHTML("beforeend", `<p class="settled">${esc(r.settled)}</p>`);
+    if (r.settled) d.insertAdjacentHTML("beforeend", `<p class="settled">${Array.isArray(r.settled) ? r.settled.map(esc).join(" · ") : esc(r.settled)}</p>`);
     if (!r.closed) r.qs.forEach((q, i) => d.appendChild(renderQ(q, r, i === 0)));
     if (!r.done) {
       const cp = document.createElement("button");

@@ -15,6 +15,7 @@ from monitor_bot.core.database import (
     CatalogProduct,
     Database,
     SyncRun,
+    to_utc_iso,
     utcnow,
 )
 from monitor_bot.core.pricing import (
@@ -588,13 +589,13 @@ class CatalogSyncService:
                 "is_running": self._sync_lock.locked(),
                 "interval_minutes": self.config.catalog_sync_interval_minutes,
                 "is_stale": is_stale,
-                "last_successful_sync_at": last_ok_time.isoformat() if last_ok_time else None,
+                "last_successful_sync_at": to_utc_iso(last_ok_time),
                 "last_run": (
                     {
                         "id": last_run.id,
                         "status": last_run.status,
-                        "started_at": last_run.started_at.isoformat() if last_run.started_at else None,
-                        "finished_at": last_run.finished_at.isoformat() if last_run.finished_at else None,
+                        "started_at": to_utc_iso(last_run.started_at),
+                        "finished_at": to_utc_iso(last_run.finished_at),
                         "products_total": last_run.products_total,
                         "products_synced": last_run.products_synced,
                         "products_failed": last_run.products_failed,
@@ -691,7 +692,7 @@ class CatalogSyncService:
                     "margin_percent": effective_margin,
                     "customer_price": customer_price,
                     "in_stock": pk.in_stock,
-                    "updated_at": pk.updated_at.isoformat() if pk.updated_at else None,
+                    "updated_at": to_utc_iso(pk.updated_at),
                 }
             )
 
@@ -717,7 +718,7 @@ class CatalogSyncService:
             "is_topup_mode": prod.is_topup_mode,
             "margin_percent": effective_margin,
             "margin_is_custom_override": prod.margin_percent_override is not None,
-            "last_synced_at": prod.last_synced_at.isoformat() if prod.last_synced_at else None,
+            "last_synced_at": to_utc_iso(prod.last_synced_at),
             "packs": pack_list,
         }
 

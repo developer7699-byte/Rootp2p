@@ -1,4 +1,9 @@
+import type { EmailAttachment } from '../auth/v1/email-sender';
 import { formatNotificationAmounts } from '../money/money';
+import {
+  ROOTP2P_EMAIL_LOGO_ATTACHMENT,
+  ROOTP2P_EMAIL_LOGO_CID,
+} from './email-logo';
 
 /**
  * Transactional & security email template engine (PRD §10).
@@ -51,6 +56,7 @@ export interface RenderedEmail {
   preheader: string;
   text: string;
   html: string;
+  attachments?: EmailAttachment[];
 }
 
 export interface OtpEmailInput {
@@ -304,7 +310,7 @@ export function emailBrandConfigFrom(
   const logoUrl =
     overrides?.logoUrl?.trim() ||
     env.LOGO_URL?.trim() ||
-    `${appUrl}/rootp2p-email-logo.jpg`;
+    `cid:${ROOTP2P_EMAIL_LOGO_CID}`;
   const supportEmail =
     overrides?.supportEmail?.trim() ||
     env.SUPPORT_EMAIL?.trim() ||
@@ -374,6 +380,23 @@ function safeHref(url: string): string {
   const trimmed = url.trim();
   if (/^(https?:\/\/|mailto:)/i.test(trimmed)) return escapeHtml(trimmed);
   return '#';
+}
+
+function safeImgSrc(url: string): string {
+  const trimmed = url.trim();
+  if (/^(https?:\/\/|cid:[A-Za-z0-9._-]+$)/i.test(trimmed)) {
+    return escapeHtml(trimmed);
+  }
+  return '#';
+}
+
+function attachmentsForBrand(
+  brand: EmailBrandConfig,
+): EmailAttachment[] | undefined {
+  if (brand.logoUrl === `cid:${ROOTP2P_EMAIL_LOGO_CID}`) {
+    return [ROOTP2P_EMAIL_LOGO_ATTACHMENT];
+  }
+  return undefined;
 }
 
 function greetingLine(displayName?: string | null): string {
@@ -537,7 +560,7 @@ function wrapEmailShell(params: {
                       <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                         <tr>
                           <td align="center" valign="middle" width="40" height="40" style="width: 40px; height: 40px;">
-                            <img src="${safeHref(brand.logoUrl)}" alt="${escapeHtml(brand.platformName)}" width="40" height="40" style="display: block; width: 40px; height: 40px; border-radius: 10px; object-fit: cover; border: 1px solid rgba(251, 146, 60, 0.45);" />
+                            <img src="${safeImgSrc(brand.logoUrl)}" alt="${escapeHtml(brand.platformName)}" width="40" height="40" style="display: block; width: 40px; height: 40px; border-radius: 10px; object-fit: cover; border: 1px solid rgba(251, 146, 60, 0.45);" />
                           </td>
                           <td style="padding-left: 12px;" valign="middle">
                             <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 19px; font-weight: 900; color: #f8fafc; letter-spacing: -0.03em; line-height: 1.15;">
@@ -698,7 +721,13 @@ export function renderOtpEmail(input: OtpEmailInput): RenderedEmail {
     buildSocialPlainTextFooter(brand),
   ].join('\n');
 
-  return { subject, preheader, text, html };
+  return {
+    subject,
+    preheader,
+    text,
+    html,
+    attachments: attachmentsForBrand(brand),
+  };
 }
 
 /**
@@ -773,7 +802,13 @@ export function renderNotificationEmail(
     buildSocialPlainTextFooter(brand),
   ].join('\n');
 
-  return { subject, preheader, text, html };
+  return {
+    subject,
+    preheader,
+    text,
+    html,
+    attachments: attachmentsForBrand(brand),
+  };
 }
 
 /**
@@ -838,5 +873,11 @@ export function renderWelcomeEmail(input: WelcomeEmailInput): RenderedEmail {
     buildSocialPlainTextFooter(brand),
   ].join('\n');
 
-  return { subject, preheader, text, html };
+  return {
+    subject,
+    preheader,
+    text,
+    html,
+    attachments: attachmentsForBrand(brand),
+  };
 }

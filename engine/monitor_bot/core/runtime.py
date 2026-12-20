@@ -10,7 +10,7 @@ from sqlalchemy import desc, select
 from monitor_bot.config import Config, load_config
 from monitor_bot.core.account_manager import AccountManager
 from monitor_bot.core.catalog_sync import CatalogSyncService
-from monitor_bot.core.database import Database, SystemAlert
+from monitor_bot.core.database import Database, SystemAlert, to_utc_iso
 from monitor_bot.core.order_engine import OrderEngine
 from monitor_bot.core.security import SecretCipher, sign_webhook_payload
 from monitor_bot.rooter_client import browser_manager, shutdown_browser
@@ -174,7 +174,7 @@ class UnifiedNotifier:
                     "product_keyword": r.product_keyword,
                     "order_id": r.order_id,
                     "acknowledged": r.acknowledged,
-                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                    "created_at": to_utc_iso(r.created_at),
                 }
                 for r in rows
             ]

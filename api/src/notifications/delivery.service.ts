@@ -93,6 +93,7 @@ export class DeliveryService {
           rendered.subject,
           rendered.text,
           rendered.html,
+          rendered.attachments,
         );
         await this.db
           .update(schema.notification)

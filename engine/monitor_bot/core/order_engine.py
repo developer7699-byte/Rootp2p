@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from monitor_bot.config import Config
 from monitor_bot.core.account_manager import AccountManager
 from monitor_bot.core.catalog_sync import CatalogSyncService
-from monitor_bot.core.database import Database, Order, OrderEvent, utcnow
+from monitor_bot.core.database import Database, Order, OrderEvent, to_utc_iso, utcnow
 from monitor_bot.core.pricing import calculate_net_profit
 from monitor_bot.core.security import SecretCipher, sign_webhook_payload, validate_webhook_url
 from monitor_bot.rooter_client import purchase_product
@@ -877,9 +877,9 @@ class OrderEngine:
             "screenshot_path": order.screenshot_path,
             "callback_url": order.callback_url,
             "webhook_delivered": order.webhook_delivered,
-            "created_at": order.created_at.isoformat() if order.created_at else None,
-            "started_at": order.started_at.isoformat() if order.started_at else None,
-            "completed_at": order.completed_at.isoformat() if order.completed_at else None,
+            "created_at": to_utc_iso(order.created_at),
+            "started_at": to_utc_iso(order.started_at),
+            "completed_at": to_utc_iso(order.completed_at),
         }
         if include_secrets and order.status == "COMPLETED":
             payload["code"] = self.cipher.decrypt(order.encrypted_code)

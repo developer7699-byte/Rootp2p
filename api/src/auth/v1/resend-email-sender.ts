@@ -1,5 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { type EmailSender, PermanentEmailError } from './email-sender';
+import {
+  type EmailAttachment,
+  type EmailSender,
+  PermanentEmailError,
+} from './email-sender';
 
 export interface ResendConfig {
   apiKey: string;
@@ -64,8 +68,18 @@ export class ResendEmailSender implements EmailSender {
     subject: string,
     body: string,
     html?: string,
+    attachments?: EmailAttachment[],
   ): Promise<void> {
     await this.pace();
+
+    const resendAttachments = attachments?.length
+      ? attachments.map((a) => ({
+          filename: a.filename,
+          content: a.content,
+          content_type: a.contentType,
+          ...(a.contentId ? { content_id: a.contentId } : {}),
+        }))
+      : undefined;
 
     const res = await this.fetchImpl(ENDPOINT, {
       method: 'POST',
@@ -79,6 +93,7 @@ export class ResendEmailSender implements EmailSender {
         subject,
         text: body,
         ...(html ? { html } : {}),
+        ...(resendAttachments ? { attachments: resendAttachments } : {}),
       }),
     });
 

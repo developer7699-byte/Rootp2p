@@ -172,6 +172,36 @@ describe('email-templates (multi-event mail system)', () => {
     });
   });
 
+  describe('inline CID logo attachment', () => {
+    it('references cid:rootp2p-logo and attaches the bundled JPEG by default', () => {
+      const res = renderOtpEmail({
+        purpose: 'LOGIN',
+        code: '123456',
+        ttlMinutes: 10,
+        recipientEmail: 'user@example.com',
+      });
+
+      expect(res.html).toContain('src="cid:rootp2p-logo"');
+      expect(res.attachments).toHaveLength(1);
+      expect(res.attachments?.[0]).toMatchObject({
+        filename: 'rootp2p-email-logo.jpg',
+        contentType: 'image/jpeg',
+        contentId: 'rootp2p-logo',
+      });
+      expect(res.attachments?.[0].content.length).toBeGreaterThan(1000);
+    });
+
+    it('uses an explicit logoUrl override without attaching the bundled logo', () => {
+      const res = renderWelcomeEmail({
+        recipientEmail: 'user@example.com',
+        config: { logoUrl: 'https://app.rootp2p.com/custom-logo.png' },
+      });
+
+      expect(res.html).toContain('src="https://app.rootp2p.com/custom-logo.png"');
+      expect(res.attachments).toBeUndefined();
+    });
+  });
+
   describe('XSS safety', () => {
     it('escapes HTML tags across user-controlled and event-controlled strings', () => {
       const res = renderNotificationEmail({

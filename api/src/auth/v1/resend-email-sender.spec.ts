@@ -60,6 +60,41 @@ describe('sending through Resend', () => {
     });
   });
 
+  it('includes inline CID attachments in Resend API payload format', async () => {
+    const { sender, calls } = senderWith(okOnce);
+
+    await sender.send(
+      'reader@example.test',
+      'Deposit credited',
+      'body text',
+      '<img src="cid:rootp2p-logo" />',
+      [
+        {
+          filename: 'rootp2p-email-logo.jpg',
+          content: 'AQID',
+          contentType: 'image/jpeg',
+          contentId: 'rootp2p-logo',
+        },
+      ],
+    );
+
+    expect(calls[0].body).toEqual({
+      from: 'FundFusion <onboarding@resend.dev>',
+      to: ['reader@example.test'],
+      subject: 'Deposit credited',
+      text: 'body text',
+      html: '<img src="cid:rootp2p-logo" />',
+      attachments: [
+        {
+          filename: 'rootp2p-email-logo.jpg',
+          content: 'AQID',
+          content_type: 'image/jpeg',
+          content_id: 'rootp2p-logo',
+        },
+      ],
+    });
+  });
+
   it('paces sends so a drained batch does not walk into the rate limit', async () => {
     const { sender, slept } = senderWith(okOnce);
 
