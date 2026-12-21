@@ -1547,12 +1547,21 @@ export function GiftCardsPage() {
                           </svg>
                         </div>
 
-                        {/* Middle: You'll Get full face value (fluid sizing for ₹10 to ₹100,000+) */}
-                        <div className="shrink-0 pr-2 sm:pr-2.5 border-r border-amber-500/25 dark:border-white/15 max-w-[30%]">
+                        {/* Middle: You'll Get full face value (length-aware sizing for ₹10 to ₹1,00,000+) */}
+                        <div className="shrink-0 pr-2 sm:pr-2.5 border-r border-amber-500/25 dark:border-white/15">
                           <span className="text-[8.5px] min-[400px]:text-[9.5px] font-bold uppercase tracking-wider text-amber-800/80 dark:text-[#FDE68A]/90 block leading-tight whitespace-nowrap">
                             You&apos;ll Get
                           </span>
-                          <span className="text-[clamp(14px,4.5vw,22px)] font-black text-slate-900 dark:text-white leading-[1.08] tracking-tight block mt-0.5 tabular-nums whitespace-nowrap">
+                          <span
+                            className={cn(
+                              'font-black text-slate-900 dark:text-white leading-[1.08] tracking-tight block mt-0.5 tabular-nums whitespace-nowrap',
+                              (activeFaceValueInr ? formatInrCompact(activeFaceValueInr).length : 0) >= 5
+                                ? 'text-[15px] sm:text-[18px]'
+                                : (activeFaceValueInr ? formatInrCompact(activeFaceValueInr).length : 0) >= 4
+                                  ? 'text-[17px] sm:text-[20px]'
+                                  : 'text-[20px] sm:text-[23px]',
+                            )}
+                          >
                             {activeFaceValueInr
                               ? `₹${formatInrCompact(activeFaceValueInr)}`
                               : '—'}
@@ -1562,11 +1571,11 @@ export function GiftCardsPage() {
                           </span>
                         </div>
 
-                        {/* Right: Exact Payment Breakdown (zero overflow for large INR amounts) */}
+                        {/* Right: Exact Payment Breakdown (zero overflow for ANY amount) */}
                         <div className="flex-1 min-w-0 space-y-1">
                           <div className="flex items-center justify-between gap-1 text-[9px] min-[400px]:text-[10px]">
                             <span className="text-slate-600 dark:text-slate-300 font-medium truncate">Voucher Value</span>
-                            <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums shrink-0 whitespace-nowrap">
+                            <span className="font-bold text-slate-900 dark:text-white tabular-nums shrink-0 whitespace-nowrap">
                               {activeFaceValueInr ? `₹${grp2(activeFaceValueInr)}` : '—'}
                             </span>
                           </div>
@@ -1575,19 +1584,28 @@ export function GiftCardsPage() {
                             <span className="text-emerald-700 dark:text-[#4ADE80] font-bold truncate">
                               Discount{activeDiscount.hasDiscount ? ` (${activeDiscount.percentText})` : ''}
                             </span>
-                            <span className="font-mono font-extrabold text-emerald-700 dark:text-[#4ADE80] tabular-nums shrink-0 whitespace-nowrap">
+                            <span className="font-extrabold text-emerald-700 dark:text-[#4ADE80] tabular-nums shrink-0 whitespace-nowrap">
                               {activeDiscount.hasDiscount
                                 ? `-₹${grp2(activeDiscount.discountInr)}`
                                 : '₹0.00'}
                             </span>
                           </div>
 
-                          <div className="mt-1 px-2 py-1.5 rounded-xl bg-amber-500/15 dark:bg-gradient-to-r dark:from-[#2C2415] dark:to-[#3E2F12] border border-amber-500/40 dark:border-[#FBBF24]/50 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] flex items-center justify-between gap-1.5 min-w-0 overflow-hidden">
+                          <div className="mt-1 px-2 py-1.5 rounded-xl bg-amber-500/15 dark:bg-gradient-to-r dark:from-[#2C2415] dark:to-[#3E2F12] border border-amber-500/40 dark:border-[#FBBF24]/50 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] flex items-center justify-between gap-1 min-w-0 overflow-hidden">
                             <span className="text-[9.5px] min-[400px]:text-[10.5px] font-black text-slate-900 dark:text-white shrink-0 whitespace-nowrap">
                               You Pay
                             </span>
                             <div className="text-right leading-none min-w-0">
-                              <span className="text-[clamp(12px,3.6vw,16px)] font-black text-amber-700 dark:text-[#FFD233] font-mono tabular-nums block whitespace-nowrap">
+                              <span
+                                className={cn(
+                                  'font-black text-amber-700 dark:text-[#FFD233] tracking-tight tabular-nums block whitespace-nowrap',
+                                  (activePriceInr ? grp2(activePriceInr).length : 0) >= 9
+                                    ? 'text-[11.5px] sm:text-[14px]'
+                                    : (activePriceInr ? grp2(activePriceInr).length : 0) >= 7
+                                      ? 'text-[13px] sm:text-[15.5px]'
+                                      : 'text-[15px] sm:text-[17px]',
+                                )}
+                              >
                                 {customQuoting
                                   ? '…'
                                   : activePriceInr
@@ -1595,7 +1613,7 @@ export function GiftCardsPage() {
                                     : '—'}
                               </span>
                               {!customQuoting && activeUsdt && (
-                                <span className="text-[7.5px] min-[400px]:text-[8px] font-mono font-semibold text-slate-600 dark:text-slate-300 tabular-nums block mt-0.5 whitespace-nowrap">
+                                <span className="text-[7.5px] min-[400px]:text-[8px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums block mt-0.5 whitespace-nowrap">
                                   ≈ {dp2(activeUsdt)} USDT
                                 </span>
                               )}
