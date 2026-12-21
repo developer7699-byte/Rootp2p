@@ -1563,11 +1563,17 @@ export function GiftHistory({ scope = 'vouchers' }: { scope?: 'vouchers' | 'gami
                   </div>
                 </div>
 
-                <div className="text-right shrink-0">
-                  <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white block font-mono">
+                <div className="text-right shrink-0 space-y-0.5">
+                  {o.faceValueInr && (
+                    <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 block tabular-nums whitespace-nowrap">
+                      Voucher <span className="font-mono font-bold text-slate-700 dark:text-slate-200">₹{grp2(o.faceValueInr)}</span>
+                    </span>
+                  )}
+                  <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white block font-mono tabular-nums whitespace-nowrap">
+                    <span className="text-[10px] font-sans font-bold text-amber-600 dark:text-[#ffd166] mr-1">Paid</span>
                     ₹{grp2(o.priceInr)}
                   </span>
-                  <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 font-mono">
+                  <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 font-mono tabular-nums block whitespace-nowrap">
                     {dp2(o.usdtAmount)} USDT
                   </span>
                 </div>
