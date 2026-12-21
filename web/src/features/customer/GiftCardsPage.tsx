@@ -14,6 +14,7 @@ import {
   Flame,
   Zap,
   Gift,
+  ShoppingCart,
   X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -75,6 +76,47 @@ function minPriceInr(packs: GiftCardPack[]): string | null {
 
 function formatInrCompact(value: string): string {
   return value.endsWith('.00') ? value.slice(0, -3) : value
+}
+
+// Pure string/BigInt money helpers (PRD §5.1: no Number()/parseFloat on money).
+function inrToPaise(s: string): bigint {
+  const neg = s.startsWith('-')
+  const [w = '0', f = ''] = (neg ? s.slice(1) : s).split('.')
+  const frac = (f + '00').slice(0, 2)
+  const val = BigInt((w || '0').replace(/\D/g, '') || '0') * 100n + BigInt(frac.replace(/\D/g, '') || '0')
+  return neg ? -val : val
+}
+
+function paiseToInr(p: bigint): string {
+  const neg = p < 0n
+  const abs = neg ? -p : p
+  const whole = abs / 100n
+  const frac = (abs % 100n).toString().padStart(2, '0')
+  return `${neg ? '-' : ''}${whole}.${frac}`
+}
+
+function discountBreakdown(
+  faceValueInr: string | null,
+  priceInr: string | null,
+): { hasDiscount: boolean; discountInr: string; percentText: string } {
+  if (!faceValueInr || !priceInr) {
+    return { hasDiscount: false, discountInr: '0.00', percentText: '' }
+  }
+  const face = inrToPaise(faceValueInr)
+  const pay = inrToPaise(priceInr)
+  const diff = face - pay
+  if (face <= 0n || diff <= 0n) {
+    return { hasDiscount: false, discountInr: '0.00', percentText: '' }
+  }
+  const tenths = (diff * 1000n) / face
+  const pctWhole = tenths / 10n
+  const pctFrac = tenths % 10n
+  const percentText = pctFrac === 0n ? `${pctWhole}%` : `${pctWhole}.${pctFrac}%`
+  return {
+    hasDiscount: true,
+    discountInr: paiseToInr(diff),
+    percentText,
+  }
 }
 
 const DAILY_RECOMMEND_BADGES = [
@@ -349,6 +391,10 @@ export function GiftCardsPage() {
   const activePriceInr = isCustomSelected
     ? (activeCustomQuote?.priceInr ?? null)
     : (selectedPack?.priceInr ?? null)
+  const activeFaceValueInr = isCustomSelected
+    ? (customValid ? `${customTrimmed}.00` : null)
+    : (selectedPack?.faceValueInr ?? null)
+  const activeDiscount = discountBreakdown(activeFaceValueInr, activePriceInr)
   const activeUsdt = isCustomSelected
     ? (activeCustomQuote?.usdtAmount ?? null)
     : (selectedPack?.usdtAmount ?? null)
@@ -910,31 +956,28 @@ export function GiftCardsPage() {
             role="dialog"
             aria-modal="true"
             aria-label={selectedProduct.name}
-            className="w-full sm:max-w-md bg-white dark:bg-[#111827] text-slate-900 dark:text-white rounded-t-[30px] sm:rounded-[30px] border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
+            className="w-full sm:max-w-[440px] bg-white dark:bg-[#0B0F1A] text-slate-900 dark:text-white rounded-t-[30px] sm:rounded-[28px] border border-slate-200 dark:border-[#1E293B] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
           >
-            {/* Modal Header */}
-            <div
-              className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0"
-              style={selectedAsset ? { backgroundColor: `${selectedAsset.colour}12` } : undefined}
-            >
-              <div className="flex items-center gap-3 min-w-0">
+            {/* Modal Header — compact zero-scroll */}
+            <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-[#0F1523] border-b border-slate-200/80 dark:border-[#1E293B] flex items-center justify-between gap-2.5 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
                 {selectedAsset?.logo ? (
-                  <div className="w-11 h-11 rounded-2xl bg-white shadow-sm border border-slate-100 flex items-center justify-center p-1.5 shrink-0">
+                  <div className="w-9 h-9 rounded-xl bg-white shadow-sm ring-1 ring-black/5 flex items-center justify-center p-1 shrink-0">
                     <img src={selectedAsset.logo} alt="" className="w-full h-full object-contain" />
                   </div>
                 ) : (
                   <span
-                    className="w-11 h-11 rounded-2xl shrink-0 flex items-center justify-center text-base font-black text-white shadow-sm"
+                    className="w-9 h-9 rounded-xl shrink-0 flex items-center justify-center text-sm font-black text-white shadow-sm"
                     style={{ backgroundColor: selectedAsset?.colour ?? '#f7a83b' }}
                   >
                     {selectedProduct.name.charAt(0).toUpperCase()}
                   </span>
                 )}
                 <div className="min-w-0">
-                  <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white truncate">
+                  <h3 className="text-[14.5px] font-black text-slate-900 dark:text-white leading-tight truncate">
                     {selectedProduct.name}
                   </h3>
-                  <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  <p className="text-[10.5px] font-medium text-slate-500 dark:text-[#94A3B8] leading-tight truncate">
                     {step === 'success'
                       ? 'Instant Voucher Delivery'
                       : step === 'confirm'
@@ -949,14 +992,14 @@ export function GiftCardsPage() {
                 onClick={closeModal}
                 disabled={buy.isPending}
                 aria-label="Close modal"
-                className="w-8 h-8 rounded-full bg-white/80 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
+                className="w-8 h-8 rounded-full bg-slate-200/70 dark:bg-[#1E293B] text-slate-600 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-[#334155]/60 flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40 transition-colors"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4 stroke-[2.2]" />
               </button>
             </div>
 
-            {/* Modal Body */}
-            <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
+            {/* Modal Body — flex column so Summary & Buy button stay ALWAYS visible */}
+            <div className="p-3 sm:p-3.5 flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
               {step === 'success' ? (
                 <div className="text-center space-y-4 py-1">
                   {currentOrder && (
@@ -1245,10 +1288,12 @@ export function GiftCardsPage() {
                   </Button>
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="flex-1 min-h-0 flex flex-col gap-2">
+                  {/* Scrollable top zone (notices + denomination grid + custom input) */}
+                  <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
                   {reachability === 'OK' && selectedPack && !rateAvailable && (
-                    <div className="p-3 rounded-2xl bg-amber-400/10 border border-amber-400/20 flex items-start gap-2.5 text-[11px] text-slate-600 dark:text-slate-300">
-                      <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                    <div className="p-2 rounded-xl bg-amber-400/10 border border-amber-400/20 flex items-start gap-2 text-[10.5px] text-slate-600 dark:text-slate-300">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
                       <p className="leading-snug">
                         Live pricing is temporarily unavailable, so buying is paused for now.
                       </p>
@@ -1256,27 +1301,29 @@ export function GiftCardsPage() {
                   )}
 
                   {buyError && (
-                    <div className="p-3 rounded-2xl bg-rose-400/10 border border-rose-400/20 text-[11px] text-rose-600 dark:text-rose-300 font-medium">
+                    <div className="p-2 rounded-xl bg-rose-400/10 border border-rose-400/20 text-[10.5px] text-rose-600 dark:text-rose-300 font-medium">
                       <p className="leading-snug">{buyError}</p>
                     </div>
                   )}
 
-                  {/* Available Denomination Chips */}
-                  <div className="space-y-2">
+                  {/* Available Denomination Chips — exact 2-col compact match */}
+                  <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <span className="text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500 dark:text-[#94A3B8]">
                         Choose Denomination
                       </span>
                       {inStockPacks.length > 0 && (
-                        <span className="text-[10px] font-bold text-amber-700 dark:text-[#f7a83b]">
-                          {inStockPacks.length} Available
+                        <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-amber-600 dark:text-[#FFD233]">
+                          <Zap className="w-3 h-3 fill-current" />
+                          Available
                         </span>
                       )}
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 gap-1.5">
                       {inStockPacks.map((pack) => {
                         const active = !isCustomSelected && selectedPack?.optionId === pack.optionId
-                        const discount = packDiscountPercent(pack)
+                        const disc = discountBreakdown(pack.faceValueInr, pack.priceInr)
+                        const faceCompact = formatInrCompact(pack.faceValueInr)
                         return (
                           <button
                             key={pack.optionId}
@@ -1286,36 +1333,53 @@ export function GiftCardsPage() {
                               setSelectedOptionId(pack.optionId)
                             }}
                             className={cn(
-                              'py-2.5 px-2.5 rounded-2xl border text-center transition-all cursor-pointer',
+                              'relative py-1.5 px-1.5 rounded-xl border text-center transition-all cursor-pointer active:scale-[0.98]',
                               active
-                                ? 'border-[#f59e26] bg-gradient-to-r from-[#ffd166] via-[#f7a83b] to-[#f59e26] text-slate-950 font-black shadow-md shadow-amber-500/20'
-                                : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 text-slate-800 dark:text-slate-200 hover:border-[#f7a83b]/50 font-bold text-xs',
+                                ? 'border-[#FFD666] bg-gradient-to-b from-[#FFCE44] via-[#FFB321] to-[#FF9B12] text-[#0B0F1A] shadow-[0_3px_12px_rgba(255,179,33,0.25)]'
+                                : 'border-slate-200 dark:border-[#1E2D45] bg-slate-50 dark:bg-[#0E1626] text-slate-900 dark:text-white hover:border-[#f7a83b]/60 dark:hover:border-[#334155]',
                             )}
                           >
-                            <span className="text-xs font-black block truncate">{pack.label}</span>
+                            {active && (
+                              <span className="absolute top-1.5 right-1.5 w-3.5 h-3.5 rounded-full bg-[#1E2330] text-[#FFCE44] flex items-center justify-center shadow-xs">
+                                <Check className="w-2 h-2 stroke-[3.5]" />
+                              </span>
+                            )}
                             <span
                               className={cn(
-                                'text-[10px] font-mono flex items-center justify-center gap-1 mt-0.5',
-                                active ? 'text-slate-900 font-bold' : 'text-slate-500 dark:text-slate-400',
+                                'text-[14px] font-black block leading-tight tracking-tight',
+                                active ? 'text-[#0B0F1A]' : 'text-slate-900 dark:text-white',
+                              )}
+                            >
+                              ₹{faceCompact}
+                            </span>
+                            <span
+                              className={cn(
+                                'text-[9.5px] font-mono flex items-center justify-center gap-1 leading-tight mt-0.5',
+                                active ? 'text-[#0B0F1A] font-extrabold' : 'text-slate-700 dark:text-[#E2E8F0] font-semibold',
                               )}
                             >
                               <span>₹{grp2(pack.priceInr)}</span>
-                              {discount !== null && (
-                                <span className={cn('line-through opacity-65 text-[9px]', active ? 'text-slate-900' : 'text-slate-400')}>
-                                  ₹{formatInrCompact(pack.faceValueInr)}
+                              {disc.hasDiscount && (
+                                <span
+                                  className={cn(
+                                    'line-through text-[9px] font-medium',
+                                    active ? 'text-[#0B0F1A]/55' : 'text-slate-400 dark:text-[#64748B]',
+                                  )}
+                                >
+                                  ₹{faceCompact}
                                 </span>
                               )}
                             </span>
-                            {discount !== null && (
+                            {disc.hasDiscount && (
                               <span
                                 className={cn(
-                                  'mt-1 inline-flex items-center rounded-full px-1.5 py-0.5 text-[9px] font-black',
+                                  'mt-0.5 inline-flex items-center rounded-full px-1.5 py-[1px] text-[8px] font-black tracking-wide leading-tight',
                                   active
-                                    ? 'bg-slate-950/15 text-slate-950'
-                                    : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+                                    ? 'bg-[#1E2330]/20 text-[#0B0F1A]'
+                                    : 'bg-emerald-500/15 dark:bg-[#145338] text-emerald-700 dark:text-[#4ADE80]',
                                 )}
                               >
-                                {discount}% OFF
+                                {disc.percentText} OFF
                               </span>
                             )}
                           </button>
@@ -1330,19 +1394,24 @@ export function GiftCardsPage() {
                             setBuyError(null)
                           }}
                           className={cn(
-                            'py-2.5 px-2.5 rounded-2xl border text-center transition-all cursor-pointer',
+                            'relative py-1.5 px-1.5 rounded-xl border text-center transition-all cursor-pointer active:scale-[0.98] flex flex-col items-center justify-center',
                             isCustomSelected
-                              ? 'border-[#f59e26] bg-gradient-to-r from-[#ffd166] via-[#f7a83b] to-[#f59e26] text-slate-950 font-black shadow-md shadow-amber-500/20'
-                              : 'border-dashed border-amber-400/50 dark:border-[#f7a83b]/40 bg-amber-500/[0.06] dark:bg-[#f7a83b]/[0.06] text-slate-800 dark:text-slate-100 hover:border-[#f7a83b] font-bold text-xs',
+                              ? 'border-[#FFD666] bg-gradient-to-b from-[#FFCE44] via-[#FFB321] to-[#FF9B12] text-[#0B0F1A] shadow-[0_3px_12px_rgba(255,179,33,0.25)]'
+                              : 'border-dashed border-amber-400/50 dark:border-[#f7a83b]/40 bg-amber-500/[0.06] dark:bg-[#0E1626] text-slate-800 dark:text-slate-100 hover:border-[#f7a83b]',
                           )}
                         >
-                          <span className="text-xs font-black block truncate">Custom</span>
+                          {isCustomSelected && (
+                            <span className="absolute top-1.5 right-1.5 w-3.5 h-3.5 rounded-full bg-[#1E2330] text-[#FFCE44] flex items-center justify-center shadow-xs">
+                              <Check className="w-2 h-2 stroke-[3.5]" />
+                            </span>
+                          )}
+                          <span className="text-[13px] font-black block leading-tight">Custom</span>
                           <span
                             className={cn(
-                              'text-[10px] font-mono block mt-0.5 truncate',
+                              'text-[9px] font-mono block mt-0.5 truncate max-w-full',
                               isCustomSelected
-                                ? 'text-slate-900 font-bold'
-                                : 'text-amber-700 dark:text-[#ffd166]',
+                                ? 'text-[#0B0F1A] font-bold'
+                                : 'text-amber-700 dark:text-[#FFD233]',
                             )}
                           >
                             ₹{minCustomNum.toLocaleString('en-IN')}–₹{maxCustomNum.toLocaleString('en-IN')}
@@ -1410,59 +1479,156 @@ export function GiftCardsPage() {
                     </div>
                   )}
 
-                  {/* Compact USDT & INR Summary */}
+                  </div>
+
+                  {/* Pinned Bottom Zone: Summary Card + Disclaimer + Buy Button (ALWAYS visible without scrolling!) */}
+                  <div className="shrink-0 space-y-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/60">
+                  {/* Prominent Discount & Payment Breakdown Summary Card — compact zero-scroll */}
+                  {/* Prominent Horizontal 3-Column Summary Card — premium fintech polish */}
                   {(selectedPack || isCustomSelected) && (
-                    <div className="p-3.5 rounded-2xl bg-[#111827] text-white border border-slate-800 flex items-center justify-between gap-2 text-xs shadow-sm">
-                      <div>
-                        <span className="text-slate-400 block text-[10px] font-bold uppercase tracking-wider">
-                          Total USDT to Deduct
-                        </span>
-                        <span className="text-base sm:text-lg font-black text-[#ffd166] font-mono mt-0.5 block">
-                          {customQuoting
-                            ? 'Quoting…'
-                            : activeUsdt
-                              ? `${dp2(activeUsdt)} USDT`
+                    <div className="relative rounded-2xl border border-[#f7a83b]/70 dark:border-[#FBBF24]/75 bg-gradient-to-br from-[#FFFDF5] via-[#FEF3C7]/40 to-white dark:from-[#162038] dark:via-[#0F172A] dark:to-[#131A2E] text-slate-900 dark:text-white p-3 shadow-[0_8px_24px_-12px_rgba(245,158,11,0.35)] dark:shadow-[0_0_26px_rgba(234,179,8,0.16),inset_0_1px_0_rgba(255,255,255,0.08)] overflow-hidden">
+                      {/* Specular top highlight & soft ambient glow */}
+                      <div className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-[#FDE047]/70 to-transparent" />
+                      <div className="pointer-events-none absolute -left-6 top-1/2 -translate-y-1/2 w-24 h-24 rounded-full bg-blue-500/20 dark:bg-blue-500/25 blur-2xl" />
+                      <div className="pointer-events-none absolute -right-8 -bottom-8 w-28 h-28 rounded-full bg-amber-400/15 dark:bg-amber-400/20 blur-2xl" />
+
+                      <div className="relative z-10 flex items-center gap-2 sm:gap-3">
+                        {/* Left: Big 3D Blue Gift Box + Gold Ribbon */}
+                        <div className="relative shrink-0">
+                          <svg
+                            viewBox="0 0 120 120"
+                            className="w-13 h-13 sm:w-[60px] sm:h-[60px] shrink-0 drop-shadow-[0_8px_16px_rgba(37,99,235,0.48)] transition-transform duration-300 hover:scale-105"
+                            aria-hidden="true"
+                          >
+                            <defs>
+                              <linearGradient id="gbFront" x1="0" y1="0" x2="1" y2="1">
+                                <stop offset="0%" stopColor="#3B82F6" />
+                                <stop offset="100%" stopColor="#1D4ED8" />
+                              </linearGradient>
+                              <linearGradient id="gbSide" x1="0" y1="0" x2="1" y2="1">
+                                <stop offset="0%" stopColor="#1E40AF" />
+                                <stop offset="100%" stopColor="#172554" />
+                              </linearGradient>
+                              <linearGradient id="gbTop" x1="0" y1="0" x2="1" y2="1">
+                                <stop offset="0%" stopColor="#60A5FA" />
+                                <stop offset="100%" stopColor="#2563EB" />
+                              </linearGradient>
+                              <linearGradient id="gbGold" x1="0" y1="0" x2="1" y2="1">
+                                <stop offset="0%" stopColor="#FEF08A" />
+                                <stop offset="45%" stopColor="#FBBF24" />
+                                <stop offset="100%" stopColor="#D97706" />
+                              </linearGradient>
+                              <linearGradient id="gbGoldDark" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor="#F59E0B" />
+                                <stop offset="100%" stopColor="#B45309" />
+                              </linearGradient>
+                            </defs>
+                            <path d="M16 32 L18.5 38 L24.5 40.5 L18.5 43 L16 49 L13.5 43 L7.5 40.5 L13.5 38 Z" fill="#FDE047" />
+                            <path d="M31 18 L32.5 22 L36.5 23.5 L32.5 25 L31 29 L29.5 25 L25.5 23.5 L29.5 22 Z" fill="#FACC15" />
+                            <path d="M104 42 L106 47 L111 49 L106 51 L104 56 L102 51 L97 49 L102 47 Z" fill="#FDE047" />
+                            <ellipse cx="60" cy="103" rx="34" ry="6" fill="#000000" opacity="0.28" />
+                            <polygon points="24,52 60,68 60,100 24,84" fill="url(#gbFront)" />
+                            <polygon points="60,68 96,52 96,84 60,100" fill="url(#gbSide)" />
+                            <polygon points="38,58.2 47,62.2 47,94.2 38,90.2" fill="url(#gbGold)" />
+                            <polygon points="73,62.2 82,58.2 82,90.2 73,94.2" fill="url(#gbGoldDark)" />
+                            <polygon points="24,52 60,68 96,52 96,57 60,73 24,57" fill="#0F172A" opacity="0.25" />
+                            <polygon points="20,40 60,24 100,40 60,57" fill="url(#gbTop)" />
+                            <polygon points="20,40 60,57 60,67 20,50" fill="url(#gbFront)" />
+                            <polygon points="60,57 100,40 100,50 60,67" fill="url(#gbSide)" />
+                            <polygon points="36,33.6 46,29.6 84,46.6 74,50.8" fill="url(#gbGold)" />
+                            <polygon points="36,46.8 74,29.6 84,33.6 46,50.8" fill="url(#gbGold)" />
+                            <polygon points="36,46.8 46,50.8 46,60.8 36,56.8" fill="url(#gbGold)" />
+                            <polygon points="74,50.8 84,46.8 84,56.8 74,60.8" fill="url(#gbGoldDark)" />
+                            <path d="M58 37 C44 16, 22 22, 26 37 C29 45, 45 43, 58 37 Z" fill="url(#gbGold)" />
+                            <path d="M62 37 C76 16, 98 22, 94 37 C91 45, 75 43, 62 37 Z" fill="url(#gbGold)" />
+                            <rect x="52" y="29" width="16" height="14" rx="5" fill="url(#gbGold)" stroke="#FEF08A" strokeWidth="1" />
+                          </svg>
+                        </div>
+
+                        {/* Middle: You'll Get full face value */}
+                        <div className="shrink-0 pr-2.5 sm:pr-3 border-r border-amber-500/25 dark:border-white/15 min-w-[66px]">
+                          <span className="text-[9.5px] font-bold uppercase tracking-wider text-amber-800/80 dark:text-[#FDE68A]/90 block leading-tight whitespace-nowrap">
+                            You&apos;ll Get
+                          </span>
+                          <span className="text-[22px] sm:text-[26px] font-black text-slate-900 dark:text-white leading-[1.05] tracking-tight block mt-0.5 whitespace-nowrap">
+                            {activeFaceValueInr
+                              ? `₹${formatInrCompact(activeFaceValueInr)}`
                               : '—'}
-                        </span>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                          Voucher Value
-                        </span>
-                        <span className="text-sm sm:text-base font-black text-white font-mono mt-0.5 block">
-                          {customQuoting
-                            ? '—'
-                            : activePriceInr
-                              ? `₹${grp2(activePriceInr)}`
-                              : '—'}
-                        </span>
+                          </span>
+                          <span className="text-[8.5px] font-semibold text-slate-500 dark:text-slate-300/90 block leading-tight mt-0.5 whitespace-nowrap">
+                            Full Value
+                          </span>
+                        </div>
+
+                        {/* Right: Exact Payment Breakdown */}
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-center justify-between gap-1 text-[9.5px] sm:text-[10.5px]">
+                            <span className="text-slate-600 dark:text-slate-300 font-medium truncate">Voucher Value</span>
+                            <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums shrink-0 whitespace-nowrap">
+                              {activeFaceValueInr ? `₹${grp2(activeFaceValueInr)}` : '—'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-1 text-[9.5px] sm:text-[10.5px]">
+                            <span className="text-emerald-700 dark:text-[#4ADE80] font-bold truncate">
+                              Discount{activeDiscount.hasDiscount ? ` (${activeDiscount.percentText})` : ''}
+                            </span>
+                            <span className="font-mono font-extrabold text-emerald-700 dark:text-[#4ADE80] tabular-nums shrink-0 whitespace-nowrap">
+                              {activeDiscount.hasDiscount
+                                ? `-₹${grp2(activeDiscount.discountInr)}`
+                                : '₹0.00'}
+                            </span>
+                          </div>
+
+                          <div className="mt-1 px-2.5 py-1.5 rounded-xl bg-amber-500/15 dark:bg-gradient-to-r dark:from-[#2C2415] dark:to-[#3E2F12] border border-amber-500/40 dark:border-[#FBBF24]/50 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] flex items-center justify-between gap-1.5">
+                            <span className="text-[10.5px] sm:text-[11px] font-black text-slate-900 dark:text-white shrink-0 whitespace-nowrap">
+                              You Pay
+                            </span>
+                            <div className="text-right leading-none min-w-0">
+                              <span className="text-[15px] sm:text-[17px] font-black text-amber-700 dark:text-[#FFD233] font-mono tabular-nums block whitespace-nowrap">
+                                {customQuoting
+                                  ? '…'
+                                  : activePriceInr
+                                    ? `₹${grp2(activePriceInr)}`
+                                    : '—'}
+                              </span>
+                              {!customQuoting && activeUsdt && (
+                                <span className="text-[8px] font-mono font-semibold text-slate-600 dark:text-slate-300 tabular-nums block mt-0.5 whitespace-nowrap">
+                                  ≈ {dp2(activeUsdt)} USDT
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   )}
 
-                  <p className="text-[11px] text-slate-500 flex items-start gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                    <span>Once revealed, a gift card code cannot be returned or refunded.</span>
+                  <p className="text-[10.5px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 leading-tight">
+                    <ShieldCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span className="truncate">Once revealed, codes cannot be returned or refunded.</span>
                   </p>
 
                   <Button
                     onClick={handleBuyTap}
                     disabled={!canBuy || buy.isPending}
-                    className="w-full py-3.5 rounded-2xl font-black bg-gradient-to-r from-[#ffd166] via-[#f7a83b] to-[#f59e26] hover:opacity-95 text-slate-950 shadow-lg shadow-amber-500/25 text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full py-3.5 rounded-2xl font-black bg-gradient-to-r from-[#FFD23F] via-[#FFB31A] to-[#FF9500] hover:brightness-105 text-[#0B0F1A] shadow-[0_6px_22px_rgba(255,179,26,0.38)] hover:shadow-[0_8px_28px_rgba(255,179,26,0.5)] active:scale-[0.985] transition-all text-[13.5px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {buy.isPending ? (
                       <span>Processing…</span>
                     ) : (
                       <>
+                        <ShoppingCart className="w-4.5 h-4.5 stroke-[2.3]" />
                         <span>
                           {isCustomSelected && activeLabel
                             ? `Buy ${activeLabel}`
                             : `Buy ${selectedProduct.name}`}
                         </span>
-                        <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+                        <ArrowRight className="w-4.5 h-4.5 stroke-[2.6]" />
                       </>
                     )}
                   </Button>
+                  </div>
                 </div>
               )}
             </div>
