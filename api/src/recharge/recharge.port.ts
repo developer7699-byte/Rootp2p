@@ -57,49 +57,6 @@ export interface ProviderRecharge {
   costInr: string | null;
 }
 
-export type ConnectionType = 'PREPAID' | 'POSTPAID';
-
-export interface OperatorLookupResult {
-  number: string;
-  operatorCode: string;
-  operatorName: string;
-  circleCode: string | null;
-  circleName: string | null;
-  connectionType: ConnectionType;
-}
-
-export type PostpaidBillStatus = 'DUE' | 'NO_BILL_DUE';
-
-export interface PostpaidBillResult {
-  number: string;
-  operatorCode: string;
-  status: PostpaidBillStatus;
-  amountInr: string | null;
-  dueDate: string | null;
-  customerName: string | null;
-  billPeriod: string | null;
-}
-
-export interface RechargePlanItem {
-  id: string;
-  amountInr: string;
-  category: string;
-  validity: string | null;
-  data: string | null;
-  dailyData: string | null;
-  calls: string | null;
-  sms: string | null;
-  benefits: string[];
-  description: string | null;
-  popular?: boolean;
-}
-
-export interface RechargePlansResult {
-  operatorCode: string;
-  circleCode: string | null;
-  plans: RechargePlanItem[];
-}
-
 export interface RechargeProvider {
   /** Place a recharge. Throws `RechargeFault` for anything retryable. */
   place(req: PlaceRechargeRequest): Promise<ProviderRecharge>;
@@ -107,16 +64,6 @@ export interface RechargeProvider {
   read(externalOrderId: string): Promise<ProviderRecharge>;
   /** Our float with the vendor, in rupees. For the admin screen. */
   balanceInr(): Promise<string>;
-  /** Optional: detect operator, circle & Prepaid/Postpaid (MNP-safe). */
-  lookup?(number: string): Promise<OperatorLookupResult>;
-  /** Optional: fetch live postpaid bill for a detected postpaid number. */
-  fetchBill?(number: string, operatorCode: string): Promise<PostpaidBillResult>;
-  /** Optional: fetch live recharge plans for an operator & circle. */
-  plans?(
-    operatorCode: string,
-    circleCode: string | null,
-    connectionType: ConnectionType,
-  ): Promise<RechargePlansResult>;
 }
 
 /**

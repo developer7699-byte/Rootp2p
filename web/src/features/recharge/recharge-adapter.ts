@@ -153,72 +153,9 @@ export async function fetchMyRecharges(): Promise<RechargeOrder[]> {
   return api<RechargeOrder[]>('/recharge/orders')
 }
 
-export type ConnectionType = 'PREPAID' | 'POSTPAID'
 
-export type OperatorLookupResult = {
-  number: string
-  operatorCode: string
-  operatorName: string
-  circleCode: string | null
-  circleName: string | null
-  connectionType: ConnectionType
-}
 
-export type PostpaidBillResult = {
-  number: string
-  operatorCode: string
-  status: 'DUE' | 'NO_BILL_DUE'
-  amountInr: string | null
-  dueDate: string | null
-  customerName: string | null
-  billPeriod: string | null
-}
 
-export type RechargePlanItem = {
-  id: string
-  amountInr: string
-  category: string
-  validity: string | null
-  data: string | null
-  dailyData: string | null
-  calls: string | null
-  sms: string | null
-  benefits: string[]
-  description: string | null
-  popular?: boolean
-}
-
-export type RechargePlansResult = {
-  operatorCode: string
-  circleCode: string | null
-  plans: RechargePlanItem[]
-}
-
-export async function lookupMobileNumber(number: string): Promise<OperatorLookupResult> {
-  const query = new URLSearchParams({ number })
-  return api<OperatorLookupResult>(`/recharge/lookup?${query}`)
-}
-
-export async function fetchPostpaidBill(
-  number: string,
-  operatorCode: string,
-): Promise<PostpaidBillResult> {
-  const query = new URLSearchParams({ number, operatorCode })
-  return api<PostpaidBillResult>(`/recharge/bill?${query}`)
-}
-
-export async function fetchRechargePlans(params: {
-  operatorCode: string
-  circleCode?: string | null
-  connectionType?: ConnectionType
-}): Promise<RechargePlansResult> {
-  const query = new URLSearchParams({
-    operatorCode: params.operatorCode,
-    ...(params.circleCode ? { circleCode: params.circleCode } : {}),
-    ...(params.connectionType ? { connectionType: params.connectionType } : {}),
-  })
-  return api<RechargePlansResult>(`/recharge/plans?${query}`)
-}
 
 /** One recharge. Someone else's id answers 404, never 403 — the row carries a
  *  phone number, and a 403 would confirm the id exists. */
