@@ -4063,3 +4063,127 @@ answer('email-logo-20261221', {
   Q2: [0, ''],
   Q3: [0, 'https://app.rootp2p.com']
 });
+
+round({
+  id: 'utility-tiles-live-2026-12-22',
+  title: 'Turning the six DEMO utility tiles live — what A1Topup actually sells',
+  settled: [
+    'A1Topup publishes nine service categories: mobile prepaid (6 codes), DTH (5), postpaid (6), landline (3), electricity (~70 boards), gas (5), FASTag (14 banks), insurance (2) and a Google Play voucher. Re-confirmed 2026-12-22 against https://a1topup.com/api/recharge-api-integration, independently of our own transcription.',
+    'Broadband, water and credit-card bill payment appear nowhere in that list. Three of the six DEMO tiles — Broadband/Wi-Fi, Water Utility, Credit Card Bill — therefore have no provider behind them at all.',
+    'Only mobile prepaid and DTH are transcribed into api/src/recharge/operators.ts (11 codes, verified byte-for-byte 2026-12-17). Gas (MG, AG, GG, IG, HPCLGC), postpaid and landline codes are written down in docs/vendor/a1topup/OBSERVED-API.md but not in the table. Electricity (~70) and FASTag (14) are not transcribed anywhere.',
+    'The sandbox validates no operator code: operatorcode=ZZZ returns Success (OBSERVED-API.md:93). The operators.ts table is the only guard that exists against paying the wrong biller.',
+    'A1Topup’s recharge API has no bill fetch. Mobile and DTH were chosen precisely because the customer picks the amount; electricity, gas, FASTag and credit card are amounts the customer must already know. Bill fetch is a separate paid product (a1planapi.com, from ₹499/month, e-KYC required).',
+    'The /api endpoint takes value1 and value2 for biller-dependent fields — gas bill group, landline STD code. The current UtilityFlow mock collects neither.',
+    'PRD §3 keeps utilities out of v1, and the 2026-11-28 decision allows these screens only as client-side demo mock with no backend route, table or migration. Making any tile live crosses that line.'
+  ],
+  qs: [
+    {
+      id: 'Q1',
+      t: 'Three of the six tiles have no provider at all. What happens to Broadband, Water and Credit Card Bill?',
+      ctx: 'A1Topup does not sell them. Keeping a DEMO badge on a tile that can never go live with the current vendor is different from keeping one on a tile that is merely waiting its turn — the first is a promise we have no way to keep.',
+      o: [
+        'Remove the three tiles entirely; they advertise something we cannot sell',
+        'Keep them as DEMO indefinitely under the 2026-11-28 UI exception',
+        'Keep them and source a second provider (BBPS aggregator) for those categories'
+      ],
+      r: 0,
+      why: 'A tile a customer can tap is a claim. The other three at least have a vendor path; these do not, and leaving them implies a roadmap nobody has committed to. Option 3 is a real answer but it is a new vendor, new contract and new KYC — a decision in its own right, not a side effect of this one.'
+    },
+    {
+      id: 'Q2',
+      t: 'Of the three A1Topup does sell — Electricity, Piped Gas, FASTag — which go live, given none has a bill fetch?',
+      ctx: 'Each needs the customer to already know the amount owed, which is the exact property that kept them out of the mobile/DTH slice. Gas is the cheapest to build: five codes, already written down, and the tile’s named billers (MGL, IGL, Gujarat Gas) map onto MG, IG and GG. Electricity is ~70 untranscribed boards and FASTag 14 untranscribed banks, each one a hand-copied code with no catalogue endpoint to check it against and a vendor that accepts any string.',
+      o: [
+        'None of them until the ₹499/month plan API is bought, so a bill can be fetched rather than typed',
+        'Piped Gas only — five codes, already recorded, smallest surface',
+        'Gas and Electricity, transcribing the ~70 boards',
+        'All three'
+      ],
+      r: 0,
+      why: 'Asking a customer to type what they owe is how money reaches the right biller for the wrong amount, with no refund path — a recharge is irreversible the moment it leaves. The ₹499/month product removes that entire class of error for less than the commission on a handful of bills, and it is the same vendor family, so it is one KYC rather than two. If the answer is 1, the gas tile is the one to build first.'
+    },
+    {
+      id: 'Q3',
+      t: 'Making any utility tile live contradicts PRD §3. Does the PRD get amended, or is this an exception?',
+      ctx: 'CLAUDE.md states the scope boundary as a hard rule: utilities are not in v1, do not build them, do not leave routes or tables lying around. The 2026-11-28 decision carved out UI-only mock. Mobile and DTH already went live under the 2026-12-05 phase-2 decision, which amended the position for those two services specifically — not for utilities generally.',
+      o: [
+        'Amend the PRD with a phase-2 decision doc naming exactly which tiles go live, as 2026-12-05 did for mobile and DTH',
+        'Treat it as an exception and record it only in the decision log',
+        'Leave the PRD alone; these are recharges, not utilities, so §3 does not bite'
+      ],
+      r: 0,
+      why: 'The 2026-12-05 precedent is the right shape and it worked: a dated decision doc naming the services, so the next person reading §3 finds the amendment beside it. Option 3 is wordplay — an electricity bill is the thing §3 names.'
+    },
+    {
+      id: 'Q4',
+      t: 'Where does the operator code table for a new category come from?',
+      ctx: 'operators.ts is the only thing standing between a typo and money sent to the wrong board, because the vendor validates nothing. The 11 current codes were verified byte-for-byte against the vendor’s published page. Electricity would add ~70 rows, each a chance to mistype.',
+      o: [
+        'Transcribe from the vendor page, then verify byte-for-byte in a test that reads the published list',
+        'Transcribe by hand and review it once',
+        'Accept any code the customer’s biller dropdown supplies, without a table'
+      ],
+      r: 0,
+      why: 'The 2026-12-17 check caught nothing only because the table was small and already right; at 70 rows the odds change. Whatever is transcribed needs the same byte-for-byte guard the 11 codes got, or the table stops being a guard at all.'
+    }
+  ]
+});
+
+round({
+  id: 'r-2026-12-22-rooter-branches',
+  title: 'Which rooter branch we build on, and what moves across',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'Which branch is the working branch from here?',
+      ctx:
+        'Facts from git: feat/rooter (tip 26bfcf0, 22 Dec 08:38) already contains every commit that is on fix/rooter — the merge base between them IS fix/rooter’s tip (502dde4, 21 Dec 01:44), plus 18 more commits, including the merge of origin/feat/recharge_UI. Nothing exists on fix/rooter that is missing from feat/rooter. Also checked after a fresh fetch: origin/fix/rooter is still 502dde4 and origin/feat/UI_Enhacement is 502dde4 too, so nothing you pushed to the older branch is missing either. The catch: feat/rooter has never been pushed — it exists only on this machine, with no upstream.',
+      o: [
+        'Work on feat/rooter from now on, and push it to origin so it is backed up',
+        'Work on feat/rooter but leave it local for now (do not push)',
+        'Keep working on fix/rooter and merge feat/rooter into it instead',
+      ],
+      r: 0,
+      why:
+        'feat/rooter is strictly ahead of fix/rooter, so moving to it loses nothing and gains the 18 commits (recharge UI, gift cards, rooter submit-queue docs). Option 2 leaves a day of work living on one laptop only. Option 3 ends with the same tree but a backwards-looking branch name, and fix/rooter is the branch you already pushed, so merging into it muddles the two again.',
+    },
+    {
+      id: 'Q2',
+      t: 'The uncommitted operator brand chip: carry it over, or drop it?',
+      ctx:
+        'Your working tree has uncommitted work that exists on NO branch: a new web/src/features/recharge/OperatorBrandMark.tsx (+ its test), wired into RechargePage and RechargeHistoryPage. But feat/rooter already solved the same thing its own way: operatorBadge(name) at RechargePage.tsx:78, matched on the operator NAME string, used only in the picker. OperatorBrandMark is keyed on the operator CODE (the vendor’s stable vocabulary) and is shared by the picker, the history rows and the receipt. RechargeHistoryPage is byte-identical on both branches so that half moves cleanly either way; only the picker chip collides.',
+      o: [
+        'Carry OperatorBrandMark over and retire operatorBadge — one code-keyed chip everywhere',
+        'Keep feat/rooter’s operatorBadge in the picker; use OperatorBrandMark only in history + receipt',
+        'Drop the uncommitted brand-mark work and keep feat/rooter exactly as it is',
+      ],
+      r: 0,
+      why:
+        'Name matching breaks the moment a display name is reworded (and "Vi" vs Vodafone/Idea needs two colours off two codes, which a name test cannot give you). The code-keyed component is the correct owner, and it is already used in three places. Option 2 leaves two brand tables disagreeing about Jio’s colour (#0A2885 vs #E40000). Option 3 throws away work that is not committed anywhere — it would be gone for good.',
+    },
+    {
+      id: 'Q3',
+      t: 'prod-v1 has a gift-card commit that is on no rooter branch. Want it?',
+      ctx:
+        '82cd896 "fix(gift-cards): copy button on each voucher field" (+49/-31 in GiftCardsPage.tsx) sits on your local fix/prod-v1-voucher-copy, one commit ahead of origin/prod-v1, and is not in feat/rooter. prod-v1 is a separate production line, and feat/rooter’s GiftCardsPage has since moved 363 lines away from fix/rooter’s, so this is a cherry-pick that may want hand-merging.',
+      o: [
+        'Leave it on prod-v1 for now — deal with it when that line merges',
+        'Cherry-pick it onto feat/rooter now and resolve whatever conflicts come up',
+      ],
+      r: 0,
+      why:
+        'It is a different release line, it is not lost (it is committed), and picking it now means hand-resolving against a heavily rewritten GiftCardsPage for a button you can port in one minute later if the rewrite did not already cover it.',
+    },
+  ],
+});
+
+answer('r-2026-12-22-rooter-branches', {
+  Q1: [0, 'add the rechage ui all changes as well'],
+  Q2: [0, ''],
+  Q3: [0, ''],
+});
+
+answer('utility-tiles-live-2026-12-22', {
+  Q1: [0, 'Removed 2026-12-22. Broadband/Wi-Fi, Water Utility and Credit Card Bill are gone from the utilities hub, the bill-payment modal, the promo carousel and the marketing FAQ copy that promised them. A1Topup publishes no biller for any of the three, so the tiles were advertising something we have no way to sell.']
+});
