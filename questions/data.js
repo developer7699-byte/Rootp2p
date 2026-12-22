@@ -4187,3 +4187,39 @@ answer('r-2026-12-22-rooter-branches', {
 answer('utility-tiles-live-2026-12-22', {
   Q1: [0, 'Removed 2026-12-22. Broadband/Wi-Fi, Water Utility and Credit Card Bill are gone from the utilities hub, the bill-payment modal, the promo carousel and the marketing FAQ copy that promised them. A1Topup publishes no biller for any of the three, so the tiles were advertising something we have no way to sell.']
 });
+
+round({
+  id: 'r-2026-12-22-rooter-aftermath',
+  title: 'Two things found while moving onto feat/rooter',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'feat/rooter has 33 failing tests that were already there. Fix now?',
+      ctx:
+        'I proved these are not mine: I stashed my edits, ran the same 7 files on untouched feat/rooter, and got the identical 33 failures (same test names, diffed to be sure). GiftCardsPage.test.tsx cannot find the text "Five Hundred" (10 tests), and RechargePage.test.tsx + recharge-route.test.tsx fail on things like a button named "BSNL Top-up". The pages on this branch were rewritten and their tests were not moved with them. tsc --noEmit is clean, and my own work added 13 passing tests.',
+      o: [
+        'Fix the 33 failures now, before any new feature work on this branch',
+        'Leave them; tell me what each one is first, then I decide',
+        'Leave them for now — they are known, carry on with features',
+      ],
+      r: 0,
+      why:
+        'A branch you just made the trunk of your work, with 33 red tests, cannot tell you whether the next change broke something. Most look like tests lagging a UI rewrite rather than real product bugs, so this is probably a short job — but until it is done every later test run is noise.',
+    },
+    {
+      id: 'Q2',
+      t: 'Eight files changed in your working folder that are not mine. Yours?',
+      ctx:
+        'While I was working, these picked up edits I did not make: CustomerDashboard.tsx, UtilitiesHubPage.tsx, BillPaymentModal.tsx, FullServicesMenu.tsx, PromoBannerCard.tsx, QuickUtilitiesSection.tsx, LandingPage.tsx and Pages.tsx. They read as one deliberate copy pass — dropping broadband and water from the utilities wording and putting DTH in its place. I left every one of them untouched and uncommitted. My three commits contain only my own files.',
+      o: [
+        'Mine — leave them alone, I will commit them myself',
+        'Mine — commit them for me on feat/rooter as a copy/scope change',
+        'Not mine, I did not make those — investigate where they came from',
+      ],
+      r: 0,
+      why:
+        'They are coherent product-copy decisions about what v1 actually sells, which is your call and not a change I should sign. If option 3 is the answer, say so quickly — something else writing into this folder while I work would need sorting out before anything else.',
+    },
+  ],
+});
