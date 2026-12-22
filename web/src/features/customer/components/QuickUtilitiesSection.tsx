@@ -13,7 +13,7 @@ import { brandAsset } from '@/features/store/brand-assets'
 import { dp2, grp2 } from '../wallet-adapter'
 
 interface QuickUtilitiesSectionProps {
-  onOpenBills: (cat: 'gaming' | 'recharge' | 'electricity' | 'dth' | 'broadband') => void
+  onOpenBills: (cat: 'gaming' | 'recharge' | 'electricity' | 'dth') => void
   onOpenGifts?: () => void
 }
 

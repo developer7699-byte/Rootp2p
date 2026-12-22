@@ -147,15 +147,6 @@ const BANNER_SLIDES: BannerSlide[] = [
         accent: 'text-sky-200',
         tilt: 'rotate-2 -translate-y-0.5',
       },
-      {
-        id: 'fiber',
-        title: 'Fiber',
-        sub: 'Broadband',
-        bg: 'from-indigo-500/90 via-violet-700/85 to-slate-950/95',
-        border: 'border-indigo-300/60',
-        accent: 'text-indigo-200',
-        tilt: 'rotate-6 translate-y-1',
-      },
     ],
   },
   {

@@ -320,7 +320,7 @@ export function CustomerDashboard() {
           {/* 3. Promotional Banner (Replacing Telegram bot with Mobile Recharge, Bill Payments & Gift Cards) */}
           <PromoBannerCard onOpenAction={handleBannerAction} />
 
-          {/* 4. Instant Bill Pay & Recharge (Mobile, Electricity, DTH, Broadband) + Top Gift Cards */}
+          {/* 4. Instant Bill Pay & Recharge (Mobile, DTH, Electricity) + Top Gift Cards */}
           <QuickUtilitiesSection
             onOpenBills={(cat) => openBillsDestination(cat)}
             onOpenGifts={() => navigate('/customer/gift-cards')}

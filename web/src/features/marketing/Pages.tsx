@@ -150,7 +150,7 @@ export function FeaturesPage() {
       iconBg: 'bg-violet-500/15 text-violet-600 dark:text-violet-400 border-violet-500/25',
       cardBg: 'bg-violet-500/[0.04] dark:bg-violet-950/20 border-violet-500/20 hover:border-violet-500/40 shadow-xs',
       Icon: Smartphone,
-      desc: 'Pay electricity, water, gas, broadband bills, and execute instant prepaid mobile recharges directly using your USDT wallet balance.',
+      desc: 'Pay electricity and gas bills, and execute instant prepaid mobile and DTH recharges, directly using your USDT wallet balance.',
     },
   ]
 
@@ -578,8 +578,8 @@ const helpFaqs = [
     category: 'Lifestyle & Utility',
     type: 'YES',
     q: 'Can I recharge mobile or pay utility bills with USDT?',
-    shortAnswer: 'YES — Mobile recharge, electricity, water & gas bills supported.',
-    a: 'YES. You can pay electricity, water, gas, broadband bills, and perform instant mobile recharges directly using your USDT wallet balance.',
+    shortAnswer: 'YES — Mobile recharge, DTH, electricity and gas bills supported.',
+    a: 'YES. You can pay electricity and gas bills, and perform instant mobile and DTH recharges, directly using your USDT wallet balance.',
   },
   {
     id: '09',

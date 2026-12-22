@@ -40,7 +40,7 @@ import { useNotifications } from '@/lib/notifications'
 
 interface FullServicesMenuProps {
   onOpenDeposit?: () => void
-  onOpenBills?: (cat?: 'recharge' | 'electricity' | 'dth' | 'broadband' | 'gas' | 'water' | 'fastag') => void
+  onOpenBills?: (cat?: 'recharge' | 'electricity' | 'dth' | 'gas' | 'fastag') => void
   onOpenGifts?: () => void
   onOpenVirtualCard?: () => void
   onOpenCardlessCash?: () => void

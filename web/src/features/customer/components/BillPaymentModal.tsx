@@ -4,14 +4,11 @@ import {
   Smartphone,
   Zap,
   Tv,
-  Globe,
-  Droplet,
   Flame,
   Car,
   Gamepad2,
   CheckCircle2,
   ArrowRight,
-  CreditCard,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DemoBadge } from '@/components/ui/DemoBadge'
@@ -21,10 +18,10 @@ import { cn } from '@/lib/utils'
 interface BillPaymentModalProps {
   isOpen: boolean
   onClose: () => void
-  /** 'creditcard' has no tab of its own in this demo modal — it opens with
-   *  none preselected, which is more honest than the old behaviour of
-   *  labelling a credit card bill as a mobile recharge. */
-  initialCategory?: 'gaming' | 'recharge' | 'electricity' | 'dth' | 'broadband' | 'gas' | 'water' | 'fastag' | 'creditcard'
+  /** Only the categories A1Topup actually sells. Broadband, water and credit
+   *  card bills were removed on 2026-12-22: the vendor publishes no biller for
+   *  any of them, so a tab offering one promised something we cannot deliver. */
+  initialCategory?: 'gaming' | 'recharge' | 'electricity' | 'dth' | 'gas' | 'fastag'
   onPaymentSuccess?: (amountInr: number, usdtAmount: number) => void
 }
 
@@ -43,11 +40,8 @@ export function BillPaymentModal({
 
   const categories = [
     { id: 'electricity', label: 'Electricity', icon: Zap },
-    { id: 'broadband', label: 'Broadband', icon: Globe },
     { id: 'gas', label: 'Piped Gas', icon: Flame },
-    { id: 'water', label: 'Water Bill', icon: Droplet },
     { id: 'fastag', label: 'FASTag', icon: Car },
-    { id: 'creditcard', label: 'Credit Card', icon: CreditCard },
     { id: 'gaming', label: 'Game Topup', icon: Gamepad2 },
     { id: 'recharge', label: 'Mobile', icon: Smartphone },
     { id: 'dth', label: 'DTH TV', icon: Tv },
@@ -64,11 +58,8 @@ export function BillPaymentModal({
     recharge: ['Jio', 'Airtel', 'Vi (Vodafone Idea)', 'BSNL'],
     electricity: ['BESCOM (Karnataka)', 'Adani Electricity (Mumbai)', 'Tata Power (Delhi)', 'PSPCL (Punjab)'],
     dth: ['Tata Play (Sky)', 'Airtel Digital TV', 'Dish TV', 'Sun Direct'],
-    broadband: ['JioFiber', 'Airtel Xstream', 'ACT Fibernet', 'Hathway'],
     gas: ['Mahanagar Gas (MGL)', 'Indraprastha Gas (IGL)', 'Gujarat Gas', 'Adani Total Gas'],
-    water: ['Delhi Jal Board', 'Bangalore BWSSB', 'MCGM Mumbai', 'Hyderabad HMWSSB'],
     fastag: ['Paytm Payments Bank', 'ICICI Bank FASTag', 'SBI FASTag', 'HDFC Bank FASTag'],
-    creditcard: ['HDFC Bank Card', 'SBI Card', 'ICICI Bank Card', 'Axis Bank Card'],
   }
 
   useEffect(() => {

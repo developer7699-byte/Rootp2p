@@ -4,15 +4,12 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowRight,
   Car,
-  CreditCard,
-  Droplets,
   Flame,
   Receipt,
   Search,
   ShieldCheck,
   Smartphone,
   Tv,
-  Wifi,
   X,
   Zap,
 } from 'lucide-react'
@@ -27,11 +24,8 @@ type UtilityServiceId =
   | 'recharge'
   | 'dth'
   | 'electricity'
-  | 'broadband'
   | 'gas'
-  | 'water'
   | 'fastag'
-  | 'creditcard'
 
 type ServiceGroup = 'Live Recharges' | 'Home Bills' | 'Travel & Finance'
 
@@ -84,16 +78,6 @@ const UTILITY_SERVICES: UtilityServiceCard[] = [
     icon: Zap,
   },
   {
-    id: 'broadband',
-    label: 'Broadband / Wi-Fi',
-    operators: 'JioFiber, Airtel Xstream, ACT',
-    group: 'Home Bills',
-    tint: '#10b981',
-    iconBg: 'bg-emerald-500/15 dark:bg-emerald-500/20',
-    iconColor: 'text-emerald-600 dark:text-emerald-300',
-    icon: Wifi,
-  },
-  {
     id: 'gas',
     label: 'Piped Gas (PNG)',
     operators: 'MGL, IGL, Gujarat Gas',
@@ -104,16 +88,6 @@ const UTILITY_SERVICES: UtilityServiceCard[] = [
     icon: Flame,
   },
   {
-    id: 'water',
-    label: 'Water Utility',
-    operators: 'DJB, BWSSB, MCGM Mumbai',
-    group: 'Home Bills',
-    tint: '#06b6d4',
-    iconBg: 'bg-cyan-500/15 dark:bg-cyan-500/20',
-    iconColor: 'text-cyan-600 dark:text-cyan-300',
-    icon: Droplets,
-  },
-  {
     id: 'fastag',
     label: 'FASTag Toll',
     operators: 'ICICI, SBI, HDFC, Paytm',
@@ -122,16 +96,6 @@ const UTILITY_SERVICES: UtilityServiceCard[] = [
     iconBg: 'bg-teal-500/15 dark:bg-teal-500/20',
     iconColor: 'text-teal-600 dark:text-teal-300',
     icon: Car,
-  },
-  {
-    id: 'creditcard',
-    label: 'Credit Card Bill',
-    operators: 'HDFC, SBI, ICICI, Axis Bank',
-    group: 'Travel & Finance',
-    tint: '#6366f1',
-    iconBg: 'bg-indigo-500/15 dark:bg-indigo-500/20',
-    iconColor: 'text-indigo-600 dark:text-indigo-300',
-    icon: CreditCard,
   },
 ]
 
@@ -561,7 +525,7 @@ export function UtilitiesHub() {
         )}
       </div>
 
-      {/* Out-of-v1 Bill Preview Modal (for Electricity, Broadband, Gas, Water, FASTag, Credit Card) */}
+      {/* Out-of-v1 Bill Preview Modal (for Electricity, Gas and FASTag) */}
       <BillPaymentModal
         isOpen={isModalOpen}
         onClose={closeModal}
