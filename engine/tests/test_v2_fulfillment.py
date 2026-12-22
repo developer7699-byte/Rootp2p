@@ -1,3 +1,4 @@
+import json
 import asyncio
 from dataclasses import replace
 from pathlib import Path
@@ -1338,6 +1339,79 @@ def test_a_resumed_order_is_committed_before_it_is_queued(tmp_path: Path):
             assert rt.order_engine.qsize() == 1
         finally:
             rt.order_engine._enqueue_order_id = original
+            await rt.db.close()
+
+    asyncio.run(_run())
+
+
+async def _give_account_session(rt: RuntimeServices, acc_id: int, auth_token: str, bal: float):
+    """Writes a session whose auth cookie identifies a specific Rooter login."""
+    path = Path(await rt.account_manager.get_session_path(acc_id))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "cookies": [
+                    {"name": "accessToken", "value": auth_token, "domain": ".rooter.gg"},
+                    {"name": "theme", "value": f"slot-{acc_id}", "domain": ".rooter.gg"},
+                ],
+                "origins": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    await rt.account_manager.backup_session_to_db(
+        account_id=acc_id, wallet_balance=bal, is_healthy=True, health_note="Healthy test session"
+    )
+
+
+def test_one_rooter_login_in_several_slots_is_used_by_one_order_at_a_time(tmp_path: Path):
+    """
+    The same Rooter cookie had been imported into accounts #1-#3, so the pool looked
+    like three independent accounts and the dispatcher ran three checkouts at once.
+    Rooter saw ONE user buying the same card three times concurrently, reset one of
+    the checkouts back to the product page, and that order died as an ambiguous
+    MANUAL_REVIEW. Slots proven to be the same login must not run in parallel.
+    """
+
+    async def _run():
+        cfg = _make_test_config(tmp_path)
+        rt = RuntimeServices(cfg)
+        notifier = FakeNotifier()
+        rt.notifier = notifier
+        await rt.db.init()
+        try:
+            # #1 and #2 are the SAME Rooter login; #3 is genuinely separate.
+            await _give_account_session(rt, 1, "TOKEN_SHARED_ABC", 500.0)
+            await _give_account_session(rt, 2, "TOKEN_SHARED_ABC", 500.0)
+            await _give_account_session(rt, 3, "TOKEN_REAL_SECOND", 500.0)
+
+            acc_a, code_a = await rt.account_manager.allocate_account_for_order(
+                order_id="ORD_DUP_1", required_amount=100.0, alert_callback=notifier.send_alert
+            )
+            assert code_a == "OK"
+
+            # 1. The second order must NOT land on the duplicate of a busy login.
+            acc_b, code_b = await rt.account_manager.allocate_account_for_order(
+                order_id="ORD_DUP_2", required_amount=100.0, alert_callback=notifier.send_alert
+            )
+            assert code_b == "OK"
+            assert acc_b.id != acc_a.id
+            assert {acc_a.id, acc_b.id} != {1, 2}, (
+                "both orders went to the same Rooter login -- Rooter will reset one"
+            )
+
+            # 2. A third concurrent order has no distinct login left, so it waits.
+            acc_c, code_c = await rt.account_manager.allocate_account_for_order(
+                order_id="ORD_DUP_3", required_amount=100.0, alert_callback=notifier.send_alert
+            )
+            assert acc_c is None
+            assert code_c == "ALL_ACCOUNTS_BUSY", f"got {code_c}"
+
+            # 3. Nothing was paused -- the pool is healthy, just smaller than it looks.
+            paused, _ = await rt.account_manager.is_purchases_paused()
+            assert paused is False
+        finally:
             await rt.db.close()
 
     asyncio.run(_run())

@@ -1,5 +1,7 @@
 import asyncio
+import hashlib
 import inspect
+import json
 import logging
 import time
 from collections import deque
@@ -22,6 +24,40 @@ from monitor_bot.core.security import SecretCipher
 from monitor_bot.rooter_client import check_account_session, import_cookie_detailed
 
 logger = logging.getLogger(__name__)
+
+
+# Cookie names that actually identify who is logged in. Anything else (theme,
+# consent, analytics) differs between slots holding the very same login.
+_AUTH_COOKIE_HINTS = ("token", "auth", "session", "jwt", "uid")
+
+
+def session_login_fingerprint(session_path: str) -> Optional[str]:
+    """
+    Fingerprints the Rooter login a session file belongs to, or None when the file
+    carries no recognisable auth cookie.
+
+    Returning None matters: two accounts are only ever treated as the same login on
+    positive evidence. Without it we would collapse unrelated accounts and silently
+    shrink the pool.
+    """
+    try:
+        raw = Path(session_path).read_bytes()
+    except OSError:
+        return None
+    try:
+        cookies = json.loads(raw).get("cookies") or []
+    except (ValueError, AttributeError):
+        return None
+    auth = sorted(
+        (str(c.get("name", "")), str(c.get("value", "")))
+        for c in cookies
+        if isinstance(c, dict)
+        and any(h in str(c.get("name", "")).lower() for h in _AUTH_COOKIE_HINTS)
+        and c.get("value")
+    )
+    if not auth:
+        return None
+    return hashlib.sha256(json.dumps(auth).encode("utf-8")).hexdigest()
 
 
 async def _dispatch_alert(
@@ -74,6 +110,7 @@ class AccountManager:
         self._last_reserve_alert_ts: float = -9999.0
         self._last_pause_alert_ts: float = -9999.0
         self._last_oversized_alert_ts: dict[str, float] = {}
+        self._last_duplicate_logins: list[list[int]] = []
 
         # Fair distribution & pacing state (in-memory, zero DB migration needed)
         self._assign_history: dict[int, deque[float]] = {}
@@ -447,6 +484,40 @@ class AccountManager:
                     check_bal = a.balance if a.is_busy else a.available_balance
                     return _is_base_healthy(a) and (a.id not in excluded) and (check_bal >= amount)
 
+                # One Rooter login imported into several slots is still ONE login.
+                # Rooter resets a checkout when the same user buys the same item
+                # concurrently, which surfaces as an ambiguous MANUAL_REVIEW, so a
+                # login already working an order is off limits for every slot.
+                logins: dict[int, Optional[str]] = {
+                    a.id: session_login_fingerprint(a.session_path) for a in accounts
+                }
+                busy_logins = {
+                    logins[a.id]
+                    for a in accounts
+                    if a.is_busy and logins.get(a.id) is not None
+                }
+
+                shared = {}
+                for a in accounts:
+                    fp = logins.get(a.id)
+                    if fp is not None:
+                        shared.setdefault(fp, []).append(a.id)
+                dupes = [ids for ids in shared.values() if len(ids) > 1]
+                if dupes and dupes != self._last_duplicate_logins:
+                    self._last_duplicate_logins = dupes
+                    logger.warning(
+                        "Accounts %s share one Rooter login; they cannot buy in "
+                        "parallel. Effective pool size is %d, not %d. Import distinct "
+                        "Rooter accounts to regain concurrency.",
+                        " and ".join("/".join(f"#{i}" for i in ids) for ids in dupes),
+                        len(shared),
+                        len([a for a in accounts if logins.get(a.id) is not None]),
+                    )
+
+                def _login_is_free(a: Account) -> bool:
+                    fp = logins.get(a.id)
+                    return fp is None or fp not in busy_logins
+
                 def _is_ready_now(a: Account) -> bool:
                     return (
                         _is_base_healthy(a)
@@ -454,6 +525,7 @@ class AccountManager:
                         and (not a.is_busy)
                         and (not a.is_in_cooldown)
                         and (not self._is_in_rest_gap(a.id, now_mono))
+                        and _login_is_free(a)
                         and (a.available_balance >= amount)
                     )
 
@@ -479,7 +551,12 @@ class AccountManager:
 
                 primary_waiting_temp = any(
                     _is_funded_when_idle(a)
-                    and (a.is_busy or a.is_in_cooldown or self._is_in_rest_gap(a.id, now_mono))
+                    and (
+                        a.is_busy
+                        or a.is_in_cooldown
+                        or self._is_in_rest_gap(a.id, now_mono)
+                        or not _login_is_free(a)
+                    )
                     for a in primary_accounts
                 )
                 primary_has_any_funded_healthy = any(
@@ -493,6 +570,7 @@ class AccountManager:
                         reserve_account.is_busy
                         or reserve_account.is_in_cooldown
                         or self._is_in_rest_gap(reserve_account.id, now_mono)
+                        or not _login_is_free(reserve_account)
                     )
 
                     if (
