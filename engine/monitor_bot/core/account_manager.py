@@ -481,21 +481,28 @@ class AccountManager:
                     # up -- its reservation is money it is about to spend, not money
                     # that has gone missing. Using available_balance here is what used
                     # to pause the whole queue during an ordinary burst.
-                    check_bal = a.balance if a.is_busy else a.available_balance
+                    check_bal = a.balance if a.is_busy else _effective_available(a)
                     return _is_base_healthy(a) and (a.id not in excluded) and (check_bal >= amount)
 
-                # One Rooter login imported into several slots is still ONE login.
-                # Rooter resets a checkout when the same user buys the same item
-                # concurrently, which surfaces as an ambiguous MANUAL_REVIEW, so a
-                # login already working an order is off limits for every slot.
                 logins: dict[int, Optional[str]] = {
                     a.id: session_login_fingerprint(a.session_path) for a in accounts
                 }
-                busy_logins = {
-                    logins[a.id]
-                    for a in accounts
-                    if a.is_busy and logins.get(a.id) is not None
-                }
+                # Slots holding one login also hold ONE wallet, so reservations
+                # against it must be pooled -- otherwise three slots each believe
+                # they have the full balance and commit the same money three times.
+                login_reserved: dict[str, float] = {}
+                for a in accounts:
+                    fp = logins.get(a.id)
+                    if fp is not None:
+                        login_reserved[fp] = login_reserved.get(fp, 0.0) + float(
+                            a.reserved_balance or 0.0
+                        )
+
+                def _effective_available(a: Account) -> float:
+                    fp = logins.get(a.id)
+                    if fp is None:
+                        return a.available_balance
+                    return round(float(a.balance or 0.0) - login_reserved.get(fp, 0.0), 2)
 
                 shared = {}
                 for a in accounts:
@@ -506,17 +513,13 @@ class AccountManager:
                 if dupes and dupes != self._last_duplicate_logins:
                     self._last_duplicate_logins = dupes
                     logger.warning(
-                        "Accounts %s share one Rooter login; they cannot buy in "
-                        "parallel. Effective pool size is %d, not %d. Import distinct "
-                        "Rooter accounts to regain concurrency.",
+                        "Accounts %s share one Rooter login and therefore one wallet; "
+                        "their balances are pooled. Real pool size is %d, not %d. "
+                        "Import distinct Rooter accounts for real capacity.",
                         " and ".join("/".join(f"#{i}" for i in ids) for ids in dupes),
                         len(shared),
                         len([a for a in accounts if logins.get(a.id) is not None]),
                     )
-
-                def _login_is_free(a: Account) -> bool:
-                    fp = logins.get(a.id)
-                    return fp is None or fp not in busy_logins
 
                 def _is_ready_now(a: Account) -> bool:
                     return (
@@ -525,8 +528,7 @@ class AccountManager:
                         and (not a.is_busy)
                         and (not a.is_in_cooldown)
                         and (not self._is_in_rest_gap(a.id, now_mono))
-                        and _login_is_free(a)
-                        and (a.available_balance >= amount)
+                        and (_effective_available(a) >= amount)
                     )
 
                 for acc in primary_accounts:
@@ -555,7 +557,6 @@ class AccountManager:
                         a.is_busy
                         or a.is_in_cooldown
                         or self._is_in_rest_gap(a.id, now_mono)
-                        or not _login_is_free(a)
                     )
                     for a in primary_accounts
                 )
@@ -570,7 +571,6 @@ class AccountManager:
                         reserve_account.is_busy
                         or reserve_account.is_in_cooldown
                         or self._is_in_rest_gap(reserve_account.id, now_mono)
-                        or not _login_is_free(reserve_account)
                     )
 
                     if (

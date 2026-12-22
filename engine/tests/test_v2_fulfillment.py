@@ -1365,13 +1365,12 @@ async def _give_account_session(rt: RuntimeServices, acc_id: int, auth_token: st
     )
 
 
-def test_one_rooter_login_in_several_slots_is_used_by_one_order_at_a_time(tmp_path: Path):
+def test_slots_sharing_one_rooter_login_also_share_its_money(tmp_path: Path):
     """
-    The same Rooter cookie had been imported into accounts #1-#3, so the pool looked
-    like three independent accounts and the dispatcher ran three checkouts at once.
-    Rooter saw ONE user buying the same card three times concurrently, reset one of
-    the checkouts back to the product page, and that order died as an ambiguous
-    MANUAL_REVIEW. Slots proven to be the same login must not run in parallel.
+    The same Rooter cookie sits in accounts #1-#3, so the pool reports three times
+    one real wallet. They may buy in parallel -- Rooter allows that, and serialising
+    them cost throughput without preventing anything -- but the balance behind them
+    is a single pot and must not be committed twice.
     """
 
     async def _run():
@@ -1381,36 +1380,125 @@ def test_one_rooter_login_in_several_slots_is_used_by_one_order_at_a_time(tmp_pa
         rt.notifier = notifier
         await rt.db.init()
         try:
-            # #1 and #2 are the SAME Rooter login; #3 is genuinely separate.
+            # #1 and #2 are one login holding ONE 500 wallet; #3 is a separate login.
             await _give_account_session(rt, 1, "TOKEN_SHARED_ABC", 500.0)
             await _give_account_session(rt, 2, "TOKEN_SHARED_ABC", 500.0)
             await _give_account_session(rt, 3, "TOKEN_REAL_SECOND", 500.0)
 
+            # 1. Duplicate slots still run in parallel.
             acc_a, code_a = await rt.account_manager.allocate_account_for_order(
-                order_id="ORD_DUP_1", required_amount=100.0, alert_callback=notifier.send_alert
+                order_id="ORD_SHARE_1", required_amount=300.0, alert_callback=notifier.send_alert
             )
-            assert code_a == "OK"
+            assert code_a == "OK" and acc_a.id in (1, 2)
 
-            # 1. The second order must NOT land on the duplicate of a busy login.
+            # 2. The shared wallet has 200 left, so a second 300 cannot be committed
+            #    to the other slot of the SAME login.
             acc_b, code_b = await rt.account_manager.allocate_account_for_order(
-                order_id="ORD_DUP_2", required_amount=100.0, alert_callback=notifier.send_alert
+                order_id="ORD_SHARE_2", required_amount=300.0, alert_callback=notifier.send_alert
             )
-            assert code_b == "OK"
-            assert acc_b.id != acc_a.id
-            assert {acc_a.id, acc_b.id} != {1, 2}, (
-                "both orders went to the same Rooter login -- Rooter will reset one"
+            assert acc_b is None or acc_b.id == 3, (
+                f"spent the same wallet twice: got acc #{acc_b.id if acc_b else None}"
             )
 
-            # 2. A third concurrent order has no distinct login left, so it waits.
+            # 3. What the shared wallet really can afford still goes through, in
+            #    parallel with the first order.
             acc_c, code_c = await rt.account_manager.allocate_account_for_order(
-                order_id="ORD_DUP_3", required_amount=100.0, alert_callback=notifier.send_alert
+                order_id="ORD_SHARE_3", required_amount=150.0, alert_callback=notifier.send_alert
             )
-            assert acc_c is None
-            assert code_c == "ALL_ACCOUNTS_BUSY", f"got {code_c}"
+            assert code_c == "OK", f"got {code_c}"
+            assert acc_c.id in (1, 2, 3)
 
-            # 3. Nothing was paused -- the pool is healthy, just smaller than it looks.
             paused, _ = await rt.account_manager.is_purchases_paused()
             assert paused is False
+        finally:
+            await rt.db.close()
+
+    asyncio.run(_run())
+
+
+def test_an_unchanged_wallet_proves_no_charge(tmp_path: Path):
+    """
+    Rooter silently resets a blocked checkout back to the product page: no code, no
+    order id, no error text. The one hard fact available is the wallet -- if the
+    header balance never moved, no money left, and the order is a clean failure
+    rather than something a human must inspect.
+    """
+    before = 135.0
+
+    # 1. Header says the balance never moved -> provably nothing was charged.
+    assert rooter_client._no_charge_proven(
+        before, {"wallet_balance": 135.0, "balance_source": "header"}
+    ) is True
+
+    # 2. Balance moved by the order amount -> money left, never claim otherwise.
+    assert rooter_client._no_charge_proven(
+        before, {"wallet_balance": 125.05, "balance_source": "header"}
+    ) is False
+
+    # 3. Anything less trustworthy than the header pill proves nothing.
+    assert rooter_client._no_charge_proven(
+        before, {"wallet_balance": 135.0, "balance_source": "labeled"}
+    ) is False
+
+    # 4. Missing readings prove nothing either -- stay conservative.
+    assert rooter_client._no_charge_proven(
+        before, {"wallet_balance": None, "balance_source": "header"}
+    ) is False
+    assert rooter_client._no_charge_proven(
+        None, {"wallet_balance": 135.0, "balance_source": "header"}
+    ) is False
+
+
+def test_a_provably_uncharged_checkout_fails_over_instead_of_waiting_for_a_human(
+    tmp_path: Path,
+):
+    """
+    "Never retry after the Pay click" exists because we normally cannot tell whether
+    money moved. When the wallet proves it did not, that doubt is gone -- the order
+    is safe to place again, and on a different login it will usually succeed.
+    """
+
+    async def _run():
+        cfg = replace(
+            _make_test_config(tmp_path, dry_run=False),
+            account_min_gap_seconds=0.0,
+            checkout_start_stagger_seconds=0.0,
+        )
+        rt = RuntimeServices(cfg)
+        rt.notifier = FakeNotifier()
+        rt.order_engine.notifier = rt.notifier
+        await rt.db.init()
+        await _setup_funded_accounts(rt, {1: 1000.0, 2: 1000.0})
+
+        blocked = {
+            "success": False,
+            "status": "FAILED",
+            "payment_attempted": True,
+            "charge_verified_absent": True,
+            "error_code": "CHECKOUT_DID_NOT_SUBMIT",
+            "error": "Checkout reset to the product page; wallet unchanged.",
+        }
+        # Still ambiguous -> must NOT be retried, no matter how tempting.
+        ambiguous = {
+            "success": False,
+            "status": "MANUAL_REVIEW",
+            "needs_manual_review": True,
+            "payment_attempted": True,
+            "error_code": "MANUAL_REVIEW_REQUIRED",
+            "error": "Confirmation ambiguous.",
+        }
+
+        try:
+            # 1. Proven-uncharged is safe to place again.
+            assert rt.order_engine._is_safe_pre_pay_retry(blocked) is True
+
+            # 2. Ambiguous stays with a human, exactly as before.
+            assert rt.order_engine._is_safe_pre_pay_retry(ambiguous) is False
+
+            # 3. A charge we could not rule out is never retried either.
+            unproven = dict(blocked)
+            unproven["charge_verified_absent"] = False
+            assert rt.order_engine._is_safe_pre_pay_retry(unproven) is False
         finally:
             await rt.db.close()
 

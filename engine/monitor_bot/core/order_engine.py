@@ -29,6 +29,7 @@ RETRYABLE_PRE_PAY_ERROR_CODES = frozenset(
         "SESSION_EXPIRED",
         "AUTOMATION_EXCEPTION",
         "INSUFFICIENT_OR_DISABLED",
+        "CHECKOUT_DID_NOT_SUBMIT",
     }
 )
 NON_RETRYABLE_ERROR_CODES = frozenset(
@@ -159,6 +160,11 @@ class OrderEngine:
             return False
         if result.get("needs_manual_review"):
             return False
+        # "Never retry after the Pay click" guards against money we cannot account
+        # for. A wallet proven not to have moved removes exactly that doubt, so the
+        # order is safe to place again -- usually on a different account.
+        if result.get("charge_verified_absent") is True:
+            return True
         if result.get("payment_attempted") is True:
             return False
         err_code = str(result.get("error_code") or "").upper()

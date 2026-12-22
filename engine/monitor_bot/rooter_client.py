@@ -26,6 +26,27 @@ VIEWPORT = {"width": WINDOW_WIDTH, "height": WINDOW_HEIGHT}
 # How long the post-payment receipt gets to produce a code, a success line
 # or a failure, before the order is handed to a human as MANUAL_REVIEW.
 CONFIRM_WINDOW_MS = 45000
+
+
+def _no_charge_proven(wallet_before, after_auth: dict) -> bool:
+    """
+    True only when the wallet demonstrably did not move, i.e. Rooter never took the
+    money. Used to turn a silently-reset checkout into a clean failure instead of a
+    MANUAL_REVIEW a human has to chase.
+
+    Deliberately strict: only the header pill is trusted (the receipt DOM lags and
+    has previously shown the order amount), and a missing reading on either side
+    proves nothing.
+    """
+    if wallet_before is None:
+        return False
+    if after_auth.get("balance_source") != "header":
+        return False
+    after = after_auth.get("wallet_balance")
+    if after is None:
+        return False
+    return abs(float(wallet_before) - float(after)) < 0.05
+
 SHOT_DIR = Path(os.getenv("SCREENSHOT_DIR", "/tmp/rooter_shots"))
 SHOT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -1957,13 +1978,7 @@ async def purchase_product(
                     and not provider_order_id
                 ):
                     after_auth = await _extract_wallet_and_auth_state(page)
-                    after_bal = after_auth.get("wallet_balance")
-                    if (
-                        wallet_before is not None
-                        and after_bal is not None
-                        and after_auth.get("balance_source") == "header"
-                        and abs(wallet_before - after_bal) < 0.05
-                    ):
+                    if _no_charge_proven(wallet_before, after_auth):
                         explicit_failure = api_errors[-1] if api_errors else "Checkout did not submit (wallet unchanged)."
                         break
 
@@ -2022,6 +2037,31 @@ async def purchase_product(
                     "duration_seconds": elapsed,
                     "screenshot_path": final_shot,
                 }
+
+            if not provider_order_id and not topup_verified_signal:
+                try:
+                    final_auth = await _extract_wallet_and_auth_state(page)
+                except Exception:
+                    final_auth = {}
+                if _no_charge_proven(wallet_before, final_auth):
+                    reason = (
+                        "Rooter sent the checkout back to the product page and the wallet "
+                        "never moved, so nothing was charged."
+                    )
+                    await _notify(f"❌ *Checkout blocked* ({elapsed}s)\n{reason}", photo_path=final_shot)
+                    return {
+                        "success": False,
+                        "status": "FAILED",
+                        "payment_attempted": True,
+                        "charge_verified_absent": True,
+                        "error_code": "CHECKOUT_DID_NOT_SUBMIT",
+                        "error": reason,
+                        "payable_price": live_payable or expected_payable_price or target_float,
+                        "provider_order_id": None,
+                        "wallet_after": wallet_before,
+                        "duration_seconds": elapsed,
+                        "screenshot_path": final_shot,
+                    }
 
             review_reason = "Payment clicked but final voucher/top-up confirmation was ambiguous. Auto-retry disabled."
             extra_lines = []
