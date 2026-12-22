@@ -150,32 +150,35 @@ export function BillPaymentModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/65 backdrop-blur-sm animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#050814]/75 backdrop-blur-md animate-in fade-in duration-200">
       <div
-        className="w-full max-w-[360px] bg-white dark:bg-[#111827] rounded-[28px] border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[85%]"
+        className="w-full max-w-[390px] bg-white dark:bg-[#0B0F1A] rounded-[26px] border border-slate-200 dark:border-[#1E2D45] shadow-2xl shadow-indigo-950/30 overflow-hidden flex flex-col max-h-[88%]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+        <div className="p-4 border-b border-slate-100 dark:border-[#1E2D45] bg-gradient-to-r from-indigo-500/[0.06] via-transparent to-transparent flex items-center justify-between">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-amber-400/15 text-[#d97706] dark:text-[#ffd166] flex items-center justify-center font-bold shrink-0">
-              <Zap className="w-4 h-4" />
+            <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-[#6366F1] to-[#4F46E5] text-[#FFD23F] flex items-center justify-center font-bold shrink-0 shadow-md shadow-indigo-500/25">
+              <Zap className="w-4.5 h-4.5" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                <h3 className="text-sm font-black text-slate-900 dark:text-white truncate tracking-tight">
                   BBPS Utility Preview
                 </h3>
                 <DemoBadge />
               </div>
-              <p className="text-[11px] text-slate-500">Out-of-v1 preview · Mobile &amp; DTH are live</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Out-of-v1 preview · Mobile &amp; DTH are live
+              </p>
             </div>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
+            aria-label="Close modal"
+            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-[#131B2E] border border-slate-200/80 dark:border-[#1E2D45] flex items-center justify-center text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-indigo-400/50 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -184,44 +187,46 @@ export function BillPaymentModal({
         {receipt ? (
           /* Success Receipt */
           <div className="p-6 text-center space-y-4 my-auto">
-            <div className="w-16 h-16 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto ring-8 ring-emerald-500/10">
+            <div className="w-16 h-16 rounded-full bg-emerald-500/15 text-emerald-500 dark:text-emerald-400 flex items-center justify-center mx-auto ring-8 ring-emerald-500/10">
               <CheckCircle2 className="w-8 h-8" />
             </div>
 
             <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
                 Payment Successful
               </span>
-              <h4 className="text-2xl font-black text-slate-900 dark:text-white mt-2 font-mono">
+              <h4 className="text-2xl font-black text-slate-900 dark:text-white mt-2.5 tabular-nums">
                 ₹{amount}
               </h4>
-              <p className="text-xs text-slate-500">Deducted: {usdtEquivalent} USDT from wallet</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Deducted: {usdtEquivalent} USDT from wallet
+              </p>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 text-left text-xs space-y-2">
+            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0E1626] border border-slate-200/80 dark:border-[#1E2D45] text-left text-xs space-y-2">
               <div className="flex justify-between">
-                <span className="text-slate-500">Service:</span>
+                <span className="text-slate-500 dark:text-slate-400">Service</span>
                 <span className="font-bold text-slate-900 dark:text-white capitalize">{activeCat}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Operator:</span>
+                <span className="text-slate-500 dark:text-slate-400">Operator</span>
                 <span className="font-bold text-slate-900 dark:text-white">{operator}</span>
               </div>
               {needsIdentifier && (
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Consumer No:</span>
-                  <span className="font-mono font-bold text-slate-900 dark:text-white">{consumerId}</span>
+                  <span className="text-slate-500 dark:text-slate-400">Consumer No</span>
+                  <span className="tabular-nums font-bold text-slate-900 dark:text-white">{consumerId}</span>
                 </div>
               )}
               <div className="flex justify-between">
-                <span className="text-slate-500">Ref ID:</span>
-                <span className="font-mono text-slate-700 dark:text-slate-300">{receipt.id}</span>
+                <span className="text-slate-500 dark:text-slate-400">Ref ID</span>
+                <span className="tabular-nums font-semibold text-slate-700 dark:text-slate-300">{receipt.id}</span>
               </div>
             </div>
 
             <Button
               onClick={handleReset}
-              className="w-full py-2.5 rounded-xl font-black bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950"
+              className="w-full py-2.5 rounded-2xl font-black bg-gradient-to-r from-[#FFD23F] to-[#FF9500] hover:brightness-105 text-slate-950 shadow-md shadow-amber-500/20"
             >
               Done
             </Button>
@@ -231,7 +236,7 @@ export function BillPaymentModal({
           <div className="p-4 space-y-4 overflow-y-auto">
             {/* Category horizontal scroll bar */}
             <div>
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-2">
                 Select Service
               </label>
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
@@ -248,10 +253,10 @@ export function BillPaymentModal({
                         if (ops.length > 0) setOperator(ops[0])
                       }}
                       className={cn(
-                        'flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold shrink-0 transition-all cursor-pointer',
+                        'flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold shrink-0 transition-all cursor-pointer border',
                         isActive
-                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+                          ? 'bg-gradient-to-r from-[#6366F1] to-[#4F46E5] text-white border-indigo-400/50 shadow-md shadow-indigo-500/25'
+                          : 'bg-slate-100 dark:bg-[#0E1626] text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-[#1E2D45] hover:border-indigo-500/50'
                       )}
                     >
                       <Icon className="w-3.5 h-3.5" />
@@ -264,16 +269,16 @@ export function BillPaymentModal({
 
             {/* Operator Dropdown */}
             <div>
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1.5">
                 Biller / Operator
               </label>
               <select
                 value={operator}
                 onChange={(e) => setOperator(e.target.value)}
-                className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-[#0E1626] border border-slate-200 dark:border-[#1E2D45] text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/60"
               >
                 {(operatorsByCat[activeCat] || []).map((op) => (
-                  <option key={op} value={op}>
+                  <option key={op} value={op} className="bg-white dark:bg-[#0E1626] text-slate-900 dark:text-white">
                     {op}
                   </option>
                 ))}
@@ -284,7 +289,7 @@ export function BillPaymentModal({
                 delivered to the buyer rather than credited to an account. */}
             {needsIdentifier ? (
               <div>
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1.5">
                   {activeCat === 'gaming'
                     ? 'Player UID / Character ID'
                     : activeCat === 'recharge'
@@ -302,12 +307,12 @@ export function BillPaymentModal({
                       ? '10-digit mobile'
                       : 'Consumer ID'
                   }
-                  className="rounded-xl text-xs font-mono font-bold"
+                  className="rounded-xl text-xs tabular-nums font-bold bg-slate-50 dark:bg-[#0E1626] border-slate-200 dark:border-[#1E2D45] focus-visible:ring-indigo-500/40"
                 />
               </div>
             ) : (
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-                <p className="text-[11px] text-slate-500 leading-relaxed">
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#0E1626] border border-slate-200/80 dark:border-[#1E2D45]">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
                   No game ID needed — the code is delivered to you after payment,
                   and you redeem it yourself.
                 </p>
@@ -316,11 +321,11 @@ export function BillPaymentModal({
 
             {/* Amount */}
             <div>
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1.5">
                 {activeCat === 'gaming' ? 'Top-up Package Amount (₹ INR)' : 'Bill Amount (₹ INR)'}
               </label>
               <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#FFD23F] font-black text-xs">
                   ₹
                 </span>
                 <Input
@@ -328,7 +333,7 @@ export function BillPaymentModal({
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                   placeholder="Amount"
-                  className="pl-7 rounded-xl text-xs font-mono font-bold"
+                  className="pl-7 rounded-xl text-xs tabular-nums font-bold bg-slate-50 dark:bg-[#0E1626] border-slate-200 dark:border-[#1E2D45] focus-visible:ring-indigo-500/40"
                 />
               </div>
 
@@ -341,16 +346,16 @@ export function BillPaymentModal({
                       type="button"
                       onClick={() => setAmount(p.inr)}
                       className={cn(
-                        'p-2 rounded-xl border text-left text-[11px] transition-all cursor-pointer',
+                        'p-2.5 rounded-xl border text-left text-[11px] transition-all cursor-pointer',
                         amount === p.inr
-                          ? 'border-[#f7a83b] bg-amber-400/15 text-slate-900 dark:text-white font-extrabold shadow-2xs'
-                          : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50'
+                          ? 'border-indigo-500/80 bg-indigo-500/15 text-slate-900 dark:text-white font-extrabold shadow-xs'
+                          : 'border-slate-200 dark:border-[#1E2D45] bg-slate-50/70 dark:bg-[#0E1626] hover:border-indigo-500/40'
                       )}
                     >
-                      <span className="font-extrabold text-slate-900 dark:text-white block font-mono">
+                      <span className="font-extrabold text-slate-900 dark:text-white block tabular-nums">
                         ₹{p.inr}
                       </span>
-                      <span className="text-[10px] text-slate-500 block truncate">{p.desc}</span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 block truncate">{p.desc}</span>
                     </button>
                   ))}
                 </div>
@@ -358,16 +363,16 @@ export function BillPaymentModal({
             </div>
 
             {/* USDT Conversion Banner */}
-            <div className="p-3 rounded-2xl bg-amber-400/10 border border-amber-400/25 flex items-center justify-between text-xs">
+            <div className="p-3.5 rounded-2xl bg-[#FFD23F]/10 border border-[#FFD23F]/30 flex items-center justify-between text-xs">
               <div>
-                <span className="text-slate-500 dark:text-slate-400 block text-[10px]">
+                <span className="text-slate-600 dark:text-slate-300 block text-[10px] font-medium">
                   Estimated USDT Deducted
                 </span>
-                <span className="text-sm font-extrabold text-[#f7a83b] dark:text-[#f7a83b] font-mono">
+                <span className="text-sm font-black text-[#b45309] dark:text-[#FFD23F] tabular-nums">
                   {usdtEquivalent} USDT
                 </span>
               </div>
-              <div className="text-right text-[10px] text-slate-400 font-mono">
+              <div className="text-right text-[10px] text-slate-500 dark:text-slate-400 tabular-nums font-medium">
                 1 USDT ≈ ₹{rate}
               </div>
             </div>
@@ -376,7 +381,7 @@ export function BillPaymentModal({
             <Button
               onClick={handlePay}
               disabled={isProcessing || !amount || parseFloat(amount) <= 0}
-              className="w-full py-3 rounded-2xl font-black bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 shadow-md shadow-amber-400/20 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full py-3 rounded-2xl font-black bg-gradient-to-r from-[#FFD23F] to-[#FF9500] hover:brightness-105 text-slate-950 shadow-lg shadow-amber-500/20 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
             >
               {isProcessing ? (
                 <span>Authorizing USDT Escrow...</span>
