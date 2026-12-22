@@ -1864,8 +1864,7 @@ async def cancel_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
     await query.edit_message_text("❌ Selection cleared.", reply_markup=back_home_keyboard("menu:home"))
 
-async def logger(arg, tl, vo):
-    return """"This is the rooter fulfilment suites"""
+
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await authorized(update, context):
         return
