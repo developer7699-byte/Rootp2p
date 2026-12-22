@@ -135,6 +135,9 @@ def create_api_app(runtime: Optional[RuntimeServices] = None) -> FastAPI:
             "catalog_sync_stale": sync_status["is_stale"],
             "last_sync_at": sync_status["last_successful_sync_at"],
             "unacknowledged_alerts": len(unacked_alerts),
+            "queue_depth": rt.order_engine.qsize(),
+            "active_checkouts": len(rt.order_engine._active_tasks),
+            "max_concurrent_checkouts": rt.order_engine._effective_concurrency_limit(),
         }
 
     @app.get("/api/v1/catalog")
@@ -324,6 +327,10 @@ def create_api_app(runtime: Optional[RuntimeServices] = None) -> FastAPI:
         if not res:
             raise HTTPException(status_code=404, detail="Product not found")
         return {"ok": True, "product": res}
+
+    @app.get("/api/v1/admin/queue", dependencies=[Depends(require_admin_auth)])
+    async def admin_queue_status():
+        return await rt.order_engine.get_queue_status()
 
     @app.get("/api/v1/admin/orders", dependencies=[Depends(require_admin_auth)])
     async def admin_list_orders(

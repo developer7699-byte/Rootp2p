@@ -2,7 +2,8 @@ import asyncio
 import inspect
 import logging
 import time
-from datetime import timedelta
+from collections import deque
+from datetime import timedelta, timezone
 from pathlib import Path
 from typing import Optional, Callable, Awaitable, Any
 
@@ -50,14 +51,19 @@ async def _dispatch_alert(
 
 class AccountManager:
     """
-    Production 5-Account Pool Manager (V3):
-    - Priority-based atomic allocation (1 active purchase per account, max 5 parallel)
+    Production 5-Account Fair Load-Balanced Pool Manager (V3.1):
+    - Equal rolling distribution across healthy primary accounts (1-4) sorted by
+      (fairness_score, last_used_mono, -available_balance)
+    - Anti-thundering-herd baseline when a new/recovered account rejoins
+    - Per-account post-order rest gap (ACCOUNT_MIN_GAP_SECONDS)
     - Per-account cooldown & circuit breaker on consecutive transient failures
     - Encrypted session storage (disk + Fernet DB backup)
-    - Live post-order closing wallet balance sync (wallet_after)
+    - Live post-order closing wallet balance sync (wallet_after), with stale and
+      implausible readings rejected in favour of exact subtraction
     - Exact ledger refund when admin resolves MANUAL_REVIEW -> FAILED
-    - Urgent alert when Accounts 1-4 are exhausted (before Reserve Account #5 is used)
-    - Auto-pause when Reserve Account #5 is also insufficient/unavailable
+    - Smart 4-state allocation:
+        OK | ALL_ACCOUNTS_BUSY | INSUFFICIENT_FOR_ORDER | ALL_ACCOUNTS_EXHAUSTED_PAUSED
+    - Seamless Reserve Account #5 burst overflow (without false exhaustion alerts)
     """
 
     def __init__(self, db: Database, cipher: SecretCipher, config: Config):
@@ -67,6 +73,103 @@ class AccountManager:
         self._alloc_lock = asyncio.Lock()
         self._last_reserve_alert_ts: float = -9999.0
         self._last_pause_alert_ts: float = -9999.0
+        self._last_oversized_alert_ts: dict[str, float] = {}
+
+        # Fair distribution & pacing state (in-memory, zero DB migration needed)
+        self._assign_history: dict[int, deque[float]] = {}
+        self._fairness_offset: dict[int, int] = {}
+        self._last_used_mono: dict[int, float] = {}
+        self._last_assigned_iso: dict[int, str] = {}
+        self._rest_until_mono: dict[int, float] = {}
+        self._seen_eligible: set[int] = set()
+
+    def _prune_history(self, acc_id: int, now_mono: float):
+        window = max(60, int(getattr(self.config, "fair_window_seconds", 3600)))
+        dq = self._assign_history.setdefault(acc_id, deque())
+        cutoff = now_mono - window
+        while dq and dq[0] < cutoff:
+            dq.popleft()
+        return dq
+
+    def _effective_load(self, acc_id: int, now_mono: float) -> int:
+        dq = self._prune_history(acc_id, now_mono)
+        return len(dq) + self._fairness_offset.get(acc_id, 0)
+
+    def _normalize_rejoined_account(self, acc_id: int, peer_ids: list[int], now_mono: float):
+        """Prevents a newly recovered account from getting slammed with back-to-back orders."""
+        if acc_id in self._seen_eligible:
+            return
+        peer_loads = [
+            self._effective_load(pid, now_mono)
+            for pid in peer_ids
+            if pid != acc_id and pid in self._seen_eligible
+        ]
+        if peer_loads:
+            min_peer = min(peer_loads)
+            current_raw = len(self._prune_history(acc_id, now_mono))
+            if current_raw < min_peer:
+                self._fairness_offset[acc_id] = min_peer - current_raw
+        self._seen_eligible.add(acc_id)
+
+    def _record_assignment(self, acc_id: int, now_mono: float):
+        dq = self._prune_history(acc_id, now_mono)
+        dq.append(now_mono)
+        self._last_used_mono[acc_id] = now_mono
+        self._last_assigned_iso[acc_id] = utcnow().isoformat()
+
+    def _cooldown_seconds_left(self, acc: Account) -> float:
+        if not acc.cooldown_until:
+            return 0.0
+        cd = acc.cooldown_until
+        if cd.tzinfo is None:
+            cd = cd.replace(tzinfo=timezone.utc)
+        return round(max(0.0, (cd - utcnow()).total_seconds()), 2)
+
+    def _rest_seconds_left(self, acc_id: int, now_mono: float) -> float:
+        return round(max(0.0, self._rest_until_mono.get(acc_id, 0.0) - now_mono), 2)
+
+    def _is_in_rest_gap(self, acc_id: int, now_mono: float) -> bool:
+        return self._rest_until_mono.get(acc_id, 0.0) > now_mono
+
+    def _set_rest_gap(self, acc_id: int, seconds: Optional[float] = None):
+        gap = (
+            max(0.0, float(seconds))
+            if seconds is not None
+            else max(0.0, float(getattr(self.config, "account_min_gap_seconds", 3.0)))
+        )
+        if gap > 0:
+            self._rest_until_mono[acc_id] = max(
+                self._rest_until_mono.get(acc_id, 0.0),
+                time.monotonic() + gap,
+            )
+
+    def _clear_rest_and_rejoin_flag(self, acc_id: int):
+        self._rest_until_mono.pop(acc_id, None)
+        self._seen_eligible.discard(acc_id)
+
+    def _sort_fair_candidates(self, candidates: list[Account], now_mono: float) -> list[Account]:
+        return sorted(
+            candidates,
+            key=lambda a: (
+                self._effective_load(a.id, now_mono),
+                self._last_used_mono.get(a.id, 0.0),
+                -round(float(a.available_balance or 0.0), 2),
+                a.priority,
+                a.id,
+            ),
+        )
+
+    def get_wait_hint_seconds(self) -> float:
+        """How long the dispatcher should nap before the next rest gap expires."""
+        now_mono = time.monotonic()
+        waits = [
+            max(0.0, until - now_mono)
+            for until in self._rest_until_mono.values()
+            if until > now_mono
+        ]
+        if not waits:
+            return 2.0
+        return max(0.5, min(min(waits) + 0.1, 3.0))
 
     async def restore_sessions_from_db(self):
         """Restores encrypted sessions from DB to disk on container startup/redeploy."""
@@ -110,6 +213,7 @@ class AccountManager:
             if is_healthy:
                 acc.consecutive_failures = 0
                 acc.cooldown_until = None
+                self._clear_rest_and_rejoin_flag(account_id)
             if wallet_balance is not None:
                 acc.balance = round(float(wallet_balance), 2)
 
@@ -176,6 +280,7 @@ class AccountManager:
             acc.cooldown_until = None
             acc.health_note = "Logged out manually"
             acc.last_health_check_at = utcnow()
+            self._clear_rest_and_rejoin_flag(account_id)
             await session.commit()
             return True
 
@@ -213,6 +318,9 @@ class AccountManager:
             if is_active:
                 acc.consecutive_failures = 0
                 acc.cooldown_until = None
+                self._clear_rest_and_rejoin_flag(account_id)
+            else:
+                self._seen_eligible.discard(account_id)
             await session.commit()
             return acc
 
@@ -230,6 +338,9 @@ class AccountManager:
             if row.is_healthy:
                 row.consecutive_failures = 0
                 row.cooldown_until = None
+                self._clear_rest_and_rejoin_flag(account_id)
+            else:
+                self._seen_eligible.discard(account_id)
             if result.get("wallet_balance") is not None:
                 row.balance = round(float(result["wallet_balance"]), 2)
             await session.commit()
@@ -279,6 +390,7 @@ class AccountManager:
                 acc.active_order_id = None
                 acc.reserved_balance = 0.0
             await session.commit()
+        self._rest_until_mono.clear()
         return cleared
 
     async def allocate_account_for_order(
@@ -286,15 +398,26 @@ class AccountManager:
         order_id: str,
         required_amount: float,
         alert_callback: Optional[Callable[..., Awaitable[Any]]] = None,
+        exclude_account_ids: Optional[set[int]] = None,
+        allow_global_pause_on_oversized: bool = True,
     ) -> tuple[Optional[Account], str]:
         """
-        Atomically selects the best eligible account & reserves balance.
+        Atomically selects the fairest eligible account & reserves balance.
         Returns (Account, "OK") or (None, reason_code):
           - "PURCHASES_PAUSED:<reason>"
           - "ALL_ACCOUNTS_BUSY" (caller keeps order queued & retries shortly)
-          - "ALL_ACCOUNTS_EXHAUSTED_PAUSED" (Account 5 also insufficient -> auto-paused)
+          - "INSUFFICIENT_FOR_ORDER" (this one order is too big right now; the rest
+            of the queue is healthy and must keep running)
+          - "ALL_ACCOUNTS_EXHAUSTED_PAUSED" (nothing can buy anything -> auto-paused)
+
+        exclude_account_ids skips accounts that already failed this order pre-payment.
+        allow_global_pause_on_oversized=False asks for a single oversized order to be
+        isolated instead of pausing the whole engine.
         """
         amount = round(max(0.0, float(required_amount)), 2)
+        excluded = set(exclude_account_ids or ())
+        now_mono = time.monotonic()
+        reserve_burst = bool(getattr(self.config, "reserve_used_on_burst", True))
 
         async with self._alloc_lock:
             paused, paused_reason = await self.is_purchases_paused()
@@ -311,42 +434,76 @@ class AccountManager:
                 reserve_id = self.config.max_accounts if self.config.max_accounts >= 5 else None
                 primary_accounts = [a for a in accounts if a.id != reserve_id]
                 reserve_account = next((a for a in accounts if a.id == reserve_id), None)
+                primary_ids = [a.id for a in primary_accounts]
 
-                def _is_funded_and_healthy(a: Account) -> bool:
+                def _is_base_healthy(a: Account) -> bool:
+                    return a.is_active and a.is_healthy and Path(a.session_path).is_file()
+
+                def _is_funded_when_idle(a: Account) -> bool:
+                    # A busy account is judged on the balance it will have once it frees
+                    # up -- its reservation is money it is about to spend, not money
+                    # that has gone missing. Using available_balance here is what used
+                    # to pause the whole queue during an ordinary burst.
+                    check_bal = a.balance if a.is_busy else a.available_balance
+                    return _is_base_healthy(a) and (a.id not in excluded) and (check_bal >= amount)
+
+                def _is_ready_now(a: Account) -> bool:
                     return (
-                        a.is_active
-                        and a.is_healthy
-                        and not a.is_in_cooldown
-                        and Path(a.session_path).is_file()
-                        and a.available_balance >= amount
+                        _is_base_healthy(a)
+                        and (a.id not in excluded)
+                        and (not a.is_busy)
+                        and (not a.is_in_cooldown)
+                        and (not self._is_in_rest_gap(a.id, now_mono))
+                        and (a.available_balance >= amount)
                     )
 
-                # 1. Try idle primary accounts (1..4) in priority order
                 for acc in primary_accounts:
-                    if not acc.is_busy and _is_funded_and_healthy(acc):
-                        acc.is_busy = True
-                        acc.active_order_id = order_id
-                        acc.reserved_balance = round(acc.reserved_balance + amount, 2)
-                        await session.commit()
-                        return acc, "OK"
+                    if _is_base_healthy(acc):
+                        self._normalize_rejoined_account(acc.id, primary_ids, now_mono)
+                    else:
+                        self._seen_eligible.discard(acc.id)
 
-                # Check if any primary account is only temporarily busy or cooling down
-                primary_capable_but_waiting = any(
-                    a.is_active
-                    and a.is_healthy
-                    and (a.is_busy or a.is_in_cooldown)
-                    and Path(a.session_path).is_file()
-                    and a.available_balance >= amount
+                # 1. Pick fairest idle healthy primary account
+                ready_primaries = self._sort_fair_candidates(
+                    [a for a in primary_accounts if _is_ready_now(a)],
+                    now_mono,
+                )
+                if ready_primaries:
+                    chosen = ready_primaries[0]
+                    chosen.is_busy = True
+                    chosen.active_order_id = order_id
+                    chosen.reserved_balance = round(chosen.reserved_balance + amount, 2)
+                    self._record_assignment(chosen.id, now_mono)
+                    await session.commit()
+                    return chosen, "OK"
+
+                primary_waiting_temp = any(
+                    _is_funded_when_idle(a)
+                    and (a.is_busy or a.is_in_cooldown or self._is_in_rest_gap(a.id, now_mono))
                     for a in primary_accounts
                 )
+                primary_has_any_funded_healthy = any(
+                    _is_funded_when_idle(a) for a in primary_accounts
+                )
 
-                # 2. Primary accounts 1-4 exhausted for this amount -> check Account 5 (Reserve)
+                # 2. Reserve Account #5 fallback (exhaustion OR burst overflow)
                 if reserve_account is not None:
-                    now = time.monotonic()
-                    if not primary_capable_but_waiting and alert_callback and (now - self._last_reserve_alert_ts) > 120:
-                        self._last_reserve_alert_ts = now
+                    reserve_ready = _is_ready_now(reserve_account)
+                    reserve_waiting_temp = _is_funded_when_idle(reserve_account) and (
+                        reserve_account.is_busy
+                        or reserve_account.is_in_cooldown
+                        or self._is_in_rest_gap(reserve_account.id, now_mono)
+                    )
+
+                    if (
+                        not primary_has_any_funded_healthy
+                        and alert_callback
+                        and (now_mono - self._last_reserve_alert_ts) > 120
+                    ):
+                        self._last_reserve_alert_ts = now_mono
                         summary_lines = [
-                            f"• Acc #{a.id}: ₹{a.available_balance:.2f} ({'Healthy' if a.is_healthy else 'Unhealthy'})"
+                            f"• Acc #{a.id}: ₹{a.available_balance:.2f} "
+                            f"({'Healthy' if a.is_healthy else 'Unhealthy'})"
                             for a in primary_accounts
                         ]
                         await _dispatch_alert(
@@ -362,25 +519,21 @@ class AccountManager:
                             order_id=order_id,
                         )
 
-                    if not reserve_account.is_busy and _is_funded_and_healthy(reserve_account):
+                    if reserve_ready and (not primary_waiting_temp or reserve_burst):
                         reserve_account.is_busy = True
                         reserve_account.active_order_id = order_id
                         reserve_account.reserved_balance = round(
                             reserve_account.reserved_balance + amount, 2
                         )
+                        self._record_assignment(reserve_account.id, now_mono)
                         await session.commit()
                         return reserve_account, "OK"
 
-                    if (
-                        reserve_account.is_active
-                        and reserve_account.is_healthy
-                        and (reserve_account.is_busy or reserve_account.is_in_cooldown)
-                        and Path(reserve_account.session_path).is_file()
-                        and reserve_account.available_balance >= amount
-                    ):
+                    if reserve_waiting_temp:
                         return None, "ALL_ACCOUNTS_BUSY"
 
-                if primary_capable_but_waiting:
+                # 3. Healthy funded primaries exist -- just busy, cooling down or resting
+                if primary_waiting_temp:
                     return None, "ALL_ACCOUNTS_BUSY"
 
                 account_diag = "; ".join(
@@ -391,7 +544,38 @@ class AccountManager:
                     for a in accounts
                 )
 
-            # 3. No account (including Reserve Account #5) can fulfill -> Auto-Pause + Critical Alert
+                # 4. Isolate an oversized order when the dispatcher asked us to: the
+                #    pool is alive and smaller orders must keep flowing.
+                any_usable_account_exists = any(
+                    _is_base_healthy(a) and (a.balance >= 10.0) for a in accounts
+                )
+                if not allow_global_pause_on_oversized and any_usable_account_exists:
+                    logger.warning(
+                        "Holding oversized order %s (need ₹%.2f), queue stays open: %s",
+                        order_id,
+                        amount,
+                        account_diag,
+                    )
+                    last_ts = self._last_oversized_alert_ts.get(order_id, -9999.0)
+                    if alert_callback and (now_mono - last_ts) > 120:
+                        self._last_oversized_alert_ts[order_id] = now_mono
+                        max_bal = max(
+                            (a.available_balance for a in accounts if _is_base_healthy(a)),
+                            default=0.0,
+                        )
+                        await _dispatch_alert(
+                            alert_callback,
+                            f"⚠️ Order `{order_id}` needs `₹{amount:.2f}`, par abhi kisi ek healthy "
+                            f"account mein itna balance nahi hai (max avail: ₹{max_bal:.2f}). "
+                            "Sirf is order ko hold kiya hai — baaki chhote orders normal chalenge.",
+                            alert_type="INSUFFICIENT_FOR_ORDER",
+                            severity="WARNING",
+                            title=f"Order Hold (Balance Short): ₹{amount:.0f}",
+                            order_id=order_id,
+                        )
+                    return None, "INSUFFICIENT_FOR_ORDER"
+
+            # 5. Zero healthy/funded accounts remain -> Global auto-pause + Critical alert
             reason = (
                 f"Insufficient balance or unhealthy sessions across all accounts for ₹{amount:.2f}"
             )
@@ -402,9 +586,8 @@ class AccountManager:
                 account_diag,
             )
             await self.set_purchases_paused(True, reason=reason)
-            now = time.monotonic()
-            if alert_callback and (now - self._last_pause_alert_ts) > 60:
-                self._last_pause_alert_ts = now
+            if alert_callback and (now_mono - self._last_pause_alert_ts) > 60:
+                self._last_pause_alert_ts = now_mono
                 await _dispatch_alert(
                     alert_callback,
                     "🛑 **CRITICAL: ALL 5 ACCOUNTS EXHAUSTED — PURCHASES AUTO-PAUSED!**\n\n"
@@ -428,6 +611,8 @@ class AccountManager:
         mark_unhealthy_reason: Optional[str] = None,
         wallet_after: Optional[float] = None,
         transient_failure: bool = False,
+        cooldown_seconds_override: Optional[int] = None,
+        rest_gap_override: Optional[float] = None,
     ):
         """
         Releases lock & reserved balance after purchase finishes.
@@ -450,20 +635,30 @@ class AccountManager:
                     acc.is_healthy = False
                     acc.health_note = mark_unhealthy_reason[:250]
                     acc.last_health_check_at = utcnow()
+                    self._seen_eligible.discard(account_id)
                 elif outcome == "COMPLETED":
                     acc.consecutive_failures = 0
                     acc.cooldown_until = None
+                    # Rooter cancels back-to-back orders on one account as duplicates,
+                    # so make the account sit out a beat before it is handed another.
+                    self._set_rest_gap(account_id, seconds=rest_gap_override)
                 elif transient_failure:
                     acc.consecutive_failures = (acc.consecutive_failures or 0) + 1
-                    acc.cooldown_until = utcnow() + timedelta(
-                        seconds=self.config.account_cooldown_seconds
+                    cd_sec = (
+                        max(5, int(cooldown_seconds_override))
+                        if cooldown_seconds_override is not None
+                        else self.config.account_cooldown_seconds
                     )
+                    acc.cooldown_until = utcnow() + timedelta(seconds=cd_sec)
                     if acc.consecutive_failures >= self.config.account_max_consecutive_failures:
                         acc.is_healthy = False
                         acc.health_note = (
                             f"Circuit-breaker tripped after {acc.consecutive_failures} consecutive failures"
                         )
                         acc.last_health_check_at = utcnow()
+                        self._seen_eligible.discard(account_id)
+                else:
+                    self._set_rest_gap(account_id, seconds=rest_gap_override)
 
                 def _resolve_closing_balance(before: float, spent: float, reported: Optional[float]) -> float:
                     expected = round(max(0.0, before - spent), 2)
@@ -553,7 +748,42 @@ class AccountManager:
                 )
                 await session.commit()
 
+    async def get_pool_metrics(self) -> list[dict]:
+        """Live fairness/pacing view of the pool for the admin queue snapshot."""
+        now_mono = time.monotonic()
+        async with self.db.session_factory() as session:
+            accounts = (
+                await session.execute(
+                    select(Account).order_by(Account.priority.asc(), Account.id.asc())
+                )
+            ).scalars().all()
+            reserve_id = self.config.max_accounts if self.config.max_accounts >= 5 else None
+            return [
+                {
+                    "id": a.id,
+                    "name": a.name,
+                    "role": "RESERVE" if a.id == reserve_id else "PRIMARY",
+                    "is_active": a.is_active,
+                    "is_healthy": a.is_healthy,
+                    "is_busy": a.is_busy,
+                    "active_order_id": a.active_order_id,
+                    "is_in_cooldown": a.is_in_cooldown,
+                    "cooldown_seconds_left": self._cooldown_seconds_left(a),
+                    "rest_seconds_left": self._rest_seconds_left(a.id, now_mono),
+                    "consecutive_failures": a.consecutive_failures,
+                    "recent_assigned_count": len(self._prune_history(a.id, now_mono)),
+                    "fairness_load_score": self._effective_load(a.id, now_mono),
+                    "last_assigned_at": self._last_assigned_iso.get(a.id),
+                    "balance": round(a.balance or 0.0, 2),
+                    "reserved_balance": round(a.reserved_balance or 0.0, 2),
+                    "available_balance": a.available_balance,
+                    "has_session_file": Path(a.session_path).is_file(),
+                }
+                for a in accounts
+            ]
+
     async def list_accounts_summary(self) -> list[dict]:
+        now_mono = time.monotonic()
         async with self.db.session_factory() as session:
             accounts = (
                 await session.execute(
@@ -569,7 +799,11 @@ class AccountManager:
                     "is_healthy": a.is_healthy,
                     "is_busy": a.is_busy,
                     "is_in_cooldown": a.is_in_cooldown,
+                    "cooldown_seconds_left": self._cooldown_seconds_left(a),
+                    "rest_seconds_left": self._rest_seconds_left(a.id, now_mono),
                     "consecutive_failures": a.consecutive_failures,
+                    "recent_assigned_count": len(self._prune_history(a.id, now_mono)),
+                    "last_assigned_at": self._last_assigned_iso.get(a.id),
                     "active_order_id": a.active_order_id,
                     "balance": round(a.balance or 0.0, 2),
                     "reserved_balance": round(a.reserved_balance or 0.0, 2),

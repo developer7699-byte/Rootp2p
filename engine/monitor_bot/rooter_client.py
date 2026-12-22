@@ -1522,6 +1522,9 @@ async def purchase_product(
     async with browser_manager.managed_context(storage_path) as context:
         page = await context.new_page()
         response_tasks: set[asyncio.Task] = set()
+        # Set the instant the Pay button is clicked: everything after that point is
+        # ambiguous money and must never be auto-retried.
+        payment_attempted = False
         try:
             # Step 0: Homepage warmup (sets valid Indian session cookies & region)
             try:
@@ -1807,6 +1810,7 @@ async def purchase_product(
 
             await page.mouse.move(btn_info["x"], btn_info["y"])
             await _pause(page, 150)
+            payment_attempted = True
             await page.mouse.click(btn_info["x"], btn_info["y"])
             await _pause(page, 2800)
 
@@ -2055,7 +2059,24 @@ async def purchase_product(
             except Exception:
                 err_shot = None
                 await _notify(f"❌ Purchase error: {str(e)[:250]}")
-            return {"success": False, "status": "FAILED", "error_code": "AUTOMATION_EXCEPTION", "error": str(e), "screenshot_path": err_shot}
+            if payment_attempted:
+                return {
+                    "success": False,
+                    "status": "MANUAL_REVIEW",
+                    "needs_manual_review": True,
+                    "payment_attempted": True,
+                    "error_code": "POST_PAY_EXCEPTION",
+                    "error": f"Exception after Pay click ({str(e)[:180]}). Auto-retry disabled for safety.",
+                    "screenshot_path": err_shot,
+                }
+            return {
+                "success": False,
+                "status": "FAILED",
+                "payment_attempted": False,
+                "error_code": "AUTOMATION_EXCEPTION",
+                "error": str(e),
+                "screenshot_path": err_shot,
+            }
         finally:
             if response_tasks:
                 await asyncio.gather(*response_tasks, return_exceptions=True)

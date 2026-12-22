@@ -722,7 +722,9 @@ def test_wallet_extraction_header_priority_ledger_guards_cooldown_and_utc_iso(tm
         assert to_utc_iso(naive) == "2026-12-20T18:57:49Z"
         assert to_utc_iso(None) is None
 
-        cfg = _make_test_config(tmp_path)
+        # This case exercises ledger maths on one account, so the V3.1 anti-duplicate
+        # rest gap is switched off -- pacing has its own tests.
+        cfg = replace(_make_test_config(tmp_path), account_min_gap_seconds=0.0)
         rt = RuntimeServices(cfg)
         notifier = FakeNotifier()
         rt.notifier = notifier
@@ -852,3 +854,428 @@ def test_browser_pace_stretches_every_wait_and_the_confirm_window(tmp_path: Path
         rooter_client._set_pace(1.0)
         asyncio.run(rt.db.close())
 
+
+def test_a_burst_of_orders_waits_instead_of_pausing_the_whole_queue(tmp_path: Path):
+    """
+    Five healthy accounts holding 1000 each, every order needing 600. Once all five
+    are busy their *available* balance reads 400 (balance minus the reservation each
+    is about to spend), so the allocator used to conclude nobody could ever afford
+    600 and tripped the global auto-pause -- stopping the queue with 5000 of healthy
+    balance sitting idle. A busy account must be judged on the balance it will have
+    when it frees up, not on the money already earmarked for its in-flight order.
+    """
+
+    async def _run():
+        cfg = _make_test_config(tmp_path)
+        rt = RuntimeServices(cfg)
+        notifier = FakeNotifier()
+        rt.notifier = notifier
+        await rt.db.init()
+        try:
+            await _setup_funded_accounts(
+                rt, {1: 1000.0, 2: 1000.0, 3: 1000.0, 4: 1000.0, 5: 1000.0}
+            )
+
+            # 1. The first five orders each take an account and reserve 600 of 1000.
+            for n in range(1, 6):
+                acc, code = await rt.account_manager.allocate_account_for_order(
+                    order_id=f"ORD_BURST_{n}",
+                    required_amount=600.0,
+                    alert_callback=notifier.send_alert,
+                )
+                assert code == "OK", f"order {n} should have been allocated, got {code}"
+                assert acc is not None
+
+            # 2. The sixth waits for a free account; it does not pause the engine.
+            acc_six, code_six = await rt.account_manager.allocate_account_for_order(
+                order_id="ORD_BURST_6",
+                required_amount=600.0,
+                alert_callback=notifier.send_alert,
+            )
+            assert acc_six is None
+            assert code_six == "ALL_ACCOUNTS_BUSY"
+
+            # 3. Nothing was globally paused, so the queue keeps draining by itself.
+            paused, reason = await rt.account_manager.is_purchases_paused()
+            assert paused is False, f"burst falsely paused the queue: {reason}"
+            assert not any("ALL 5 ACCOUNTS EXHAUSTED" in a for a in notifier.alerts)
+
+            # 4. A real shortfall still pauses: nobody can fund 5000 even when idle.
+            await rt.account_manager.finalize_account_order(
+                account_id=1,
+                order_id="ORD_BURST_1",
+                reserved_amount=600.0,
+                actual_spent=600.0,
+                outcome="COMPLETED",
+            )
+            _, broke_code = await rt.account_manager.allocate_account_for_order(
+                order_id="ORD_BURST_BROKE",
+                required_amount=5000.0,
+                alert_callback=notifier.send_alert,
+            )
+            assert broke_code == "ALL_ACCOUNTS_EXHAUSTED_PAUSED"
+            paused_now, _ = await rt.account_manager.is_purchases_paused()
+            assert paused_now is True
+        finally:
+            await rt.db.close()
+
+    asyncio.run(_run())
+
+
+def test_one_oversized_order_is_held_alone_while_smaller_orders_keep_flowing(tmp_path: Path):
+    """
+    Every account healthy but holding only 100. A single 600 order cannot be filled
+    by anyone, and the allocator used to answer that by pausing *everything* -- so
+    the 50 orders that would have sailed through stopped too. The dispatcher asks
+    for the oversized order to be isolated instead: that one order is held, the rest
+    of the queue is untouched.
+    """
+
+    async def _run():
+        cfg = _make_test_config(tmp_path, dry_run=False)
+        rt = RuntimeServices(cfg)
+        notifier = FakeNotifier()
+        rt.notifier = notifier
+        await rt.db.init()
+        try:
+            await _setup_funded_accounts(
+                rt, {1: 100.0, 2: 100.0, 3: 100.0, 4: 100.0, 5: 100.0}
+            )
+
+            # 1. The oversized order is held on its own, with a reason that says why.
+            acc_big, code_big = await rt.account_manager.allocate_account_for_order(
+                order_id="ORD_OVERSIZED",
+                required_amount=600.0,
+                alert_callback=notifier.send_alert,
+                allow_global_pause_on_oversized=False,
+            )
+            assert acc_big is None
+            assert code_big == "INSUFFICIENT_FOR_ORDER"
+
+            # 2. The engine as a whole is still running.
+            paused, reason = await rt.account_manager.is_purchases_paused()
+            assert paused is False, f"one oversized order paused the engine: {reason}"
+
+            # 3. A smaller order that the pool *can* afford still gets an account.
+            acc_small, code_small = await rt.account_manager.allocate_account_for_order(
+                order_id="ORD_SMALL",
+                required_amount=50.0,
+                alert_callback=notifier.send_alert,
+                allow_global_pause_on_oversized=False,
+            )
+            assert code_small == "OK", f"small order was blocked: {code_small}"
+            assert acc_small is not None
+
+            # 4. The admin was told about the held order, not about an exhausted pool.
+            assert any("Order Hold" in a or "balance nahi hai" in a for a in notifier.alerts)
+        finally:
+            await rt.db.close()
+
+    asyncio.run(_run())
+
+
+async def _await_order_status(rt, order_id: str, wanted: set[str], timeout: float = 20.0):
+    """Polls the order row until it reaches one of the wanted statuses."""
+    deadline = asyncio.get_event_loop().time() + timeout
+    last = None
+    while asyncio.get_event_loop().time() < deadline:
+        async with rt.db.session_factory() as session:
+            row = await session.get(Order, order_id)
+            last = row.status if row else None
+            if last in wanted:
+                return row
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"{order_id} stuck at {last}, wanted one of {sorted(wanted)}")
+
+
+def _pending_order(order_id: str, amount: float) -> Order:
+    return Order(
+        id=order_id,
+        external_order_id=f"EX_{order_id}",
+        idempotency_key=f"IDEM_{order_id}",
+        source="WEBSITE",
+        product_keyword="flipkart-gift-cards",
+        product_name="Flipkart Gift Cards",
+        requested_value=str(int(amount)),
+        status="PENDING",
+        account_id=None,
+        rooter_payable_price=amount,
+        margin_percent=1.0,
+        customer_price=round(amount * 1.01, 2),
+        net_profit=round(amount * 0.01, 2),
+    )
+
+
+def test_a_pre_payment_error_fails_over_to_another_account(tmp_path: Path):
+    """
+    A dead session is discovered before the Pay button is ever clicked, so no money
+    moved and the order is safe to retry elsewhere. It used to die as FAILED on the
+    first bad account; now it moves to the next healthy one and completes.
+    """
+
+    async def _run():
+        cfg = replace(
+            _make_test_config(tmp_path, dry_run=False),
+            account_min_gap_seconds=0.0,
+            checkout_start_stagger_seconds=0.0,
+        )
+        rt = RuntimeServices(cfg)
+        notifier = FakeNotifier()
+        rt.notifier = notifier
+        rt.order_engine.notifier = notifier
+        await rt.db.init()
+        await _setup_funded_accounts(rt, {1: 1000.0, 2: 1000.0})
+
+        attempts: list[int] = []
+
+        async def fake_purchase(**kwargs):
+            attempts.append(1)
+            if len(attempts) == 1:
+                # Session died at the login check -- long before checkout.
+                return {
+                    "success": False,
+                    "status": "FAILED",
+                    "payment_attempted": False,
+                    "error_code": "SESSION_EXPIRED",
+                    "error": "Session cookie rejected",
+                    "screenshot_path": None,
+                }
+            return {
+                "success": True,
+                "status": "COMPLETED",
+                "delivery_type": "VOUCHER",
+                "code": "VCHR-FAILOVER",
+                "pin": "112233",
+                "payable_price": kwargs["expected_payable_price"],
+                "provider_order_id": "RTR_FAILOVER",
+                "duration_seconds": 3.1,
+                "screenshot_path": None,
+            }
+
+        async with rt.db.session_factory() as session:
+            session.add(_pending_order("ORD_PREPAY", 100.0))
+            await session.commit()
+
+        try:
+            with patch(
+                "monitor_bot.core.order_engine.purchase_product", side_effect=fake_purchase
+            ):
+                await rt.order_engine.recover_on_startup()
+                rt.order_engine.start_workers()
+                row = await _await_order_status(
+                    rt, "ORD_PREPAY", {"COMPLETED", "FAILED", "MANUAL_REVIEW"}
+                )
+
+                # 1. The order survived the bad account and completed on the good one.
+                assert row.status == "COMPLETED", f"ended as {row.status}: {row.error_message}"
+                # 2. It really was bought a second time, on a different account.
+                assert len(attempts) == 2
+                assert row.account_id == 2
+        finally:
+            await rt.order_engine.stop_workers()
+            await rt.db.close()
+
+    asyncio.run(_run())
+
+
+def test_a_failure_after_the_pay_click_goes_to_manual_review_and_is_never_retried(
+    tmp_path: Path,
+):
+    """
+    The browser crashed *after* the Pay button was clicked, so the money may well
+    have left the wallet. Returning FAILED here let the exchange auto-refund a
+    purchase that might have succeeded; buying again would have double-spent. The
+    only safe answer is one human review and zero retries.
+    """
+
+    async def _run():
+        cfg = replace(
+            _make_test_config(tmp_path, dry_run=False),
+            account_min_gap_seconds=0.0,
+            checkout_start_stagger_seconds=0.0,
+        )
+        rt = RuntimeServices(cfg)
+        notifier = FakeNotifier()
+        rt.notifier = notifier
+        rt.order_engine.notifier = notifier
+        await rt.db.init()
+        await _setup_funded_accounts(rt, {1: 1000.0, 2: 1000.0})
+
+        attempts: list[int] = []
+
+        async def fake_purchase(**kwargs):
+            attempts.append(1)
+            return {
+                "success": False,
+                "status": "MANUAL_REVIEW",
+                "needs_manual_review": True,
+                "payment_attempted": True,
+                "error_code": "POST_PAY_EXCEPTION",
+                "error": "Exception after Pay click. Auto-retry disabled for safety.",
+                "payable_price": kwargs["expected_payable_price"],
+                "screenshot_path": None,
+            }
+
+        async with rt.db.session_factory() as session:
+            session.add(_pending_order("ORD_POSTPAY", 100.0))
+            await session.commit()
+
+        try:
+            with patch(
+                "monitor_bot.core.order_engine.purchase_product", side_effect=fake_purchase
+            ):
+                await rt.order_engine.recover_on_startup()
+                rt.order_engine.start_workers()
+                row = await _await_order_status(
+                    rt, "ORD_POSTPAY", {"COMPLETED", "FAILED", "MANUAL_REVIEW"}
+                )
+
+                # 1. A human decides this one -- it is never auto-failed.
+                assert row.status == "MANUAL_REVIEW", f"ended as {row.status}"
+                assert row.error_code == "POST_PAY_EXCEPTION"
+                # 2. Critically: the card was never charged a second time.
+                assert len(attempts) == 1, f"retried a post-pay failure {len(attempts)} times"
+                # 3. The spend is held against the account until review resolves it.
+                acc1 = await rt.account_manager.get_account(row.account_id)
+                assert acc1.balance == 900.0
+        finally:
+            await rt.order_engine.stop_workers()
+            await rt.db.close()
+
+    asyncio.run(_run())
+
+
+def test_an_error_before_the_pay_click_stays_retryable(tmp_path: Path):
+    """
+    The product page never loaded, so the Pay button was never touched and no money
+    can have moved. That has to come back as a plain retryable FAILED carrying
+    payment_attempted=False -- the flag the engine reads before it dares fail over
+    to another account. (The post-pay half of this branch is covered at engine level
+    by test_a_failure_after_the_pay_click_goes_to_manual_review_and_is_never_retried.)
+    """
+
+    class FakePage:
+        def __init__(self):
+            self.shots: list[str] = []
+
+        async def goto(self, *_args, **_kwargs):
+            raise RuntimeError("net::ERR_CONNECTION_RESET")
+
+        async def wait_for_timeout(self, _ms):
+            return None
+
+        async def screenshot(self, path: str):
+            self.shots.append(path)
+
+    class FakeContext:
+        async def new_page(self):
+            return FakePage()
+
+    class FakeBrowserManager:
+        def managed_context(self, _storage_path):
+            from contextlib import asynccontextmanager
+
+            @asynccontextmanager
+            async def _ctx():
+                yield FakeContext()
+
+            return _ctx()
+
+    async def _run():
+        session_file = tmp_path / "session.json"
+        session_file.write_text('{"cookies": [], "origins": []}', encoding="utf-8")
+
+        with patch.object(rooter_client, "browser_manager", FakeBrowserManager()):
+            result = await rooter_client.purchase_product(
+                product_url="https://shop.rooter.gg/product/flipkart-gift-cards",
+                target_value="100",
+                storage_path=str(session_file),
+                expected_payable_price=100.0,
+                dry_run=False,
+            )
+
+        # 1. No payment was attempted, so the order is safe to move elsewhere.
+        assert result["status"] == "FAILED"
+        assert result["error_code"] == "AUTOMATION_EXCEPTION"
+        assert result["payment_attempted"] is False
+
+        # 2. And the engine agrees it may be retried.
+        cfg = _make_test_config(tmp_path)
+        rt = RuntimeServices(cfg)
+        try:
+            assert rt.order_engine._is_safe_pre_pay_retry(result) is True
+        finally:
+            await rt.db.close()
+
+    asyncio.run(_run())
+
+
+def test_orders_spread_evenly_across_healthy_accounts(tmp_path: Path):
+    """
+    Fixed priority order meant account #1 took almost every order while #2-#4 idled,
+    which is exactly the pattern Rooter flags as duplicate/rate-limited. Rolling
+    least-used selection should hand eight orders out two apiece.
+    """
+
+    async def _run():
+        cfg = replace(
+            _make_test_config(tmp_path, dry_run=False),
+            account_min_gap_seconds=0.0,
+            checkout_start_stagger_seconds=0.0,
+        )
+        rt = RuntimeServices(cfg)
+        notifier = FakeNotifier()
+        rt.notifier = notifier
+        rt.order_engine.notifier = notifier
+        await rt.db.init()
+        # Only the four primaries are funded; reserve #5 stays out of this.
+        await _setup_funded_accounts(rt, {1: 5000.0, 2: 5000.0, 3: 5000.0, 4: 5000.0})
+
+        used_by_account: list[int] = []
+
+        async def fake_purchase(**kwargs):
+            await asyncio.sleep(0.02)
+            return {
+                "success": True,
+                "status": "COMPLETED",
+                "delivery_type": "VOUCHER",
+                "code": "VCHR-FAIR",
+                "pin": "000111",
+                "payable_price": kwargs["expected_payable_price"],
+                "provider_order_id": "RTR_FAIR",
+                "duration_seconds": 1.0,
+                "screenshot_path": None,
+            }
+
+        order_ids = [f"ORD_FAIR_{n}" for n in range(1, 9)]
+        async with rt.db.session_factory() as session:
+            for oid in order_ids:
+                session.add(_pending_order(oid, 100.0))
+            await session.commit()
+
+        try:
+            with patch(
+                "monitor_bot.core.order_engine.purchase_product", side_effect=fake_purchase
+            ):
+                await rt.order_engine.recover_on_startup()
+                rt.order_engine.start_workers()
+                for oid in order_ids:
+                    row = await _await_order_status(rt, oid, {"COMPLETED", "FAILED", "MANUAL_REVIEW"})
+                    assert row.status == "COMPLETED", f"{oid} ended as {row.status}"
+                    used_by_account.append(row.account_id)
+
+            # 1. Every primary carried an equal share -- no account was hammered.
+            counts = {acc: used_by_account.count(acc) for acc in (1, 2, 3, 4)}
+            assert counts == {1: 2, 2: 2, 3: 2, 4: 2}, f"uneven distribution: {counts}"
+
+            # 2. The reserve account was never touched for an ordinary burst.
+            assert 5 not in used_by_account
+
+            # 3. Nothing was paused along the way.
+            paused, reason = await rt.account_manager.is_purchases_paused()
+            assert paused is False, reason
+        finally:
+            await rt.order_engine.stop_workers()
+            await rt.db.close()
+
+    asyncio.run(_run())

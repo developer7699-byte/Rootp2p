@@ -57,6 +57,15 @@ class Config:
     ui_drift_alert_threshold: int = 2
     account_cooldown_seconds: int = 120
     account_max_consecutive_failures: int = 3
+    # V3.1 smart queue, fair load balancing & burst protection (safe defaults)
+    max_concurrent_checkouts: int = 3
+    account_min_gap_seconds: float = 3.0
+    checkout_start_stagger_seconds: float = 1.5
+    queue_max_wait_seconds: int = 1800
+    max_pre_pay_retries: int = 2
+    reserve_used_on_burst: bool = True
+    pre_pay_cooldown_seconds: int = 25
+    fair_window_seconds: int = 3600
 
     @property
     def allowed_user_ids(self) -> list[int]:
@@ -119,6 +128,13 @@ def load_config() -> Config:
         h.strip().lower() for h in allowed_hosts_raw.split(",") if h.strip()
     )
 
+    max_accounts = max(1, min(10, _parse_int(os.getenv("MAX_ACCOUNTS", "5"), 5)))
+    # Never run more browsers at once than there are accounts to drive them.
+    max_concurrent = max(
+        1,
+        min(max_accounts, _parse_int(os.getenv("MAX_CONCURRENT_CHECKOUTS", "3"), 3)),
+    )
+
     return Config(
         telegram_bot_token=token,
         allowed_user_id=user_id,
@@ -127,7 +143,7 @@ def load_config() -> Config:
         data_dir=data_dir,
         database_url=database_url,
         sessions_dir=sessions_dir,
-        max_accounts=max(1, min(10, _parse_int(os.getenv("MAX_ACCOUNTS", "5"), 5))),
+        max_accounts=max_accounts,
         website_api_secret=os.getenv("WEBSITE_API_SECRET", "").strip(),
         admin_api_secret=os.getenv("ADMIN_API_SECRET", "").strip(),
         voucher_encryption_key=os.getenv("VOUCHER_ENCRYPTION_KEY", "").strip(),
@@ -167,5 +183,27 @@ def load_config() -> Config:
         ),
         account_max_consecutive_failures=max(
             1, _parse_int(os.getenv("ACCOUNT_MAX_CONSECUTIVE_FAILURES", "3"), 3)
+        ),
+        max_concurrent_checkouts=max_concurrent,
+        account_min_gap_seconds=max(
+            0.0, _parse_float(os.getenv("ACCOUNT_MIN_GAP_SECONDS", "3.0"), 3.0)
+        ),
+        checkout_start_stagger_seconds=max(
+            0.0, _parse_float(os.getenv("CHECKOUT_START_STAGGER_SECONDS", "1.5"), 1.5)
+        ),
+        queue_max_wait_seconds=max(
+            60, _parse_int(os.getenv("QUEUE_MAX_WAIT_SECONDS", "1800"), 1800)
+        ),
+        max_pre_pay_retries=max(
+            0, min(5, _parse_int(os.getenv("MAX_PRE_PAY_RETRIES", "2"), 2))
+        ),
+        reserve_used_on_burst=_parse_bool(
+            os.getenv("RESERVE_USED_ON_BURST", "true"), default=True
+        ),
+        pre_pay_cooldown_seconds=max(
+            5, _parse_int(os.getenv("PRE_PAY_COOLDOWN_SECONDS", "25"), 25)
+        ),
+        fair_window_seconds=max(
+            60, _parse_int(os.getenv("FAIR_WINDOW_SECONDS", "3600"), 3600)
         ),
     )

@@ -22,6 +22,34 @@ from monitor_bot.rooter_client import purchase_product
 
 logger = logging.getLogger(__name__)
 
+# Strict safety lists: ONLY errors verified BEFORE clicking Pay can auto-failover!
+RETRYABLE_PRE_PAY_ERROR_CODES = frozenset(
+    {
+        "SESSION_MISSING",
+        "SESSION_EXPIRED",
+        "AUTOMATION_EXCEPTION",
+        "INSUFFICIENT_OR_DISABLED",
+    }
+)
+NON_RETRYABLE_ERROR_CODES = frozenset(
+    {
+        "OUT_OF_STOCK",
+        "INVALID_UID",
+        "UID_REQUIRED",
+        "WRONG_PACK_OR_PRICE_MISMATCH",
+        "PRICE_CHANGED",
+        "CUSTOM_INPUT_UNAVAILABLE",
+        "PACK_NOT_FOUND",
+        "CHECKOUT_NOT_FOUND",
+        "CHECKOUT_DISABLED",
+        "USER_CANCELLED",
+        "CONFIRMATION_TIMEOUT",
+        "PAYMENT_FAILED",
+        "POST_PAY_EXCEPTION",
+        "MANUAL_REVIEW_REQUIRED",
+    }
+)
+
 
 async def _send_notifier_alert(notifier, text: str, **meta: Any):
     """Calls V3 structured UnifiedNotifier.send_alert with metadata, falling back cleanly to 1-arg V2/test notifiers."""
@@ -72,11 +100,87 @@ class OrderEngine:
         self.config = config
         self.notifier = notifier
 
-        self._queue: asyncio.Queue[str] = asyncio.Queue()
-        self._workers: list[asyncio.Task] = []
+        self._pending_order_ids: list[str] = []
+        self._pending_set: set[str] = set()
+        self._active_tasks: dict[str, asyncio.Task] = {}
+        self._failed_accounts_by_order: dict[str, set[int]] = {}
+        self._retry_count_by_order: dict[str, int] = {}
+        self._enqueued_mono: dict[str, float] = {}
+
+        # Backward-compat attribute for tests inspecting _queue.qsize()
+        self._queue = self
+
+        self._dispatcher_task: Optional[asyncio.Task] = None
+        self._wakeup_event = asyncio.Event()
         self._stop_event = asyncio.Event()
+        self._last_launch_mono: float = 0.0
+        self._avg_delivery_sec: float = 25.0
+
         self._order_tg_messages: dict[str, list[tuple[int, int]]] = {}
         self._exchange_received_orders: set[str] = set()
+
+    def qsize(self) -> int:
+        return len(self._pending_order_ids)
+
+    def _enqueue_order_id(self, order_id: str, front: bool = False):
+        if order_id in self._pending_set or order_id in self._active_tasks:
+            return
+        if front:
+            self._pending_order_ids.insert(0, order_id)
+        else:
+            self._pending_order_ids.append(order_id)
+        self._pending_set.add(order_id)
+        self._enqueued_mono.setdefault(order_id, time.monotonic())
+        self._wakeup_event.set()
+
+    def _remove_pending(self, order_id: str):
+        if order_id in self._pending_set:
+            self._pending_set.discard(order_id)
+            try:
+                self._pending_order_ids.remove(order_id)
+            except ValueError:
+                pass
+
+    def _cleanup_order_tracking(self, order_id: str):
+        self._remove_pending(order_id)
+        self._failed_accounts_by_order.pop(order_id, None)
+        self._retry_count_by_order.pop(order_id, None)
+        self._enqueued_mono.pop(order_id, None)
+
+    def _effective_concurrency_limit(self) -> int:
+        cfg_limit = int(
+            getattr(self.config, "max_concurrent_checkouts", self.config.max_accounts)
+        )
+        return max(1, min(self.config.max_accounts, cfg_limit))
+
+    def _is_safe_pre_pay_retry(self, result: dict) -> bool:
+        """ONLY True if Pay was NOT clicked. Post-pay/ambiguous results never auto-retry."""
+        if result.get("status") != "FAILED":
+            return False
+        if result.get("needs_manual_review"):
+            return False
+        if result.get("payment_attempted") is True:
+            return False
+        err_code = str(result.get("error_code") or "").upper()
+        if err_code in NON_RETRYABLE_ERROR_CODES:
+            return False
+        if result.get("payment_attempted") is False and err_code in RETRYABLE_PRE_PAY_ERROR_CODES:
+            return True
+        return err_code in RETRYABLE_PRE_PAY_ERROR_CODES
+
+    def _get_queue_estimate(self, order_id: str) -> tuple[Optional[int], Optional[int]]:
+        if order_id in self._active_tasks:
+            return 0, max(5, int(round(self._avg_delivery_sec)))
+        if order_id not in self._pending_set:
+            return None, None
+        try:
+            pos = self._pending_order_ids.index(order_id) + 1
+        except ValueError:
+            return None, None
+        cap = self._effective_concurrency_limit()
+        waves = (pos + cap - 1) // cap
+        est = max(5, int(round(waves * self._avg_delivery_sec)))
+        return pos, est
 
     async def recover_on_startup(self):
         """Safely recovers state after crash/restart without duplicating purchases."""
@@ -125,7 +229,7 @@ class OrderEngine:
             await session.commit()
 
         for oid in requeued:
-            await self._queue.put(oid)
+            self._enqueue_order_id(oid)
 
         if moved_to_review:
             await _send_notifier_alert(
@@ -147,27 +251,40 @@ class OrderEngine:
         )
 
     def start_workers(self):
-        if self._workers:
+        if self._dispatcher_task and not self._dispatcher_task.done():
             return
         self._stop_event.clear()
-        worker_count = max(1, self.config.max_accounts)
-        for idx in range(worker_count):
-            task = asyncio.create_task(
-                self._worker_loop(idx + 1), name=f"fulfillment_worker_{idx + 1}"
-            )
-            self._workers.append(task)
-        logger.info("Started %d concurrent fulfillment worker(s)", worker_count)
+        self._wakeup_event.set()
+        self._dispatcher_task = asyncio.create_task(
+            self._dispatcher_loop(), name="smart_queue_dispatcher"
+        )
+        logger.info(
+            "Smart queue dispatcher started (max_concurrent=%d, min_gap=%.1fs, stagger=%.1fs)",
+            self._effective_concurrency_limit(),
+            float(getattr(self.config, "account_min_gap_seconds", 3.0)),
+            float(getattr(self.config, "checkout_start_stagger_seconds", 1.5)),
+        )
 
     async def stop_workers(self):
         self._stop_event.set()
-        for task in self._workers:
-            task.cancel()
-        for task in self._workers:
+        self._wakeup_event.set()
+        if self._dispatcher_task and not self._dispatcher_task.done():
+            self._dispatcher_task.cancel()
             try:
-                await task
+                await self._dispatcher_task
             except asyncio.CancelledError:
                 pass
-        self._workers.clear()
+        self._dispatcher_task = None
+
+        active = list(self._active_tasks.values())
+        for t in active:
+            t.cancel()
+        for t in active:
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
+        self._active_tasks.clear()
 
     async def resume_paused_orders(self) -> int:
         """Called when admin resumes queue after fixing balance/sessions."""
@@ -183,6 +300,8 @@ class OrderEngine:
             ).scalars().all()
             for row in rows:
                 row.status = "PENDING"
+                row.error_code = None
+                row.error_message = None
                 session.add(
                     OrderEvent(
                         order_id=row.id,
@@ -190,9 +309,11 @@ class OrderEngine:
                         message="Admin resumed paused fulfillment queue",
                     )
                 )
-                await self._queue.put(row.id)
+                self._failed_accounts_by_order.pop(row.id, None)
+                self._enqueue_order_id(row.id)
                 resumed += 1
             await session.commit()
+        self._wakeup_event.set()
         return resumed
 
     async def create_order(
@@ -303,277 +424,595 @@ class OrderEngine:
             ),
         )
 
-        await self._queue.put(order_id)
+        self._enqueue_order_id(order_id)
         return order_dict, True
 
-    async def _worker_loop(self, worker_num: int):
+    async def _dispatcher_loop(self):
         while not self._stop_event.is_set():
-            try:
-                order_id = await self._queue.get()
-            except asyncio.CancelledError:
-                break
+            dispatched_any = False
+            max_conc = self._effective_concurrency_limit()
+            stagger = max(0.0, float(getattr(self.config, "checkout_start_stagger_seconds", 1.5)))
+            max_wait = max(60, int(getattr(self.config, "queue_max_wait_seconds", 1800)))
 
-            try:
-                await self._process_order(order_id, worker_num)
-            except Exception as e:
-                logger.exception("Worker #%d unhandled error on %s: %s", worker_num, order_id, e)
-            finally:
-                self._queue.task_done()
+            if self._pending_order_ids and len(self._active_tasks) < max_conc:
+                now_mono = time.monotonic()
+                # Anti-starvation: anything waiting 2 minutes jumps the skip-ahead queue.
+                candidates = sorted(
+                    list(self._pending_order_ids),
+                    key=lambda oid: (
+                        0 if (now_mono - self._enqueued_mono.get(oid, now_mono)) >= 120.0 else 1,
+                        self._enqueued_mono.get(oid, now_mono),
+                    ),
+                )
 
-    async def _process_order(self, order_id: str, worker_num: int):
-        async with self.db.session_factory() as session:
-            order = await session.get(Order, order_id)
-            if not order or order.status not in ("PENDING",):
-                return
-            required_amount = order.rooter_payable_price
+                for order_id in candidates:
+                    if self._stop_event.is_set():
+                        return
+                    if len(self._active_tasks) >= max_conc:
+                        break
+                    if order_id in self._active_tasks or order_id not in self._pending_set:
+                        continue
 
-        # Allocate one of the 5 Rooter accounts (wait if all eligible accounts are momentarily busy)
-        account = None
-        for _ in range(90):
-            if self._stop_event.is_set():
-                return
-            acc, alloc_code = await self.account_manager.allocate_account_for_order(
-                order_id=order_id,
-                required_amount=required_amount,
-                alert_callback=self.notifier.send_alert if self.notifier else None,
-            )
-            if acc is not None:
-                account = acc
-                break
+                    async with self.db.session_factory() as session:
+                        ord_row = await session.get(Order, order_id)
+                        if not ord_row or ord_row.status != "PENDING":
+                            self._cleanup_order_tracking(order_id)
+                            continue
+                        required_amount = ord_row.rooter_payable_price
+                        created_at = ord_row.created_at
+                        if created_at and created_at.tzinfo is None:
+                            created_at = created_at.replace(tzinfo=timezone.utc)
+                        waited_sec = (
+                            (utcnow() - created_at).total_seconds()
+                            if created_at
+                            else (
+                                time.monotonic()
+                                - self._enqueued_mono.get(order_id, time.monotonic())
+                            )
+                        )
 
-            if alloc_code == "ALL_ACCOUNTS_BUSY":
-                await asyncio.sleep(2.0)
+                    if waited_sec >= max_wait:
+                        await self._fail_order_timeout(order_id)
+                        continue
+
+                    if stagger > 0 and self._last_launch_mono > 0:
+                        elapsed_since_last = time.monotonic() - self._last_launch_mono
+                        if elapsed_since_last < stagger:
+                            await asyncio.sleep(stagger - elapsed_since_last)
+
+                    excluded = self._failed_accounts_by_order.get(order_id, set())
+                    acc, alloc_code = await self.account_manager.allocate_account_for_order(
+                        order_id=order_id,
+                        required_amount=required_amount,
+                        alert_callback=self.notifier.send_alert if self.notifier else None,
+                        exclude_account_ids=excluded,
+                        allow_global_pause_on_oversized=False,
+                    )
+
+                    if acc is not None:
+                        self._remove_pending(order_id)
+                        self._last_launch_mono = time.monotonic()
+                        async with self.db.session_factory() as session:
+                            row = await session.get(Order, order_id)
+                            if row:
+                                row.status = "PROCESSING"
+                                row.account_id = acc.id
+                                row.started_at = utcnow()
+                                retry_n = self._retry_count_by_order.get(order_id, 0)
+                                msg = (
+                                    f"Allocated {acc.name} (Fair Pool"
+                                    + (f", Failover Retry #{retry_n})" if retry_n > 0 else ")")
+                                )
+                                session.add(
+                                    OrderEvent(
+                                        order_id=order_id, event_type="PROCESSING", message=msg
+                                    )
+                                )
+                                await session.commit()
+                                snap = self._serialize_order(row, include_secrets=False)
+                            else:
+                                snap = None
+
+                        if snap is None:
+                            await self.account_manager.finalize_account_order(
+                                account_id=acc.id,
+                                order_id=order_id,
+                                reserved_amount=required_amount,
+                                actual_spent=None,
+                                outcome="CANCELLED",
+                            )
+                            continue
+
+                        task = asyncio.create_task(
+                            self._execute_order_task(order_id, acc, required_amount, snap),
+                            name=f"exec_{order_id}",
+                        )
+                        self._active_tasks[order_id] = task
+                        dispatched_any = True
+                        continue
+
+                    # A temporarily busy pool is not a problem -- wait for the next tick.
+                    if alloc_code == "ALL_ACCOUNTS_BUSY":
+                        continue
+
+                    if alloc_code == "INSUFFICIENT_FOR_ORDER":
+                        retries_done = self._retry_count_by_order.get(order_id, 0)
+                        if retries_done > 0 and excluded:
+                            await self._fail_order_code(
+                                order_id,
+                                "PRE_PAY_FAILOVER_EXHAUSTED",
+                                f"All healthy accounts failed or lacked ₹{required_amount:.2f} before payment.",
+                            )
+                        else:
+                            await self._pause_single_order(
+                                order_id,
+                                alloc_code,
+                                f"No single healthy account currently has ₹{required_amount:.2f} available. "
+                                "Held separately so smaller orders continue normally.",
+                            )
+                        continue
+
+                    await self._pause_single_order(
+                        order_id,
+                        alloc_code,
+                        "Paused waiting for admin to top up / refresh accounts",
+                    )
+
+            if dispatched_any:
                 continue
 
-            async with self.db.session_factory() as session:
-                ord_row = await session.get(Order, order_id)
-                if ord_row:
-                    ord_row.status = "QUEUED_PAUSED"
-                    ord_row.error_code = alloc_code
-                    ord_row.error_message = "Paused waiting for admin to top up / refresh accounts"
-                    session.add(
-                        OrderEvent(
-                            order_id=order_id,
-                            event_type="PAUSED",
-                            message=f"Allocation paused: {alloc_code}",
-                        )
+            self._wakeup_event.clear()
+            sleep_for = (
+                self.account_manager.get_wait_hint_seconds()
+                if self._pending_order_ids
+                else 5.0
+            )
+            try:
+                await asyncio.wait_for(self._wakeup_event.wait(), timeout=sleep_for)
+            except asyncio.TimeoutError:
+                continue
+
+    async def _fail_order_timeout(self, order_id: str):
+        self._cleanup_order_tracking(order_id)
+        async with self.db.session_factory() as session:
+            ord_row = await session.get(Order, order_id)
+            if ord_row and ord_row.status == "PENDING":
+                ord_row.status = "FAILED"
+                ord_row.error_code = "QUEUE_TIMEOUT"
+                ord_row.error_message = (
+                    "Timed out waiting in queue for an available healthy Rooter account"
+                )
+                ord_row.completed_at = utcnow()
+                session.add(
+                    OrderEvent(
+                        order_id=order_id,
+                        event_type="FAILED",
+                        message=ord_row.error_message,
                     )
-                    await session.commit()
-                    snap = self._serialize_order(ord_row, include_secrets=False)
+                )
+                await session.commit()
+                snap = self._serialize_order(ord_row, include_secrets=False)
+            else:
+                return
+        await self._post_or_update_telegram_card(
+            order_id=order_id,
+            text=self._format_order_card(
+                snap, stage_text="❌ **Failed — Queue Max Wait Exceeded**"
+            ),
+        )
+        await self._push_webhook_if_configured(order_id)
+
+    async def _fail_order_code(self, order_id: str, error_code: str, error_message: str):
+        self._cleanup_order_tracking(order_id)
+        async with self.db.session_factory() as session:
+            ord_row = await session.get(Order, order_id)
+            if not ord_row:
+                return
+            ord_row.status = "FAILED"
+            ord_row.error_code = error_code
+            ord_row.error_message = error_message
+            ord_row.completed_at = utcnow()
+            session.add(
+                OrderEvent(order_id=order_id, event_type="FAILED", message=error_message)
+            )
+            await session.commit()
+            snap = self._serialize_order(ord_row, include_secrets=False)
+        await self._post_or_update_telegram_card(
+            order_id=order_id,
+            text=self._format_order_card(snap, stage_text=f"❌ **Failed:** {error_message}"),
+        )
+        await self._push_webhook_if_configured(order_id)
+
+    async def _pause_single_order(self, order_id: str, error_code: str, error_message: str):
+        """Holds ONE order without touching the rest of the queue."""
+        self._remove_pending(order_id)
+        async with self.db.session_factory() as session:
+            ord_row = await session.get(Order, order_id)
+            if not ord_row:
+                return
+            ord_row.status = "QUEUED_PAUSED"
+            ord_row.error_code = error_code
+            ord_row.error_message = error_message
+            session.add(
+                OrderEvent(
+                    order_id=order_id,
+                    event_type="PAUSED",
+                    message=f"{error_code}: {error_message}",
+                )
+            )
+            await session.commit()
+            snap = self._serialize_order(ord_row, include_secrets=False)
+        await self._post_or_update_telegram_card(
+            order_id=order_id,
+            text=self._format_order_card(
+                snap,
+                stage_text=f"⏸️ **Held ({error_code})** — Top up / resume to process",
+            ),
+        )
+
+    async def _execute_order_task(
+        self,
+        order_id: str,
+        account,
+        required_amount: float,
+        order_snapshot: dict,
+    ):
+        started_mono = time.monotonic()
+        released_account = False
+        try:
             await self._post_or_update_telegram_card(
                 order_id=order_id,
                 text=self._format_order_card(
-                    snap,
-                    stage_text="⏸️ **Paused — Waiting for Account Balance / Session (`/resume`)**",
+                    order_snapshot,
+                    stage_text=f"⚙️ **Processing on Rooter via Account #{account.id}...**",
                 ),
             )
-            return
 
-        if account is None:
+            product_url = (
+                f"{self.config.rooter_base_url}/product/{order_snapshot['product_keyword']}"
+            )
+            result = await purchase_product(
+                product_url=product_url,
+                target_value=order_snapshot["requested_value"],
+                storage_path=account.session_path,
+                status_callback=None,
+                confirm_future=None,
+                uid_input_callback=None,
+                is_custom=order_snapshot["is_custom"],
+                selected_label=order_snapshot["pack_label"],
+                provided_uid=order_snapshot["gaming_uid"],
+                expected_payable_price=order_snapshot["rooter_payable_price"],
+                price_tolerance=self.config.price_tolerance_inr,
+                dry_run=self.config.dry_run,
+                strict_topup_manual_review=self.config.strict_topup_manual_review,
+                order_ref=order_id,
+            )
+
+            duration = result.get("duration_seconds") or round(time.monotonic() - started_mono, 2)
+            outcome_status = result.get("status", "FAILED")
+            actual_payable = result.get("payable_price")
+            err_code = str(result.get("error_code") or "")
+            mark_unhealthy = (
+                "Session expired/missing during checkout"
+                if err_code in ("SESSION_EXPIRED", "SESSION_MISSING")
+                else None
+            )
+
+            max_retries = max(0, int(getattr(self.config, "max_pre_pay_retries", 2)))
+            current_retries = self._retry_count_by_order.get(order_id, 0)
+            pre_pay_cd = int(getattr(self.config, "pre_pay_cooldown_seconds", 25))
+            is_pre_pay_retryable = self._is_safe_pre_pay_retry(result)
+
+            if is_pre_pay_retryable and current_retries < max_retries:
+                await self.account_manager.finalize_account_order(
+                    account_id=account.id,
+                    order_id=order_id,
+                    reserved_amount=required_amount,
+                    actual_spent=None,
+                    outcome="FAILED",
+                    mark_unhealthy_reason=mark_unhealthy,
+                    transient_failure=(mark_unhealthy is None),
+                    cooldown_seconds_override=pre_pay_cd,
+                )
+                released_account = True
+
+                self._failed_accounts_by_order.setdefault(order_id, set()).add(account.id)
+                new_retry_num = current_retries + 1
+                self._retry_count_by_order[order_id] = new_retry_num
+
+                async with self.db.session_factory() as session:
+                    ord_row = await session.get(Order, order_id)
+                    if ord_row:
+                        ord_row.status = "PENDING"
+                        ord_row.account_id = None
+                        ord_row.started_at = None
+                        ord_row.error_code = f"RETRYING_{err_code}"
+                        ord_row.error_message = (
+                            f"Pre-pay error on Acc #{account.id} ({err_code}); "
+                            f"auto-failing over to another healthy account "
+                            f"(attempt {new_retry_num}/{max_retries})."
+                        )
+                        session.add(
+                            OrderEvent(
+                                order_id=order_id,
+                                event_type="RETRY_FAILOVER",
+                                message=ord_row.error_message,
+                            )
+                        )
+                        await session.commit()
+                        retry_snap = self._serialize_order(ord_row, include_secrets=False)
+                    else:
+                        retry_snap = None
+
+                self._active_tasks.pop(order_id, None)
+                self._enqueue_order_id(order_id, front=True)
+                if retry_snap:
+                    await self._post_or_update_telegram_card(
+                        order_id=order_id,
+                        text=self._format_order_card(
+                            retry_snap,
+                            stage_text=(
+                                f"🔄 **Auto-Failover Retry {new_retry_num}/{max_retries}** "
+                                f"(Acc #{account.id} pre-pay `{err_code}` -> switching account)"
+                            ),
+                        ),
+                    )
+                logger.warning(
+                    "Order %s pre-pay failover %d/%d from Acc #%d (%s)",
+                    order_id,
+                    new_retry_num,
+                    max_retries,
+                    account.id,
+                    err_code,
+                )
+                return
+
+            if outcome_status == "COMPLETED" and duration > 0:
+                self._avg_delivery_sec = round(
+                    (self._avg_delivery_sec * 0.7) + (float(duration) * 0.3), 2
+                )
+
+            transient_fail = outcome_status == "FAILED" and err_code in (
+                "PAYMENT_FAILED",
+                "AUTOMATION_EXCEPTION",
+            )
+
+            # Escalate UI drift signals to CatalogSyncService (auto-pauses ONLY the broken product)
+            if result.get("ui_drift"):
+                await self.catalog_sync.record_ui_drift_signal(
+                    keyword=order_snapshot["product_keyword"],
+                    reason=f"{err_code}: {result.get('error', '')}",
+                    screenshot_path=result.get("screenshot_path"),
+                )
+
+            await self.account_manager.finalize_account_order(
+                account_id=account.id,
+                order_id=order_id,
+                reserved_amount=required_amount,
+                actual_spent=actual_payable
+                if outcome_status in ("COMPLETED", "MANUAL_REVIEW")
+                else None,
+                outcome=outcome_status,
+                mark_unhealthy_reason=mark_unhealthy,
+                wallet_after=result.get("wallet_after"),
+                transient_failure=transient_fail,
+            )
+            released_account = True
+
+            plain_code = result.get("code")
+            plain_pin = result.get("pin")
             async with self.db.session_factory() as session:
                 ord_row = await session.get(Order, order_id)
-                if ord_row:
-                    ord_row.status = "FAILED"
-                    ord_row.error_code = "QUEUE_TIMEOUT"
-                    ord_row.error_message = "Timed out waiting for a free Rooter account"
+                ord_row.status = outcome_status
+                ord_row.delivery_type = result.get("delivery_type")
+                ord_row.provider_order_id = result.get("provider_order_id")
+                ord_row.duration_seconds = duration
+                ord_row.screenshot_path = result.get("screenshot_path")
+                ord_row.completed_at = utcnow()
+
+                if actual_payable is not None and actual_payable > 0:
+                    ord_row.rooter_payable_price = round(float(actual_payable), 2)
+                    ord_row.net_profit = calculate_net_profit(
+                        ord_row.customer_price, ord_row.rooter_payable_price
+                    )
+
+                if outcome_status == "COMPLETED":
+                    ord_row.encrypted_code = self.cipher.encrypt(plain_code)
+                    ord_row.encrypted_pin = self.cipher.encrypt(plain_pin)
+                    ord_row.error_code = None
+                    ord_row.error_message = None
+                else:
+                    ord_row.error_code = err_code or "FAILED"
+                    ord_row.error_message = result.get("error")
+
+                session.add(
+                    OrderEvent(
+                        order_id=order_id,
+                        event_type=outcome_status,
+                        message=result.get("error")
+                        or f"Completed in {duration}s ({result.get('delivery_type')})",
+                    )
+                )
+                await session.commit()
+                final_snapshot = self._serialize_order(ord_row, include_secrets=False)
+
+            self._cleanup_order_tracking(order_id)
+
+            if outcome_status == "MANUAL_REVIEW":
+                await _send_notifier_alert(
+                    self.notifier,
+                    f"⚠️ **MANUAL REVIEW REQUIRED:** Order `{final_snapshot['external_order_id']}` "
+                    f"({final_snapshot['product_name']}). Rooter ID: "
+                    f"`{final_snapshot.get('provider_order_id') or 'N/A'}`. "
+                    "Verify screenshot on Admin Panel — do NOT auto-refund or auto-retry!",
+                    alert_type="MANUAL_REVIEW",
+                    severity="WARNING",
+                    title=f"Manual Review: {final_snapshot['external_order_id']}",
+                    order_id=order_id,
+                    product_keyword=final_snapshot["product_keyword"],
+                    screenshot_path=final_snapshot.get("screenshot_path"),
+                )
+
+            exchange_delivery_label = "📦 Ready for Exchange Pickup"
+            if outcome_status == "COMPLETED" and final_snapshot.get("callback_url"):
+                pushed = await self._push_webhook_if_configured(order_id)
+                if pushed:
+                    self._exchange_received_orders.add(order_id)
+                    exchange_delivery_label = "✅ Received by Exchange (Webhook Confirmed)"
+                else:
+                    exchange_delivery_label = "⚠️ Webhook Pending — Ready via API Poll"
+            elif outcome_status in ("FAILED", "MANUAL_REVIEW") and final_snapshot.get(
+                "callback_url"
+            ):
+                await self._push_webhook_if_configured(order_id)
+
+            if outcome_status == "COMPLETED":
+                await self._post_or_update_telegram_card(
+                    order_id=order_id,
+                    text=self._format_completed_card(
+                        final_snapshot,
+                        code=plain_code,
+                        pin=plain_pin,
+                        exchange_delivery_label=exchange_delivery_label,
+                    ),
+                )
+            elif outcome_status == "MANUAL_REVIEW":
+                await self._post_or_update_telegram_card(
+                    order_id=order_id,
+                    text=self._format_order_card(
+                        final_snapshot,
+                        stage_text=(
+                            f"⚠️ **MANUAL REVIEW REQUIRED** ({duration:.1f}s)\n"
+                            f"• **Reason:** {final_snapshot.get('error_message')}\n"
+                            f"• **Rooter Order ID:** "
+                            f"`{final_snapshot.get('provider_order_id') or 'N/A'}`\n"
+                            "• Auto-retry disabled for safety. Verify on Rooter & resolve via Admin Panel."
+                        ),
+                    ),
+                    followup_photo=final_snapshot.get("screenshot_path"),
+                )
+            else:
+                await self._post_or_update_telegram_card(
+                    order_id=order_id,
+                    text=self._format_order_card(
+                        final_snapshot,
+                        stage_text=(
+                            f"❌ **Order Failed** ({duration:.1f}s)\n"
+                            f"• **Code:** `{final_snapshot.get('error_code') or 'FAILED'}`\n"
+                            f"• **Reason:** {final_snapshot.get('error_message') or 'Unknown error'}\n"
+                            "• Exchange can trigger instant auto-refund."
+                        ),
+                    ),
+                    followup_photo=final_snapshot.get("screenshot_path"),
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.exception(
+                "Unhandled error executing order %s on Acc #%s: %s", order_id, account.id, e
+            )
+            if not released_account:
+                await self.account_manager.finalize_account_order(
+                    account_id=account.id,
+                    order_id=order_id,
+                    reserved_amount=required_amount,
+                    actual_spent=None,
+                    outcome="MANUAL_REVIEW",
+                    transient_failure=True,
+                )
+                released_account = True
+            self._cleanup_order_tracking(order_id)
+            async with self.db.session_factory() as session:
+                ord_row = await session.get(Order, order_id)
+                if ord_row and ord_row.status == "PROCESSING":
+                    ord_row.status = "MANUAL_REVIEW"
+                    ord_row.error_code = "ENGINE_UNHANDLED_EXCEPTION"
+                    ord_row.error_message = str(e)[:300]
                     ord_row.completed_at = utcnow()
                     session.add(
                         OrderEvent(
                             order_id=order_id,
-                            event_type="FAILED",
+                            event_type="MANUAL_REVIEW",
                             message=ord_row.error_message,
                         )
                     )
                     await session.commit()
-                    snap = self._serialize_order(ord_row, include_secrets=False)
-            await self._post_or_update_telegram_card(
-                order_id=order_id,
-                text=self._format_order_card(
-                    snap, stage_text="❌ **Failed — Account Queue Timeout**"
-                ),
-            )
-            await self._push_webhook_if_configured(order_id)
-            return
+        finally:
+            if not released_account:
+                try:
+                    await self.account_manager.finalize_account_order(
+                        account_id=account.id,
+                        order_id=order_id,
+                        reserved_amount=required_amount,
+                        actual_spent=None,
+                        outcome="CANCELLED",
+                    )
+                except Exception:
+                    pass
+            self._active_tasks.pop(order_id, None)
+            self._wakeup_event.set()
 
-        # Mark order PROCESSING before browser checkout starts
-        started_mono = time.monotonic()
+    async def get_queue_status(self) -> dict:
+        paused, pause_reason = await self.account_manager.is_purchases_paused()
+        now_mono = time.monotonic()
+        pending_items = []
+        active_items = []
+
         async with self.db.session_factory() as session:
-            ord_row = await session.get(Order, order_id)
-            ord_row.status = "PROCESSING"
-            ord_row.account_id = account.id
-            ord_row.started_at = utcnow()
-            session.add(
-                OrderEvent(
-                    order_id=order_id,
-                    event_type="PROCESSING",
-                    message=f"Allocated {account.name} (Worker #{worker_num})",
+            for idx, oid in enumerate(list(self._pending_order_ids), start=1):
+                row = await session.get(Order, oid)
+                if not row:
+                    continue
+                pos, eta = self._get_queue_estimate(oid)
+                pending_items.append(
+                    {
+                        "order_id": row.id,
+                        "external_order_id": row.external_order_id,
+                        "product_keyword": row.product_keyword,
+                        "product_name": row.product_name,
+                        "amount": row.rooter_payable_price,
+                        "queue_position": pos or idx,
+                        "estimated_wait_seconds": eta,
+                        "waited_seconds": round(
+                            max(0.0, now_mono - self._enqueued_mono.get(oid, now_mono)), 1
+                        ),
+                        "retry_count": self._retry_count_by_order.get(oid, 0),
+                    }
                 )
-            )
-            await session.commit()
-            order_snapshot = self._serialize_order(ord_row, include_secrets=False)
+            for oid in list(self._active_tasks.keys()):
+                row = await session.get(Order, oid)
+                if not row:
+                    continue
+                active_items.append(
+                    {
+                        "order_id": row.id,
+                        "external_order_id": row.external_order_id,
+                        "product_keyword": row.product_keyword,
+                        "amount": row.rooter_payable_price,
+                        "account_id": row.account_id,
+                        "retry_count": self._retry_count_by_order.get(oid, 0),
+                        "started_at": to_utc_iso(row.started_at),
+                    }
+                )
 
-        await self._post_or_update_telegram_card(
-            order_id=order_id,
-            text=self._format_order_card(
-                order_snapshot,
-                stage_text=f"⚙️ **Processing on Rooter via Account #{account.id}...**",
+        return {
+            "purchases_paused": paused,
+            "pause_reason": pause_reason,
+            "pending_count": len(pending_items),
+            "active_count": len(active_items),
+            "max_concurrent_checkouts": self._effective_concurrency_limit(),
+            "avg_delivery_seconds": self._avg_delivery_sec,
+            "account_min_gap_seconds": float(
+                getattr(self.config, "account_min_gap_seconds", 3.0)
             ),
-        )
-
-        # Execute decoupled Rooter purchase engine
-        product_url = f"{self.config.rooter_base_url}/product/{order_snapshot['product_keyword']}"
-        result = await purchase_product(
-            product_url=product_url,
-            target_value=order_snapshot["requested_value"],
-            storage_path=account.session_path,
-            status_callback=None,
-            confirm_future=None,
-            uid_input_callback=None,
-            is_custom=order_snapshot["is_custom"],
-            selected_label=order_snapshot["pack_label"],
-            provided_uid=order_snapshot["gaming_uid"],
-            expected_payable_price=order_snapshot["rooter_payable_price"],
-            price_tolerance=self.config.price_tolerance_inr,
-            dry_run=self.config.dry_run,
-            strict_topup_manual_review=self.config.strict_topup_manual_review,
-            order_ref=order_id,
-        )
-
-        duration = result.get("duration_seconds") or round(time.monotonic() - started_mono, 2)
-        outcome_status = result.get("status", "FAILED")
-        actual_payable = result.get("payable_price")
-        err_code = result.get("error_code")
-        mark_unhealthy = (
-            "Session expired during checkout" if err_code == "SESSION_EXPIRED" else None
-        )
-        transient_fail = outcome_status == "FAILED" and err_code in (
-            "PAYMENT_FAILED",
-            "AUTOMATION_EXCEPTION",
-        )
-
-        # Escalate UI drift signals to CatalogSyncService (auto-pauses ONLY the broken product)
-        if result.get("ui_drift"):
-            await self.catalog_sync.record_ui_drift_signal(
-                keyword=order_snapshot["product_keyword"],
-                reason=f"{err_code}: {result.get('error', '')}",
-                screenshot_path=result.get("screenshot_path"),
-            )
-
-        # Release account lock, sync closing wallet balance & apply circuit-breaker if needed
-        await self.account_manager.finalize_account_order(
-            account_id=account.id,
-            order_id=order_id,
-            reserved_amount=required_amount,
-            actual_spent=actual_payable if outcome_status in ("COMPLETED", "MANUAL_REVIEW") else None,
-            outcome=outcome_status,
-            mark_unhealthy_reason=mark_unhealthy,
-            wallet_after=result.get("wallet_after"),
-            transient_failure=transient_fail,
-        )
-
-        # Persist final order state with encrypted voucher credentials & exact Decimal profit
-        plain_code = result.get("code")
-        plain_pin = result.get("pin")
-        async with self.db.session_factory() as session:
-            ord_row = await session.get(Order, order_id)
-            ord_row.status = outcome_status
-            ord_row.delivery_type = result.get("delivery_type")
-            ord_row.provider_order_id = result.get("provider_order_id")
-            ord_row.duration_seconds = duration
-            ord_row.screenshot_path = result.get("screenshot_path")
-            ord_row.completed_at = utcnow()
-
-            if actual_payable is not None and actual_payable > 0:
-                ord_row.rooter_payable_price = round(float(actual_payable), 2)
-                ord_row.net_profit = calculate_net_profit(
-                    ord_row.customer_price, ord_row.rooter_payable_price
-                )
-
-            if outcome_status == "COMPLETED":
-                ord_row.encrypted_code = self.cipher.encrypt(plain_code)
-                ord_row.encrypted_pin = self.cipher.encrypt(plain_pin)
-                ord_row.error_code = None
-                ord_row.error_message = None
-            else:
-                ord_row.error_code = err_code
-                ord_row.error_message = result.get("error")
-
-            session.add(
-                OrderEvent(
-                    order_id=order_id,
-                    event_type=outcome_status,
-                    message=result.get("error")
-                    or f"Completed in {duration}s ({result.get('delivery_type')})",
-                )
-            )
-            await session.commit()
-            final_snapshot = self._serialize_order(ord_row, include_secrets=False)
-
-        if outcome_status == "MANUAL_REVIEW":
-            await _send_notifier_alert(
-                self.notifier,
-                f"⚠️ **MANUAL REVIEW REQUIRED:** Order `{final_snapshot['external_order_id']}` "
-                f"({final_snapshot['product_name']}). Rooter ID: `{final_snapshot.get('provider_order_id') or 'N/A'}`. "
-                "Verify screenshot on Admin Panel — do NOT auto-refund or auto-retry!",
-                alert_type="MANUAL_REVIEW",
-                severity="WARNING",
-                title=f"Manual Review: {final_snapshot['external_order_id']}",
-                order_id=order_id,
-                product_keyword=final_snapshot["product_keyword"],
-                screenshot_path=final_snapshot.get("screenshot_path"),
-            )
-
-        # Push HMAC-signed webhook with exponential backoff retries if callback_url provided
-        exchange_delivery_label = "📦 Ready for Exchange Pickup"
-        if outcome_status == "COMPLETED" and final_snapshot.get("callback_url"):
-            pushed = await self._push_webhook_if_configured(order_id)
-            if pushed:
-                self._exchange_received_orders.add(order_id)
-                exchange_delivery_label = "✅ Received by Exchange (Webhook Confirmed)"
-            else:
-                exchange_delivery_label = "⚠️ Webhook Pending — Ready via API Poll"
-        elif outcome_status in ("FAILED", "MANUAL_REVIEW") and final_snapshot.get("callback_url"):
-            await self._push_webhook_if_configured(order_id)
-
-        # Update Telegram Order Card in-place (graceful no-op in headless Website-only mode)
-        if outcome_status == "COMPLETED":
-            updated_text = self._format_completed_card(
-                final_snapshot,
-                code=plain_code,
-                pin=plain_pin,
-                exchange_delivery_label=exchange_delivery_label,
-            )
-            await self._post_or_update_telegram_card(order_id=order_id, text=updated_text)
-        elif outcome_status == "MANUAL_REVIEW":
-            updated_text = self._format_order_card(
-                final_snapshot,
-                stage_text=(
-                    f"⚠️ **MANUAL REVIEW REQUIRED** ({duration:.1f}s)\n"
-                    f"• **Reason:** {final_snapshot.get('error_message')}\n"
-                    f"• **Rooter Order ID:** `{final_snapshot.get('provider_order_id') or 'N/A'}`\n"
-                    "• Auto-retry disabled for safety. Verify on Rooter & resolve via Admin Panel."
-                ),
-            )
-            await self._post_or_update_telegram_card(
-                order_id=order_id,
-                text=updated_text,
-                followup_photo=final_snapshot.get("screenshot_path"),
-            )
-        else:
-            updated_text = self._format_order_card(
-                final_snapshot,
-                stage_text=(
-                    f"❌ **Order Failed** ({duration:.1f}s)\n"
-                    f"• **Code:** `{final_snapshot.get('error_code') or 'FAILED'}`\n"
-                    f"• **Reason:** {final_snapshot.get('error_message') or 'Unknown error'}\n"
-                    "• Exchange can trigger instant auto-refund."
-                ),
-            )
-            await self._post_or_update_telegram_card(
-                order_id=order_id,
-                text=updated_text,
-                followup_photo=final_snapshot.get("screenshot_path"),
-            )
+            "checkout_start_stagger_seconds": float(
+                getattr(self.config, "checkout_start_stagger_seconds", 1.5)
+            ),
+            "max_pre_pay_retries": int(getattr(self.config, "max_pre_pay_retries", 2)),
+            "pending_orders": pending_items,
+            "active_orders": active_items,
+            "account_pool": await self.account_manager.get_pool_metrics(),
+        }
 
     async def _push_webhook_if_configured(self, order_id: str) -> bool:
         """Delivers HMAC-SHA256 signed webhook with exponential backoff retries (0s, 1s, 3s, 8s)."""
@@ -852,6 +1291,7 @@ class OrderEngine:
         return data
 
     def _serialize_order(self, order: Order, include_secrets: bool = False) -> dict:
+        queue_pos, eta_sec = self._get_queue_estimate(order.id)
         payload = {
             "order_id": order.id,
             "external_order_id": order.external_order_id,
@@ -873,6 +1313,13 @@ class OrderEngine:
             "duration_seconds": order.duration_seconds,
             "error_code": order.error_code,
             "error_message": order.error_message,
+            "queue_position": queue_pos
+            if order.status == "PENDING"
+            else (0 if order.status == "PROCESSING" else None),
+            "estimated_wait_seconds": eta_sec
+            if order.status in ("PENDING", "PROCESSING")
+            else None,
+            "retry_count": self._retry_count_by_order.get(order.id, 0),
             "has_screenshot": bool(order.screenshot_path and os.path.exists(order.screenshot_path)),
             "screenshot_path": order.screenshot_path,
             "callback_url": order.callback_url,
