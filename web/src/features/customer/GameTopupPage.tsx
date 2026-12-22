@@ -664,6 +664,7 @@ export function GameTopupPage() {
                       ordersPath="/customer/game-topup/orders"
                       accent="purple"
                       onRefresh={() => void orderStatus.refetch()}
+                      onClose={closeModal}
                       isFetching={orderStatus.isFetching}
                     />
                   ) : isTopup ? (

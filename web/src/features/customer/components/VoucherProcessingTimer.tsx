@@ -12,6 +12,7 @@ interface VoucherProcessingTimerProps {
   ordersPath?: string
   accent?: 'amber' | 'purple'
   onRefresh?: () => void
+  onClose?: () => void
   isFetching?: boolean
 }
 
@@ -20,6 +21,11 @@ interface VoucherProcessingTimerProps {
  * order is still `PENDING` or `PROCESSING`. Anchored to `createdAt` (clamped
  * against client/server clock skew) and automatically yields as soon as the
  * 2-second status poll observes `COMPLETED`, `FAILED`, or `MANUAL_REVIEW`.
+ *
+ * Past the estimated wait the countdown is over, so a spinner here would just
+ * spin for as long as the customer kept the window open. Instead the screen
+ * hands the wait back: the money is safe, the window can be closed, and the
+ * order settles into the history list on its own.
  */
 export function VoucherProcessingTimer({
   createdAt,
@@ -28,6 +34,7 @@ export function VoucherProcessingTimer({
   ordersPath = '/customer/gift-cards/orders',
   accent = 'amber',
   onRefresh,
+  onClose,
   isFetching = false,
 }: VoucherProcessingTimerProps) {
   const startMs = useMemo(() => {
@@ -70,6 +77,69 @@ export function VoucherProcessingTimer({
     ? 'bg-purple-500/15 text-purple-600 dark:text-purple-300 ring-purple-500/25'
     : 'bg-[#f7a83b]/15 text-amber-700 dark:text-[#ffd166] ring-[#f7a83b]/25'
 
+  const checkStatusButton = onRefresh && (
+    <button
+      type="button"
+      onClick={onRefresh}
+      disabled={isFetching}
+      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-60"
+    >
+      <RefreshCw className={cn('w-3 h-3', isFetching && 'animate-spin')} />
+      <span>Check status</span>
+    </button>
+  )
+
+  const historyLink = (
+    <Link
+      to={ordersPath}
+      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
+    >
+      <span>View History</span>
+    </Link>
+  )
+
+  if (isOverdue) {
+    return (
+      <div className="py-3 space-y-4 text-center">
+        <div
+          className={cn(
+            'w-16 h-16 rounded-full flex items-center justify-center mx-auto ring-8',
+            isPurple
+              ? 'bg-purple-500/15 text-purple-600 dark:text-purple-300 ring-purple-500/10'
+              : 'bg-[#f7a83b]/15 text-amber-600 dark:text-[#ffd166] ring-[#f7a83b]/10',
+          )}
+        >
+          <ShieldCheck className="w-8 h-8" />
+        </div>
+
+        <div className="space-y-1.5 px-1">
+          <h4 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+            This order is taking a little longer
+          </h4>
+          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed max-w-xs mx-auto">
+            Your money is safe. You can close this window — your {itemLabel} shows up in your order
+            list as soon as it is done.
+          </p>
+        </div>
+
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full py-3 rounded-2xl font-black text-sm bg-emerald-600 hover:bg-emerald-500 text-white transition-colors cursor-pointer"
+          >
+            Close
+          </button>
+        )}
+
+        <div className="flex items-center justify-center gap-2">
+          {checkStatusButton}
+          {historyLink}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="py-3 space-y-4 text-center">
       {/* Circular Countdown Ring */}
@@ -91,33 +161,18 @@ export function VoucherProcessingTimer({
             strokeWidth="6"
             strokeLinecap="round"
             strokeDasharray={circumference}
-            strokeDashoffset={isOverdue ? 0 : strokeDashoffset}
-            className={cn(
-              ringStrokeClass,
-              'transition-[stroke-dashoffset] duration-700 ease-linear',
-              isOverdue && 'animate-pulse',
-            )}
+            strokeDashoffset={strokeDashoffset}
+            className={cn(ringStrokeClass, 'transition-[stroke-dashoffset] duration-700 ease-linear')}
           />
         </svg>
 
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          {isOverdue ? (
-            <Loader2
-              className={cn(
-                'w-6 h-6 animate-spin',
-                isPurple ? 'text-purple-500' : 'text-[#f7a83b]',
-              )}
-            />
-          ) : (
-            <>
-              <span className="font-mono text-lg font-black tracking-tight text-slate-900 dark:text-white tabular-nums leading-none">
-                {formattedTime}
-              </span>
-              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mt-1">
-                Est. wait
-              </span>
-            </>
-          )}
+          <span className="font-mono text-lg font-black tracking-tight text-slate-900 dark:text-white tabular-nums leading-none">
+            {formattedTime}
+          </span>
+          <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mt-1">
+            Est. wait
+          </span>
         </div>
       </div>
 
@@ -134,15 +189,12 @@ export function VoucherProcessingTimer({
         </span>
 
         <h4 className="text-sm sm:text-base font-black text-slate-900 dark:text-white pt-0.5">
-          {isOverdue
-            ? `Almost ready — confirming your ${itemLabel}…`
-            : `Finalising your ${itemLabel}…`}
+          Finalising your {itemLabel}…
         </h4>
 
         <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed max-w-xs mx-auto">
-          {isOverdue
-            ? 'Provider confirmation is taking a few extra seconds. Stay here or check your voucher history anytime.'
-            : `Usually takes up to 2 minutes. Your ${itemLabel} will unlock automatically as soon as the provider issues it.`}
+          Usually takes up to 2 minutes. Your {itemLabel} will unlock automatically as soon as the
+          provider issues it.
         </p>
       </div>
 
@@ -177,24 +229,8 @@ export function VoucherProcessingTimer({
 
       {/* Manual Refresh + History Escape Hatch */}
       <div className="flex items-center justify-center gap-2 pt-0.5">
-        {onRefresh && (
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={isFetching}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-60"
-          >
-            <RefreshCw className={cn('w-3 h-3', isFetching && 'animate-spin')} />
-            <span>Check status</span>
-          </button>
-        )}
-
-        <Link
-          to={ordersPath}
-          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
-        >
-          <span>View History</span>
-        </Link>
+        {checkStatusButton}
+        {historyLink}
       </div>
     </div>
   )

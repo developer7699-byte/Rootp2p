@@ -1103,7 +1103,7 @@ function orderStatusBadge(status: GiftCardOrder['status']) {
     }
   }
   return {
-    label: 'Processing',
+    label: 'In progress',
     cls: 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/25',
   }
 }
@@ -1175,11 +1175,11 @@ function GiftHistoryCode({ order }: { order: GiftCardOrder }) {
     return (
       <div className="p-3 rounded-2xl bg-sky-50/70 dark:bg-sky-950/25 border border-sky-200/70 dark:border-sky-900/50 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Loader2 className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 animate-spin shrink-0" />
-          <span className="text-[11px] font-bold text-sky-700 dark:text-sky-300">Processing</span>
+          <Clock className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+          <span className="text-[11px] font-bold text-sky-700 dark:text-sky-300">In progress</span>
         </div>
         <span className="text-[10px] font-medium text-sky-600/80 dark:text-sky-400/80">
-          Issuing code…
+          USDT safe
         </span>
       </div>
     )

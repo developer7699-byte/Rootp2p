@@ -1056,6 +1056,7 @@ export function GiftCardsPage() {
                       ordersPath="/customer/gift-cards/orders"
                       accent="amber"
                       onRefresh={() => void orderStatus.refetch()}
+                      onClose={closeModal}
                       isFetching={orderStatus.isFetching}
                     />
                   ) : isTopup ? (
