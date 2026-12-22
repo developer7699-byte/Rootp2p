@@ -8,17 +8,10 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
-  Flame,
-  Globe,
-  Loader2,
-  MessageSquare,
-  Phone,
   Receipt,
-  RefreshCw,
   ShieldCheck,
   Smartphone,
   X,
-  Zap,
 } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
 import { newIdempotencyKey } from '@/lib/idempotency'
@@ -92,6 +85,8 @@ export function RechargePage({ service }: { service: ServiceType }) {
   const [amount, setAmount] = useState(() =>
     WHOLE_RUPEES.test(prefillAmount.trim()) ? prefillAmount.trim() : '',
   )
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const pickerRef = useRef<HTMLDivElement | null>(null)
   const [step, setStep] = useState<Step>('form')
   const [order, setOrder] = useState<RechargeOrder | null>(null)
   const [payError, setPayError] = useState<string | null>(null)
@@ -118,12 +113,24 @@ export function RechargePage({ service }: { service: ServiceType }) {
 
   useEffect(() => {
     setOperatorCode(null)
+    setPickerOpen(false)
     setNumber('')
     setAmount(WHOLE_RUPEES.test(prefillAmount.trim()) ? prefillAmount.trim() : '')
     setStep('form')
     setOrder(null)
     setPayError(null)
   }, [service, prefillAmount])
+
+  useEffect(() => {
+    if (!pickerOpen) return
+    const onOutside = (e: MouseEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setPickerOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onOutside)
+    return () => document.removeEventListener('mousedown', onOutside)
+  }, [pickerOpen])
 
   const amountIsWhole = WHOLE_RUPEES.test(amount.trim())
   const clearsFloor =
@@ -317,23 +324,70 @@ export function RechargePage({ service }: { service: ServiceType }) {
             <span className="text-[10.5px] text-slate-500 dark:text-[#94A3B8] font-extrabold uppercase tracking-wider block">
               Select Operator
             </span>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {operators.map((op) => (
-                <button
-                  key={op.code}
-                  type="button"
-                  onClick={() => setOperatorCode(op.code)}
+            {/* A list rather than a grid of tiles. Three columns truncated
+                "Vi (Vodafone)" to "Vi (V…" and both BSNL products to "BSNL…",
+                which is precisely the ambiguity the six-code table exists to
+                remove — the customer could no longer tell the pair apart. */}
+            <div className="relative" ref={pickerRef}>
+              <button
+                type="button"
+                aria-label="Select operator"
+                aria-haspopup="listbox"
+                aria-expanded={pickerOpen}
+                onClick={() => setPickerOpen((v) => !v)}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-slate-50 dark:bg-[#0E1626] border border-slate-200 dark:border-[#24324D] hover:border-indigo-400/60 transition-all cursor-pointer text-left"
+              >
+                {operator ? (
+                  <>
+                    <OperatorBrandMark code={operator.code} name={operator.name} />
+                    <span className="flex-1 min-w-0 text-[13px] font-black text-slate-900 dark:text-white truncate">
+                      {operator.name}
+                    </span>
+                  </>
+                ) : (
+                  <span className="flex-1 text-[13px] font-bold text-slate-400">
+                    Choose your operator
+                  </span>
+                )}
+                <ChevronDown
                   className={cn(
-                    'flex items-center gap-2 py-2 px-2.5 rounded-2xl text-xs font-bold border transition-all cursor-pointer text-left',
-                    operator?.code === op.code
-                      ? 'border-indigo-500 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 font-black'
-                      : 'border-slate-200 dark:border-[#24324D] text-slate-600 dark:text-slate-400 hover:border-indigo-400/60',
+                    'w-4 h-4 text-slate-400 shrink-0 transition-transform',
+                    pickerOpen && 'rotate-180',
                   )}
+                />
+              </button>
+
+              {pickerOpen && (
+                <div
+                  role="listbox"
+                  className="absolute z-20 mt-1.5 w-full max-h-64 overflow-y-auto rounded-2xl bg-white dark:bg-[#0E1626] border border-slate-200 dark:border-[#24324D] shadow-xl p-1 space-y-0.5"
                 >
-                  <OperatorBrandMark code={op.code} name={op.name} />
-                  <span className="truncate">{op.name}</span>
-                </button>
-              ))}
+                  {operators.map((op) => (
+                    <button
+                      key={op.code}
+                      type="button"
+                      onClick={() => {
+                        setOperatorCode(op.code)
+                        setPickerOpen(false)
+                      }}
+                      className={cn(
+                        'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-bold transition-colors cursor-pointer text-left',
+                        operator?.code === op.code
+                          ? 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 font-black'
+                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#162133]',
+                      )}
+                    >
+                      <OperatorBrandMark code={op.code} name={op.name} />
+                      {/* Never truncated: the full name is the only thing
+                          telling the two BSNL products apart. */}
+                      <span className="flex-1 min-w-0">{op.name}</span>
+                      {operator?.code === op.code && (
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

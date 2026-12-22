@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Outlet } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -85,8 +86,15 @@ function mountAt(path: string) {
   )
 }
 
+/** The operator picker is a dropdown; its contents need it opened. */
+async function openOperators() {
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: /select operator/i }))
+}
+
 it('serves the real recharge screen at /customer/utilities/mobile-recharge', async () => {
   mountAt('/customer/utilities/mobile-recharge')
+  await openOperators()
 
   // Served by GET /v1/recharge/operators. `BSNL Top-up` is the giveaway: the
   // mock's four buttons said plain "BSNL", which cannot say which of the two
@@ -97,6 +105,7 @@ it('serves the real recharge screen at /customer/utilities/mobile-recharge', asy
 
 it('serves the real DTH screen at /customer/utilities/dth', async () => {
   mountAt('/customer/utilities/dth')
+  await openOperators()
 
   expect(await screen.findByRole('button', { name: /Tata Play/ })).toBeInTheDocument()
   // The DTH identifier is labelled by the operator, not by one word for all five.

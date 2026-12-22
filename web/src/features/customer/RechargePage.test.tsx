@@ -112,11 +112,24 @@ function mount(service: ServiceType = 'MOBILE') {
   )
 }
 
+/** The picker is a dropdown. Open it; the operators are inside. */
+async function openOperators(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: /select operator/i }))
+}
+
+/** Open the picker and choose one. */
+async function chooseOperator(
+  user: ReturnType<typeof userEvent.setup>,
+  name: RegExp,
+) {
+  await openOperators(user)
+  await user.click(await screen.findByRole('button', { name }))
+}
+
 /** Fill in a valid recharge and submit it. */
 async function payFor(number: string, amount = '299') {
   const user = userEvent.setup()
-  await screen.findByRole('button', { name: /Jio/ })
-  await user.click(screen.getByRole('button', { name: /^Jio$/ }))
+  await chooseOperator(user, /^Jio$/)
   await user.clear(screen.getByLabelText(/Mobile number/i))
   await user.type(screen.getByLabelText(/Mobile number/i), number)
   await user.clear(screen.getByLabelText(/Amount/i))
@@ -126,7 +139,9 @@ async function payFor(number: string, amount = '299') {
 }
 
 it('builds the operator picker from the server, not a hardcoded list', async () => {
+  const user = userEvent.setup()
   mount('MOBILE')
+  await openOperators(user)
 
   // All six mobile codes, including the two pairs a four-button picker cannot
   // express.
@@ -139,7 +154,9 @@ it('builds the operator picker from the server, not a hardcoded list', async () 
 })
 
 it('shows only DTH operators on the DTH route', async () => {
+  const user = userEvent.setup()
   mount('DTH')
+  await openOperators(user)
 
   expect(await screen.findByRole('button', { name: /Tata Play/ })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: /Dish TV/ })).toBeInTheDocument()
@@ -152,13 +169,13 @@ it('labels the number field from the selected operator, never a word of its own'
   const user = userEvent.setup()
   mount('DTH')
 
-  await user.click(await screen.findByRole('button', { name: /Tata Play/ }))
+  await chooseOperator(user, /Tata Play/)
   expect(screen.getByLabelText(/Subscriber ID/i)).toBeInTheDocument()
 
-  await user.click(screen.getByRole('button', { name: /Sun Direct/ }))
+  await chooseOperator(user, /Sun Direct/)
   expect(screen.getByLabelText(/Smart card number/i)).toBeInTheDocument()
 
-  await user.click(screen.getByRole('button', { name: /Videocon d2h/ }))
+  await chooseOperator(user, /Videocon d2h/)
   expect(screen.getByLabelText(/Customer ID/i)).toBeInTheDocument()
 })
 
@@ -166,7 +183,7 @@ it('prints the USDT figure the server computed, without recomputing it', async (
   const user = userEvent.setup()
   mount('MOBILE')
 
-  await screen.findByRole('button', { name: /^Jio$/ })
+  await screen.findByRole('button', { name: /select operator/i })
   await user.clear(screen.getByLabelText(/Amount/i))
   await user.type(screen.getByLabelText(/Amount/i), '299')
 
@@ -186,7 +203,7 @@ it('asks the server for the quote rather than dividing the amount itself', async
   const user = userEvent.setup()
   mount('MOBILE')
 
-  await screen.findByRole('button', { name: /^Jio$/ })
+  await screen.findByRole('button', { name: /select operator/i })
   await user.clear(screen.getByLabelText(/Amount/i))
   await user.type(screen.getByLabelText(/Amount/i), '299')
 
@@ -198,7 +215,7 @@ it('disables pay and says why when pricing is unavailable', async () => {
   mockFetchQuote.mockRejectedValue(new Error('Pricing is unavailable'))
   mount('MOBILE')
 
-  await screen.findByRole('button', { name: /^Jio$/ })
+  await screen.findByRole('button', { name: /select operator/i })
   await user.clear(screen.getByLabelText(/Mobile number/i))
   await user.type(screen.getByLabelText(/Mobile number/i), '9876543210')
   await user.clear(screen.getByLabelText(/Amount/i))
@@ -216,7 +233,7 @@ it('refuses an amount below the vendor floor before anything is sent', async () 
   const user = userEvent.setup()
   mount('MOBILE')
 
-  await screen.findByRole('button', { name: /^Jio$/ })
+  await screen.findByRole('button', { name: /select operator/i })
   await user.clear(screen.getByLabelText(/Mobile number/i))
   await user.type(screen.getByLabelText(/Mobile number/i), '9876543210')
   await user.clear(screen.getByLabelText(/Amount/i))
@@ -230,7 +247,7 @@ it('refuses a mobile number that is not ten digits', async () => {
   const user = userEvent.setup()
   mount('MOBILE')
 
-  await screen.findByRole('button', { name: /^Jio$/ })
+  await screen.findByRole('button', { name: /select operator/i })
   await user.clear(screen.getByLabelText(/Mobile number/i))
   await user.type(screen.getByLabelText(/Mobile number/i), '98765')
   await user.clear(screen.getByLabelText(/Amount/i))
@@ -245,7 +262,7 @@ it('accepts a DTH identifier the brand issues in its own length', async () => {
   const user = userEvent.setup()
   mount('DTH')
 
-  await user.click(await screen.findByRole('button', { name: /Tata Play/ }))
+  await chooseOperator(user, /Tata Play/)
   await user.clear(screen.getByLabelText(/Subscriber ID/i))
   await user.type(screen.getByLabelText(/Subscriber ID/i), '30001234')
   await user.clear(screen.getByLabelText(/Amount/i))
