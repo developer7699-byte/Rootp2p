@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
 import { newIdempotencyKey } from '@/lib/idempotency'
+import { OperatorBrandMark } from '@/features/recharge/OperatorBrandMark'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/lib/api'
 import {
@@ -73,21 +74,6 @@ function useDebounced<T>(value: T, ms: number): T {
     return () => clearTimeout(id)
   }, [value, ms])
   return settled
-}
-
-function operatorBadge(name: string): { short: string; bg: string; text: string } {
-  const n = name.toLowerCase()
-  if (n.includes('jio')) return { short: 'Jio', bg: '#E40000', text: '#FFFFFF' }
-  if (n.includes('airtel')) return { short: 'airtel', bg: '#E40000', text: '#FFFFFF' }
-  if (n.includes('vi') || n.includes('vodafone') || n.includes('idea')) {
-    return { short: 'VI', bg: '#EE2737', text: '#FFD400' }
-  }
-  if (n.includes('bsnl')) return { short: 'BSNL', bg: '#0066B3', text: '#FFFFFF' }
-  if (n.includes('tata')) return { short: 'TP', bg: '#1D4ED8', text: '#FFFFFF' }
-  if (n.includes('dish')) return { short: 'DT', bg: '#EA580C', text: '#FFFFFF' }
-  if (n.includes('sun')) return { short: 'SD', bg: '#D97706', text: '#FFFFFF' }
-  if (n.includes('d2h') || n.includes('videocon')) return { short: 'd2h', bg: '#7C3AED', text: '#FFFFFF' }
-  return { short: name.slice(0, 3).toUpperCase(), bg: '#334155', text: '#FFFFFF' }
 }
 
 const TITLE: Record<ServiceType, string> = {
@@ -361,8 +347,6 @@ export function RechargePage({ service }: { service: ServiceType }) {
     )
   }
 
-  const opBadge = operator ? operatorBadge(operator.name) : null
-
   if (step === 'confirm' && operator && quote.isSuccess) {
     return (
       <div className="space-y-4 max-w-lg mx-auto w-full pb-4">
@@ -403,14 +387,11 @@ export function RechargePage({ service }: { service: ServiceType }) {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-500 dark:text-slate-400">Operator</span>
                 <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  {opBadge && (
-                    <span
-                      className="px-1.5 py-0.5 rounded-full text-[9px] font-black"
-                      style={{ backgroundColor: opBadge.bg, color: opBadge.text }}
-                    >
-                      {opBadge.short}
-                    </span>
-                  )}
+                  <OperatorBrandMark
+                    code={operator.code}
+                    name={operator.name}
+                    className="w-5 h-5 rounded-full"
+                  />
                   {operator.name}
                 </span>
               </div>
@@ -621,7 +602,7 @@ export function RechargePage({ service }: { service: ServiceType }) {
             </div>
           )}
 
-          {service === 'MOBILE' && !lookupBusy && detected && opBadge && (
+          {service === 'MOBILE' && !lookupBusy && detected && operator && (
             <div className="rounded-2xl border border-emerald-500/45 bg-gradient-to-r from-emerald-500/10 via-emerald-500/5 to-transparent p-3.5 space-y-2">
               <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-[#4ADE80]">
                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -629,12 +610,11 @@ export function RechargePage({ service }: { service: ServiceType }) {
               </div>
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className="w-10 h-10 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 shadow-sm"
-                    style={{ backgroundColor: opBadge.bg, color: opBadge.text }}
-                  >
-                    {opBadge.short}
-                  </span>
+                  <OperatorBrandMark
+                    code={operator.code}
+                    name={operator.name}
+                    className="w-10 h-10 rounded-full shadow-sm"
+                  />
                   <div className="min-w-0">
                     <span className="text-sm font-black text-slate-900 dark:text-white block truncate">
                       {detected.operatorName}
@@ -754,13 +734,12 @@ export function RechargePage({ service }: { service: ServiceType }) {
                   )}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    {operator && opBadge ? (
-                      <span
-                        className="w-8 h-8 rounded-full flex items-center justify-center text-[8.5px] font-black shrink-0"
-                        style={{ backgroundColor: opBadge.bg, color: opBadge.text }}
-                      >
-                        {opBadge.short}
-                      </span>
+                    {operator ? (
+                      <OperatorBrandMark
+                        code={operator.code}
+                        name={operator.name}
+                        className="w-8 h-8 rounded-full"
+                      />
                     ) : (
                       <span className="w-8 h-8 rounded-full bg-slate-200/80 dark:bg-[#1E293B] text-slate-500 dark:text-slate-400 flex items-center justify-center shrink-0">
                         <Smartphone className="w-3.5 h-3.5" />
@@ -884,7 +863,6 @@ export function RechargePage({ service }: { service: ServiceType }) {
               {showOperatorPicker && (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 animate-in fade-in duration-150">
                   {operators.map((op) => {
-                    const b = operatorBadge(op.name)
                     const active = operator?.code === op.code
                     return (
                       <button
@@ -902,12 +880,11 @@ export function RechargePage({ service }: { service: ServiceType }) {
                             : 'border-slate-200 dark:border-[#1E2D45] text-slate-600 dark:text-slate-300 hover:border-indigo-400/60',
                         )}
                       >
-                        <span
-                          className="w-6 h-6 rounded-full flex items-center justify-center text-[8px] font-black shrink-0"
-                          style={{ backgroundColor: b.bg, color: b.text }}
-                        >
-                          {b.short}
-                        </span>
+                        <OperatorBrandMark
+                          code={op.code}
+                          name={op.name}
+                          className="w-6 h-6 rounded-full"
+                        />
                         <span className="truncate">{op.name}</span>
                       </button>
                     )
@@ -1158,19 +1135,13 @@ export function RechargePage({ service }: { service: ServiceType }) {
             </div>
             {service === 'MOBILE' && (
               <div className="flex items-center gap-1 shrink-0">
-                {[
-                  { label: 'Jio', bg: '#E40000', fg: '#fff' },
-                  { label: 'A', bg: '#E40000', fg: '#fff' },
-                  { label: 'Vi', bg: '#EE2737', fg: '#FFD400' },
-                  { label: 'B', bg: '#0066B3', fg: '#fff' },
-                ].map((op) => (
-                  <span
-                    key={op.label}
-                    className="w-5 h-5 rounded-full flex items-center justify-center text-[7px] font-black shadow-2xs"
-                    style={{ backgroundColor: op.bg, color: op.fg }}
-                  >
-                    {op.label}
-                  </span>
+                {['RC', 'A', 'V', 'BT'].map((code) => (
+                  <OperatorBrandMark
+                    key={code}
+                    code={code}
+                    name={code}
+                    className="w-5 h-5 rounded-full shadow-2xs"
+                  />
                 ))}
               </div>
             )}

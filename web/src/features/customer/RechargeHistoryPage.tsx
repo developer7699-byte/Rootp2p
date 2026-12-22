@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Clock, CheckCircle2, AlertTriangle, Smartphone, Tv } from 'lucide-react'
+import { Clock, CheckCircle2, AlertTriangle } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
@@ -8,6 +8,7 @@ import {
   fetchMyRecharges,
   type RechargeOrder,
 } from '@/features/recharge/recharge-adapter'
+import { OperatorBrandMark } from '@/features/recharge/OperatorBrandMark'
 import { formatOrderDateTime } from '@/features/store/store-adapter'
 import { dp2, grp2 } from './wallet-adapter'
 
@@ -125,7 +126,6 @@ export function RechargeHistoryPage() {
         {rows.map((order) => {
           const status = statusLabel(order)
           const StatusIcon = status.icon
-          const ServiceIcon = order.serviceType === 'DTH' ? Tv : Smartphone
           return (
             <div
               key={order.id}
@@ -133,7 +133,11 @@ export function RechargeHistoryPage() {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-black text-slate-900 dark:text-white">
-                  <ServiceIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <OperatorBrandMark
+                    code={order.operatorCode}
+                    name={order.operatorName}
+                    className="w-5 h-5 rounded-md"
+                  />
                   {order.operatorName}
                 </span>
                 <span className="font-mono font-black text-sm text-slate-900 dark:text-white">
