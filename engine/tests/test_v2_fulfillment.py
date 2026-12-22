@@ -1,10 +1,12 @@
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 import httpx
 from cryptography.fernet import Fernet
 
+from monitor_bot import rooter_client
 from monitor_bot.api_server import create_api_app
 from monitor_bot.config import Config
 from monitor_bot.core.database import Order
@@ -781,3 +783,72 @@ def test_wallet_extraction_header_priority_ledger_guards_cooldown_and_utc_iso(tm
             await rt.db.close()
 
     asyncio.run(_run())
+
+
+def test_browser_pace_stretches_every_wait_and_the_confirm_window(tmp_path: Path):
+    """
+    A slow cloud box renders shop.rooter.gg later than the laptop these timeouts
+    were tuned on, so the receipt was still blank when the post-payment poll gave
+    up and the order fell into MANUAL_REVIEW. BROWSER_PACE_MULTIPLIER stretches
+    the whole run; nothing in the bot keeps a laptop-speed number of its own.
+    """
+
+    class FakePage:
+        def __init__(self):
+            self.slept_ms: list[int] = []
+
+        async def wait_for_timeout(self, ms):
+            self.slept_ms.append(ms)
+
+    class FakeLocator:
+        def __init__(self):
+            self.waited_ms: list[int] = []
+
+        async def wait_for(self, state, timeout):
+            self.waited_ms.append(timeout)
+
+    async def _run():
+        try:
+            # 1. Default pace leaves the tuned numbers exactly as written.
+            rooter_client._set_pace(1.0)
+            page, loc = FakePage(), FakeLocator()
+            await rooter_client._pause(page, 1800)
+            await rooter_client._wait_visible(loc, timeout=700)
+            assert page.slept_ms == [1800]
+            assert loc.waited_ms == [700]
+            assert rooter_client._ms(60000) == 60000
+
+            # 2. A paced deployment stretches settle pauses, visibility waits and
+            #    navigation budgets by the same factor.
+            rooter_client._set_pace(2.5)
+            page, loc = FakePage(), FakeLocator()
+            await rooter_client._pause(page, 1800)
+            await rooter_client._wait_visible(loc, timeout=700)
+            assert page.slept_ms == [4500]
+            assert loc.waited_ms == [1750]
+            assert rooter_client._ms(60000) == 150000
+
+            # 3. The receipt's own window grows with it — this is the wait whose
+            #    shortfall produced the MANUAL_REVIEW backlog.
+            assert rooter_client._ms(rooter_client.CONFIRM_WINDOW_MS) == 112500
+
+            # 4. The factor is clamped: never faster than the tuned baseline, and
+            #    never so slow that one order holds a worker all day.
+            rooter_client._set_pace(0.2)
+            assert rooter_client._ms(1000) == 1000
+            rooter_client._set_pace(99.0)
+            assert rooter_client._ms(1000) == 5000
+        finally:
+            rooter_client._set_pace(1.0)
+
+    asyncio.run(_run())
+
+    # 5. The knob reaches the bot from the environment, through RuntimeServices.
+    cfg = _make_test_config(tmp_path)
+    rt = RuntimeServices(config=replace(cfg, browser_pace_multiplier=3.0))
+    try:
+        assert rooter_client._ms(1000) == 3000
+    finally:
+        rooter_client._set_pace(1.0)
+        asyncio.run(rt.db.close())
+

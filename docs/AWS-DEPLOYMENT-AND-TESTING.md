@@ -264,10 +264,26 @@ Open Terminal on your laptop:
 
    ENABLE_TELEGRAM_BOT=false
    DATA_DIR=/app/data
+   MAX_ACCOUNTS=3
+   BROWSER_PACE_MULTIPLIER=2.5
    API_HOST=0.0.0.0
    API_PORT=8000
    EOF
    ```
+
+   `MAX_ACCOUNTS` sets both the number of Rooter account slots and the number of
+   purchases that run in parallel — one worker per slot. Each worker holds its own
+   Chromium context, so match it to the instance: a 2GB box handles `3`. Orders
+   beyond that wait in the queue (up to 3 minutes) instead of fighting for RAM.
+   Note that the dedicated reserve slot exists only at `5`.
+
+   `BROWSER_PACE_MULTIPLIER` is the one line to change if gift card orders keep
+   landing in `MANUAL_REVIEW`. Every wait in the browser bot was tuned on a
+   developer laptop; this stretches all of them — page loads, clicks and the
+   post-payment receipt window — by one factor. `2.5` suits a `t3.small` or
+   smaller. Raise it toward `5.0` on a loaded box, lower it toward `1.0` on a
+   fast one. Successful orders are unaffected: the bot still stops polling the
+   moment the voucher code appears.
 
 ---
 
@@ -628,4 +644,5 @@ Whenever you push new tested code into the `prod` branch:
 | **Deposit never credits** | Check `JOBS_ENABLED=true` in `api/.env.prod`, valid NodeReal mainnet `BSC_RPC_WS_URL`, `BSC_CHAIN_ID=56`, `BSC_ALLOW_MAINNET=true`, and wait for finality (~45s). |
 | **Withdrawal stays in `APPROVED`** | Hot wallet needs BNB for gas or BEP-20 USDT, or `JOBS_ENABLED` is not `true`. Check `docker logs fundfusion-api`. |
 | **Users get `429 Too Many Requests` at once** | `TRUST_PROXY_HOPS` is `0` behind Caddy. Ensure `TRUST_PROXY_HOPS=1` in `api/.env.prod`. |
+| **Gift card orders keep landing in `MANUAL_REVIEW`** | The box renders shop.rooter.gg slower than the bot's tuned waits allow, so the receipt is still blank when the poll gives up. Raise `BROWSER_PACE_MULTIPLIER` in `engine/.env.prod` (try `2.5`, up to `5.0`) and restart the engine. Check `docker logs fundfusion-engine` and the order's final screenshot first — a genuinely failed payment is a different problem. |
 | **Gift card orders park (`QUEUED_PAUSED`)** | Rooter shop account session is not imported yet or expired. Keep `DRY_RUN=true` until fresh Rooter sessions are imported ([docs/RUNBOOK.md](RUNBOOK.md)). |

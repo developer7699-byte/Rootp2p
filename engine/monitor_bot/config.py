@@ -52,6 +52,7 @@ class Config:
     allowed_webhook_hosts: tuple[str, ...] = ()
     admin_alert_webhook_url: str = ""
     browser_idle_timeout_seconds: int = 120
+    browser_pace_multiplier: float = 1.0
     screenshot_ttl_hours: int = 72
     ui_drift_alert_threshold: int = 2
     account_cooldown_seconds: int = 120
@@ -150,6 +151,10 @@ def load_config() -> Config:
         admin_alert_webhook_url=os.getenv("ADMIN_ALERT_WEBHOOK_URL", "").strip(),
         browser_idle_timeout_seconds=max(
             30, _parse_int(os.getenv("BROWSER_IDLE_TIMEOUT_SECONDS", "120"), 120)
+        ),
+        browser_pace_multiplier=min(
+            5.0,
+            max(1.0, _parse_float(os.getenv("BROWSER_PACE_MULTIPLIER", "1.0"), 1.0)),
         ),
         screenshot_ttl_hours=max(
             1, _parse_int(os.getenv("SCREENSHOT_TTL_HOURS", "72"), 72)

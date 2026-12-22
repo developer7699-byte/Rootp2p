@@ -13,7 +13,7 @@ from monitor_bot.core.catalog_sync import CatalogSyncService
 from monitor_bot.core.database import Database, SystemAlert, to_utc_iso
 from monitor_bot.core.order_engine import OrderEngine
 from monitor_bot.core.security import SecretCipher, sign_webhook_payload
-from monitor_bot.rooter_client import browser_manager, shutdown_browser
+from monitor_bot.rooter_client import browser_manager, configure_pace, shutdown_browser
 
 logger = logging.getLogger(__name__)
 
@@ -201,6 +201,7 @@ class RuntimeServices:
     def __init__(self, config: Optional[Config] = None):
         self.config = config or load_config()
         browser_manager.configure_idle_timeout(self.config.browser_idle_timeout_seconds)
+        configure_pace(self.config.browser_pace_multiplier)
         self.cipher = SecretCipher(
             key_str=self.config.voucher_encryption_key,
             fallback_key_file=Path(self.config.data_dir) / ".fernet.key",

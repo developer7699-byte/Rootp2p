@@ -23,6 +23,9 @@ USER_AGENT = (
     "Chrome/130.0.0.0 Safari/537.36"
 )
 VIEWPORT = {"width": WINDOW_WIDTH, "height": WINDOW_HEIGHT}
+# How long the post-payment receipt gets to produce a code, a success line
+# or a failure, before the order is handed to a human as MANUAL_REVIEW.
+CONFIRM_WINDOW_MS = 45000
 SHOT_DIR = Path(os.getenv("SCREENSHOT_DIR", "/tmp/rooter_shots"))
 SHOT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -293,10 +296,46 @@ async def shutdown_browser():
     await browser_manager.shutdown()
 
 
+_pace_multiplier: float = 1.0
+
+
+def configure_pace(multiplier: float):
+    """
+    Stretch every wait this bot makes by `multiplier`.
+
+    Each timeout below was tuned on a fast developer laptop. A small cloud box
+    renders shop.rooter.gg slower than that, so the receipt is often still
+    blank when the post-payment poll gives up — the order then lands in
+    MANUAL_REVIEW even though the purchase went through. One factor scales the
+    whole run instead of thirty separately tuned numbers.
+    """
+    _set_pace(multiplier)
+
+
+def _set_pace(multiplier: float):
+    global _pace_multiplier
+    _pace_multiplier = min(5.0, max(1.0, float(multiplier)))
+
+
+def _ms(milliseconds: int) -> int:
+    """A tuned timeout, stretched to this deployment's pace."""
+    return int(milliseconds * _pace_multiplier)
+
+
+async def _pause(page, milliseconds: int):
+    """Settle pause, stretched to this deployment's pace."""
+    await page.wait_for_timeout(_ms(milliseconds))
+
+
 async def _wait_visible(locator, timeout: int = 3000) -> bool:
-    """Reliable visibility wait (Playwright ignores timeout on locator.is_visible())."""
+    """
+    Reliable visibility wait (Playwright ignores timeout on locator.is_visible()).
+
+    Takes the laptop-tuned timeout and stretches it here, so call sites pass the
+    plain number — never `_ms(...)`, which would stretch it twice.
+    """
     try:
-        await locator.wait_for(state="visible", timeout=timeout)
+        await locator.wait_for(state="visible", timeout=_ms(timeout))
         return True
     except Exception:
         return False
@@ -639,9 +678,9 @@ async def click_top_up_tab_if_present(page, status_callback=None) -> bool:
             return False
 
         await page.mouse.move(tab_info["x"], tab_info["y"])
-        await page.wait_for_timeout(150)
+        await _pause(page, 150)
         await page.mouse.click(tab_info["x"], tab_info["y"])
-        await page.wait_for_timeout(1800)
+        await _pause(page, 1800)
 
         after_labels = await page.evaluate(r"""
             () => Array.from(document.querySelectorAll('label'))
@@ -651,8 +690,8 @@ async def click_top_up_tab_if_present(page, status_callback=None) -> bool:
         if before_labels and after_labels == before_labels:
             try:
                 tab_loc = page.locator("[data-bot-topup-tab='1']").first
-                await tab_loc.click(force=True, timeout=3000)
-                await page.wait_for_timeout(1800)
+                await tab_loc.click(force=True, timeout=_ms(3000))
+                await _pause(page, 1800)
             except Exception:
                 pass
         return True
@@ -666,8 +705,8 @@ async def handle_popup_and_banners(page):
         try:
             stay_btn = page.get_by_text(phrase, exact=False).first
             if await _wait_visible(stay_btn, timeout=1200):
-                await stay_btn.click(timeout=2500)
-                await page.wait_for_timeout(700)
+                await stay_btn.click(timeout=_ms(2500))
+                await _pause(page, 700)
                 break
         except Exception:
             pass
@@ -677,7 +716,7 @@ async def handle_popup_and_banners(page):
         ).first
         if await _wait_visible(close_banner, timeout=800):
             await close_banner.click()
-            await page.wait_for_timeout(500)
+            await _pause(page, 500)
     except Exception:
         pass
 
@@ -690,9 +729,9 @@ async def check_account_session(storage_path: str) -> dict:
     async with browser_manager.managed_context(storage_path) as context:
         page = await context.new_page()
         try:
-            response = await page.goto("https://shop.rooter.gg/", wait_until="domcontentloaded", timeout=45000)
+            response = await page.goto("https://shop.rooter.gg/", wait_until="domcontentloaded", timeout=_ms(45000))
             http_status = response.status if response else 0
-            await page.wait_for_timeout(2800)
+            await _pause(page, 2800)
             if http_status >= 400 or http_status == 0:
                 return {
                     "healthy": False,
@@ -759,8 +798,8 @@ async def perform_login(
         page = await context.new_page()
         try:
             await _notify("🌐 Opening Rooter website...")
-            await page.goto("https://shop.rooter.gg/", wait_until="domcontentloaded", timeout=60000)
-            await page.wait_for_timeout(3500)
+            await page.goto("https://shop.rooter.gg/", wait_until="domcontentloaded", timeout=_ms(60000))
+            await _pause(page, 3500)
             await handle_popup_and_banners(page)
 
             await _notify("🖱️ Opening Login popup...")
@@ -774,22 +813,22 @@ async def perform_login(
                 try:
                     loc = page.locator(selector).last
                     if await _wait_visible(loc, timeout=1500):
-                        await loc.click(force=True, timeout=2500)
-                        await page.wait_for_timeout(1200)
+                        await loc.click(force=True, timeout=_ms(2500))
+                        await _pause(page, 1200)
                         opened_login = True
                         break
                 except Exception:
                     pass
             if not opened_login:
                 await page.mouse.click(1310, 40)
-                await page.wait_for_timeout(900)
+                await _pause(page, 900)
                 await page.mouse.click(1250, 40)
-                await page.wait_for_timeout(1200)
+                await _pause(page, 1200)
 
             number_input = page.locator(
                 "input[type='tel'], input[placeholder*='obile' i], input[placeholder*='Number' i], input[type='text']"
             ).last
-            await number_input.wait_for(state="visible", timeout=12000)
+            await number_input.wait_for(state="visible", timeout=_ms(12000))
             await number_input.click()
             await number_input.fill("")
             await number_input.press_sequentially(clean_mobile, delay=40)
@@ -797,7 +836,7 @@ async def perform_login(
             continue_btn = page.locator(
                 "button:has-text('Continue'), button:has-text('CONTINUE'), button:has-text('Send OTP'), button:has-text('Get OTP')"
             ).first
-            await continue_btn.click(timeout=10000)
+            await continue_btn.click(timeout=_ms(10000))
             await _notify(
                 f"📱 Number `{clean_mobile}` entered!\n\n"
                 "⏳ Waiting for OTP (5 min timeout)...\n"
@@ -819,7 +858,7 @@ async def perform_login(
             otp_input = page.locator(
                 "input[autocomplete='one-time-code'], input[placeholder*='OTP' i], input[type='tel'], input[type='number'], input[type='text']"
             ).last
-            await otp_input.wait_for(state="visible", timeout=10000)
+            await otp_input.wait_for(state="visible", timeout=_ms(10000))
             await otp_input.click()
             await otp_input.fill("")
             await otp_input.press_sequentially(otp_str, delay=50)
@@ -827,8 +866,8 @@ async def perform_login(
             verify_btn = page.locator(
                 "button:has-text('Verify Now'), button:has-text('VERIFY NOW'), button:has-text('Verify')"
             ).first
-            await verify_btn.click(timeout=15000)
-            await page.wait_for_timeout(4500)
+            await verify_btn.click(timeout=_ms(15000))
+            await _pause(page, 4500)
 
             if await _wait_visible(page.locator("text=/Verify Now|Invalid OTP|Incorrect OTP/i").first, timeout=1500):
                 err_shot = _shot_path("login_otp_fail", run_id)
@@ -971,8 +1010,8 @@ async def take_manual_screenshot(storage_path: Optional[str] = None, url: str = 
     async with browser_manager.managed_context(storage_path) as context:
         page = await context.new_page()
         try:
-            await page.goto(url, wait_until="domcontentloaded", timeout=45000)
-            await page.wait_for_timeout(3000)
+            await page.goto(url, wait_until="domcontentloaded", timeout=_ms(45000))
+            await _pause(page, 3000)
             await handle_popup_and_banners(page)
             await page.screenshot(path=screenshot_path)
             return True, screenshot_path, None
@@ -988,9 +1027,9 @@ async def fetch_live_denominations(product_url: str, storage_path: Optional[str]
     clean_url = validate_product_url(product_url)
     async with browser_manager.managed_context(storage_path) as context:
         page = await context.new_page()
-        response = await page.goto(clean_url, wait_until="domcontentloaded", timeout=60000)
+        response = await page.goto(clean_url, wait_until="domcontentloaded", timeout=_ms(60000))
         http_status = response.status if response else 0
-        await page.wait_for_timeout(3200)
+        await _pause(page, 3200)
         await handle_popup_and_banners(page)
 
         is_topup_mode = await click_top_up_tab_if_present(page, status_callback=None)
@@ -1108,8 +1147,8 @@ async def inspect_product(product_url: str, storage_path: Optional[str] = None) 
     effective_storage = storage_path or os.getenv("ROOTER_STORAGE_STATE_PATH", "session_state.json").strip()
     async with browser_manager.managed_context(effective_storage) as context:
         page = await context.new_page()
-        response = await page.goto(clean_url, wait_until="domcontentloaded", timeout=60000)
-        await page.wait_for_timeout(3000)
+        response = await page.goto(clean_url, wait_until="domcontentloaded", timeout=_ms(60000))
+        await _pause(page, 3000)
         await handle_popup_and_banners(page)
         await click_top_up_tab_if_present(page)
 
@@ -1161,8 +1200,8 @@ async def inspect_rooter() -> dict:
     base_url = os.getenv("ROOTER_BASE_URL", "https://shop.rooter.gg").rstrip("/")
     async with browser_manager.managed_context(storage_path=None) as context:
         page = await context.new_page()
-        response = await page.goto(base_url, wait_until="domcontentloaded", timeout=60000)
-        await page.wait_for_timeout(3000)
+        response = await page.goto(base_url, wait_until="domcontentloaded", timeout=_ms(60000))
+        await _pause(page, 3000)
         await handle_popup_and_banners(page)
         products = await page.locator("a:visible").evaluate_all(r"""
             links => links.map(a => ({
@@ -1358,8 +1397,8 @@ async def _select_exact_pack_card(page, target_float: Optional[float], selected_
             for _ in range(3):
                 try:
                     if await _wait_visible(btn, timeout=500):
-                        await btn.click(timeout=2000)
-                        await page.wait_for_timeout(350)
+                        await btn.click(timeout=_ms(2000))
+                        await _pause(page, 350)
                     else:
                         break
                 except Exception:
@@ -1367,16 +1406,16 @@ async def _select_exact_pack_card(page, target_float: Optional[float], selected_
 
     target_loc = page.locator("[data-bot-target='1']").first
     await target_loc.scroll_into_view_if_needed()
-    await page.wait_for_timeout(300)
-    await target_loc.click(timeout=5000)
-    await page.wait_for_timeout(1200)
+    await _pause(page, 300)
+    await target_loc.click(timeout=_ms(5000))
+    await _pause(page, 1200)
 
     try:
         plus_inside = target_loc.locator("button:has-text('+')").first
         minus_inside = target_loc.locator("button:has-text('-'), button:has-text('−')").first
         if await _wait_visible(plus_inside, timeout=400) and not await _wait_visible(minus_inside, timeout=300):
-            await plus_inside.click(timeout=2000)
-            await page.wait_for_timeout(800)
+            await plus_inside.click(timeout=_ms(2000))
+            await _pause(page, 800)
     except Exception:
         pass
     return match_info
@@ -1425,12 +1464,12 @@ async def _handle_uid_verification_if_visible(
         await uid_input_locator.click()
         await uid_input_locator.fill("")
         await uid_input_locator.press_sequentially(user_uid, delay=35)
-        await page.wait_for_timeout(600)
+        await _pause(page, 600)
 
         verify_btn = page.locator("button:has-text('Verify')").first
         if await _wait_visible(verify_btn, timeout=1800):
             await verify_btn.click(force=True)
-        await page.wait_for_timeout(2200)
+        await _pause(page, 2200)
 
         invalid_err = await _wait_visible(page.locator("text=/ID is invalid|invalid ID|not found|incorrect.*id/i").first, timeout=1000)
         if not invalid_err:
@@ -1486,15 +1525,15 @@ async def purchase_product(
         try:
             # Step 0: Homepage warmup (sets valid Indian session cookies & region)
             try:
-                await page.goto("https://shop.rooter.gg/", wait_until="domcontentloaded", timeout=35000)
-                await page.wait_for_timeout(1500)
+                await page.goto("https://shop.rooter.gg/", wait_until="domcontentloaded", timeout=_ms(35000))
+                await _pause(page, 1500)
                 await handle_popup_and_banners(page)
             except Exception:
                 pass
 
-            prod_response = await page.goto(clean_url, wait_until="domcontentloaded", timeout=60000)
+            prod_response = await page.goto(clean_url, wait_until="domcontentloaded", timeout=_ms(60000))
             prod_status = prod_response.status if prod_response else 0
-            await page.wait_for_timeout(2800)
+            await _pause(page, 2800)
             await handle_popup_and_banners(page)
 
             auth_state = await _extract_wallet_and_auth_state(page)
@@ -1537,7 +1576,7 @@ async def purchase_product(
                             "el => { el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); el.blur(); }"
                         )
                         custom_input_handled = True
-                        await page.wait_for_timeout(1600)
+                        await _pause(page, 1600)
                     except Exception as e:
                         logger.warning("Custom input entry error: %s", e)
 
@@ -1564,7 +1603,7 @@ async def purchase_product(
                     return {"success": False, "status": "FAILED", "error_code": "OUT_OF_STOCK", "error": "Pack is Out of Stock", "screenshot_path": shot}
                 selected_card_details = card_info.get("text", "")
 
-            await page.wait_for_timeout(1200)
+            await _pause(page, 1200)
             clean_details = normalize_text(selected_card_details) or f"₹{target_str}"
 
             # Secondary OOS text double-check on selected pack card
@@ -1604,7 +1643,7 @@ async def purchase_product(
                 return {"success": False, "status": "FAILED", "error_code": "CHECKOUT_NOT_FOUND", "error": err, "ui_drift": True, "screenshot_path": shot}
 
             await checkout_btn.scroll_into_view_if_needed()
-            await page.wait_for_timeout(500)
+            await _pause(page, 500)
             if await checkout_btn.is_disabled():
                 btn_txt = normalize_text(await checkout_btn.inner_text())
                 shot = _shot_path("checkout_disabled", run_id)
@@ -1613,8 +1652,8 @@ async def purchase_product(
                 await _notify(f"❌ {err}", photo_path=shot)
                 return {"success": False, "status": "FAILED", "error_code": "CHECKOUT_DISABLED", "error": err, "screenshot_path": shot}
 
-            await checkout_btn.click(timeout=10000)
-            await page.wait_for_timeout(2500)
+            await checkout_btn.click(timeout=_ms(10000))
+            await _pause(page, 2500)
 
             if not uid_verified:
                 uid_verified, uid_err = await _handle_uid_verification_if_visible(page, provided_uid, uid_input_callback, _notify, run_id)
@@ -1767,20 +1806,20 @@ async def purchase_product(
             )
 
             await page.mouse.move(btn_info["x"], btn_info["y"])
-            await page.wait_for_timeout(150)
+            await _pause(page, 150)
             await page.mouse.click(btn_info["x"], btn_info["y"])
-            await page.wait_for_timeout(2800)
+            await _pause(page, 2800)
 
             if not order_request_fired and await _wait_visible(page.locator("text=Delivery Details").first, timeout=800):
                 try:
                     modal_btn = page.locator("[data-bot-modal-pay='1']").first
                     if await _wait_visible(modal_btn, timeout=1000) and not await modal_btn.is_disabled():
-                        await modal_btn.click(timeout=5000)
-                        await page.wait_for_timeout(3000)
+                        await modal_btn.click(timeout=_ms(5000))
+                        await _pause(page, 3000)
                 except Exception as fallback_err:
                     logger.debug("Fallback modal click skipped/closed safely: %s", fallback_err)
             else:
-                await page.wait_for_timeout(1500)
+                await _pause(page, 1500)
 
             # Step 8: Post-Payment Extraction (API-first + DOM fallback)
             code_found = api_codes[0] if api_codes else None
@@ -1791,7 +1830,15 @@ async def purchase_product(
             page_status_snippet = ""
             wallet_after = None
 
-            for loop_idx in range(15):
+            # Poll the receipt against a wall-clock budget, not a fixed count of
+            # iterations: a slow box stretches every probe inside the loop, so a
+            # count would have shrunk the real window just when the page needed
+            # more of it. Success still breaks out on the first clean read.
+            confirm_deadline = time.monotonic() + _ms(CONFIRM_WINDOW_MS) / 1000
+            loop_idx = -1
+
+            while time.monotonic() < confirm_deadline:
+                loop_idx += 1
                 if api_order_ids and not provider_order_id:
                     provider_order_id = api_order_ids[0]
                 if api_codes and not code_found:
@@ -1802,7 +1849,7 @@ async def purchase_product(
                 try:
                     recheck_btn = page.locator("text=/recheck/i").first
                     if await _wait_visible(recheck_btn, timeout=700):
-                        await recheck_btn.click(timeout=1500)
+                        await recheck_btn.click(timeout=_ms(1500))
                 except Exception:
                     pass
 
@@ -1810,11 +1857,11 @@ async def purchase_product(
                     show_pin_btn = page.locator("button:has-text('Show Pin'), div:has-text('Show Pin'), span:has-text('Show Pin')").last
                     if await _wait_visible(show_pin_btn, timeout=900):
                         await show_pin_btn.click(force=True)
-                        await page.wait_for_timeout(1400)
+                        await _pause(page, 1400)
                 except Exception:
                     pass
 
-                await page.wait_for_timeout(1800)
+                await _pause(page, 1800)
 
                 extracted = await page.evaluate(r"""
                     () => {
@@ -1889,7 +1936,7 @@ async def purchase_product(
                             sp_btn = page.locator("text=Show Pin").first
                             if await _wait_visible(sp_btn, timeout=700):
                                 await sp_btn.click(force=True)
-                                await page.wait_for_timeout(1400)
+                                await _pause(page, 1400)
                                 continue
                         except Exception:
                             pass
