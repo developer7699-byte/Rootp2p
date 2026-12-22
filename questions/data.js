@@ -4063,3 +4063,154 @@ answer('email-logo-20261221', {
   Q2: [0, ''],
   Q3: [0, 'https://app.rootp2p.com']
 });
+
+round({
+  id: 'rooter-queue-20261222',
+  title: 'Rooter Submit Queue & Gift-Card Hold Removal',
+  settled: [
+    'THE PAUSE, EXACTLY: engine/monitor_bot/core/account_manager.py:393-419 — when no account (reserve #5 included) is active + healthy + idle + available_balance >= this order\'s payable price, the engine sets a GLOBAL pause, that order becomes QUEUED_PAUSED with error_code ALL_ACCOUNTS_EXHAUSTED_PAUSED, and every order after it is refused with PURCHASES_PAUSED and queues too. Only POST /api/v1/admin/resume clears it.',
+    'WHY A WRONG BALANCE TRIPS IT: available_balance = mirrored balance - reserved. The mirrored number is scraped from the Rooter UI or set by hand (/admin/accounts/{id}/balance "moves no real money", cookbook gotcha 2). A stale or low mirror pauses everything even when the real Rooter wallet is funded.',
+    'CONCURRENCY IS NOT THE TRIGGER, BUT IT FEEDS IT: the engine runs 5 workers, one order per account (order_engine.py:149-158). ALL_ACCOUNTS_BUSY is harmless — it retries every 2s for ~3 min — but each in-flight order holds reserved balance, which lowers available_balance and makes the next order the one that trips the global pause. After ~3 min of waiting the engine FAILS the order with QUEUE_TIMEOUT.',
+    'WE HAVE NO QUEUE TODAY: sweepStoreOrders (api/src/jobs/jobs.module.ts:47) takes up to 20 non-terminal orders every 60s and calls advance(); advance() submits any PENDING order that has no provider_order_id (settlement.service.ts:256). No pause check, no balance check, no limit on how many orders are at the engine at once.',
+    'NO QUANTITY TODAY: POST /v1/store/giftcards/buy is one card per request with one Idempotency-Key (BuyGiftCardDto). Buying 5 cards means 5 requests, all submitted inside one or two sweeps.',
+    'GIFT-CARD MANUAL_REVIEW MEANS: "Payment clicked but final voucher/top-up confirmation was ambiguous. Auto-retry disabled." (rooter_client.py:1975-2001), delivery_type UNKNOWN. The engine\'s own alert says "do NOT auto-refund or auto-retry". Money may or may not have been spent at Rooter; a code may exist in Rooter order history.',
+    'WE ALREADY HAVE THE CONTROLS: engine-admin.client.ts already reads /admin/accounts (per-account balance, reserved, busy, healthy) and calls /admin/pause and /admin/resume with the admin secret. A preflight needs no new engine work.',
+    'THE CUSTOMER\'S USDT IS LOCKED FOR THE WHOLE WAIT — queued, paused or held (2026-12-05 rule 6, PRD 5.1). Any wait we design is a wait on their money.'
+  ],
+  qs: [
+    {
+      id: 'Q1',
+      t: 'With the held queue gone for gift cards, what should the app do when the engine reports MANUAL_REVIEW on a voucher?',
+      ctx: 'Today it holds, locks the money and notifies admins. Removing the hold means the app must decide by itself. The engine warns against auto-refund and auto-retry because the card may actually have been bought and the code may be sitting in Rooter order history.',
+      o: [
+        'Re-read the engine once after a short delay (2 min). Still no code -> refund the customer in full, and put the order on an internal "paid at Rooter, no code" report so the loss is visible and the code can be recovered by hand.',
+        'Refund the customer immediately on MANUAL_REVIEW, no re-read, no report.',
+        'Auto-retry the purchase once as a new engine order; refund only if the second attempt is also ambiguous.',
+        'Keep today\'s behaviour for gift cards after all (money locked, admin resolves).'
+      ],
+      r: 0,
+      why: 'The customer is never stuck and never waits on a person, which is what the client asked for. The 2-minute re-read costs nothing and catches the case where the engine was only slow to scrape. The report keeps the money we may have lost at Rooter visible instead of silently absorbed — option 1 hides it, option 2 risks paying twice for the same card.'
+    },
+    {
+      id: 'Q2',
+      t: 'The held queue stays for game top-ups only. Should that screen also show the player ID and the delivery type?',
+      ctx: 'The API already returns gamingUid and deliveryType on every held row, but AdminGiftCardsPage renders neither — no column and nothing in the resolve form. docs/RUNBOOK.md tells the admin to read the player ID off the row before resolving, which they currently cannot do.',
+      o: [
+        'Yes — add player ID and delivery type columns, and repeat the player ID inside the resolve form.',
+        'Player ID only, as a column.',
+        'Leave the table as it is; the admin looks the order up in the engine panel.'
+      ],
+      r: 0,
+      why: 'It is the one field the runbook says to check before an irreversible decision, and it is already in the payload. The resolve form is where the decision is actually made, so it belongs there too.'
+    },
+    {
+      id: 'Q3',
+      t: 'How many orders may the app have in flight at the engine at once?',
+      ctx: 'The engine can run 5 (one per account), but every in-flight order reserves balance and so brings the next one closer to tripping the global pause. Strictly serial at roughly 30-60s per card means 10 cards take about 5-10 minutes.',
+      o: [
+        'One at a time. The next order is submitted only after the previous one reaches COMPLETED, FAILED or MANUAL_REVIEW. Raiseable later by a config value once it has proven itself.',
+        'One per account that is currently active, healthy, idle and funded, read live from /admin/accounts (so up to 4, reserve #5 excluded).',
+        'A fixed number from config, default 2.'
+      ],
+      r: 0,
+      why: 'It matches how the client describes Rooter ("one issue at a time"), it is the only setting under which reserved balance can never surprise the allocator, and it is the easiest to reason about when something goes wrong. Throughput is not the constraint at current volume.'
+    },
+    {
+      id: 'Q4',
+      t: 'What must be true before the queue hands an order to the engine?',
+      ctx: 'This is the check that actually prevents the auto-pause: an order the engine cannot fund is never submitted in the first place.',
+      o: [
+        'The engine is not paused AND at least one active, healthy, idle account has available_balance >= this order\'s payable price. Otherwise the order waits in our queue and the reason is recorded on the row.',
+        'The engine is not paused. Nothing else.',
+        'No preflight — submit and deal with whatever comes back.'
+      ],
+      r: 0,
+      why: 'The balance half is the whole point: the pause is triggered by one unfundable order, so checking fundability first is what stops it. Option 1 still lets the very order that cannot be funded through, which is the bug we are fixing.'
+    },
+    {
+      id: 'Q5',
+      t: 'If the engine is already paused and the preflight now says balances are fine, should the app resume the engine by itself?',
+      ctx: 'POST /admin/pause carries a reason string. An auto-pause reads "Insufficient balance or unhealthy sessions across all accounts for Rs X"; an admin pause carries whatever the admin typed ("Investigating price mismatch"). The two are distinguishable.',
+      o: [
+        'Yes, but only an auto-pause (ACCOUNTS_EXHAUSTED) whose cause has cleared, and only when the next order in the queue is now fundable. Written to the audit log, and never touches a pause an admin set by hand.',
+        'No. Never resume automatically; notify every SUPER_ADMIN and let the queue wait.',
+        'Yes, always resume whenever the queue has work and balances look sufficient.'
+      ],
+      r: 0,
+      why: 'Clearing a stale auto-pause is exactly the manual toil the client is complaining about, and the condition that caused it is machine-checkable. Option 3 would fight an admin who paused on purpose; option 2 leaves the store down overnight for a mirror that has since been corrected.'
+    },
+    {
+      id: 'Q6',
+      t: 'How long may an order sit in our queue, unsubmitted, before the app gives the money back?',
+      ctx: 'Nothing has been spent at Rooter while an order is in our queue, so refunding is clean — a full reversal of AVAILABLE -> LOCKED, no provider side to reconcile. The customer can buy again when the store is healthy.',
+      o: [
+        '30 minutes, then refund in full and tell the customer nothing was charged.',
+        '2 hours, then refund.',
+        'Never refund on a timer; it waits for an admin to fix the engine.'
+      ],
+      r: 0,
+      why: 'Half an hour is longer than any healthy delay and short enough that nobody\'s money sits locked overnight behind an account nobody topped up. Refunding costs us nothing here because no card was bought.'
+    },
+    {
+      id: 'Q7',
+      t: 'How should buying several cards at once work?',
+      ctx: 'The reveal route, the replacement flow and the completion journal are all one-code-per-order today. Quantity has to turn into separate order rows, or those three break.',
+      o: [
+        'A quantity field on the buy request. The app creates N separate orders in one transaction, keyed <idempotency-key>#1..#N, all-or-nothing on the wallet balance.',
+        'The screen fires N separate buy requests, one per card, each with its own key. No API change.',
+        'One order row carrying a quantity and N codes.'
+      ],
+      r: 0,
+      why: 'One request the customer can retry safely, one balance check, and N ordinary orders that every existing path already understands. Option 1 can half-succeed and leaves the screen to clean up; option 2 would require reworking reveal, replacement and the journal.'
+    },
+    {
+      id: 'Q8',
+      t: 'Is there a cap on how many cards one purchase may queue?',
+      ctx: 'At one order at a time, 25 cards is roughly 20 minutes of queue for everyone behind them, and 25x the face value locked out of one wallet.',
+      o: [
+        '10 per purchase.',
+        '25 per purchase.',
+        'No cap — whatever their balance covers.'
+      ],
+      r: 0,
+      why: 'Ten covers every real order we have seen and keeps one purchase from owning the queue. The cap is a config value, so raising it later is a settings change, not a release.'
+    },
+    {
+      id: 'Q9',
+      t: 'Customer A queues 10 cards; customer B buys 1 card a second later. Who goes first?',
+      ctx: 'Strict FIFO means B waits out all 10 of A\'s cards — around 7 minutes for a single card. Round-robin interleaves: A1, B1, A2, A3, ...',
+      o: [
+        'Round-robin by customer: each customer\'s oldest unsubmitted card takes turns.',
+        'Strict FIFO by purchase time.',
+        'FIFO, but a purchase of 1 card jumps a queue made of multi-card purchases.'
+      ],
+      r: 0,
+      why: 'One bulk buyer should not make the store look broken for everyone else, and round-robin is a single ORDER BY in the claim query rather than a separate priority system. Option 3 is a rule people can game by splitting a bulk buy.'
+    },
+    {
+      id: 'Q10',
+      t: 'What does the customer see while their card is queued?',
+      ctx: 'Their money is locked the whole time. The order history and the order row both need something honest to say.',
+      o: [
+        'Position only — "Queued, 3 ahead of you" — plus a plain "the store is catching up" note when the engine is paused. No time estimate.',
+        'Position and a time estimate ("about 4 minutes").',
+        'Just "Processing", with no position at all.'
+      ],
+      r: 0,
+      why: 'Position is a fact we know exactly; an estimate is a promise that breaks the moment one order goes slow or the engine pauses, and a broken estimate reads worse than no estimate. Option 3 makes a 7-minute wait look like a hang.'
+    }
+  ]
+});
+
+answer('rooter-queue-20261222', {
+  Q1: [0, ''],
+  Q2: [0, ''],
+  Q3: [0, ''],
+  Q4: [0, ''],
+  Q5: [0, ''],
+  Q6: [0, 'keep it full say'],
+  Q7: [0, ''],
+  Q8: [0, ''],
+  Q9: [0, ''],
+  Q10: [0, 'First for pop up show 2 min timer like this then in order list how in progress but dont show loading there. Also give asurance like dont worry your money is safe if order does not placed you will br refinded']
+});
