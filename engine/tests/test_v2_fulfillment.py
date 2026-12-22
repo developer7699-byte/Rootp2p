@@ -1279,3 +1279,65 @@ def test_orders_spread_evenly_across_healthy_accounts(tmp_path: Path):
             await rt.db.close()
 
     asyncio.run(_run())
+
+
+def test_a_resumed_order_is_committed_before_it_is_queued(tmp_path: Path):
+    """
+    Resuming enqueued the order while its PENDING status was still uncommitted, and
+    the enqueue woke the dispatcher at once. The dispatcher read the row in its own
+    session, still saw QUEUED_PAUSED, dropped it from the queue as stale -- and then
+    the commit landed. The order sat PENDING forever behind an empty queue.
+
+    Asserted as the invariant rather than by racing: at the instant an order is handed
+    to the dispatcher, a fresh connection must already see it as PENDING.
+    """
+    import sqlite3
+
+    async def _run():
+        cfg = _make_test_config(tmp_path, dry_run=False)
+        db_file = cfg.database_url.split("///", 1)[1]
+        rt = RuntimeServices(cfg)
+        rt.notifier = FakeNotifier()
+        await rt.db.init()
+        await _setup_funded_accounts(rt, {1: 1000.0})
+
+        held = _pending_order("ORD_RESUMED", 100.0)
+        held.status = "QUEUED_PAUSED"
+        held.error_code = "INSUFFICIENT_FOR_ORDER"
+        async with rt.db.session_factory() as session:
+            session.add(held)
+            await session.commit()
+
+        seen_at_enqueue: list[tuple[str, str]] = []
+        original = rt.order_engine._enqueue_order_id
+
+        def spy(order_id: str, front: bool = False):
+            # A separate connection sees committed rows only.
+            conn = sqlite3.connect(db_file)
+            try:
+                row = conn.execute(
+                    "SELECT status FROM orders WHERE id = ?", (order_id,)
+                ).fetchone()
+            finally:
+                conn.close()
+            seen_at_enqueue.append((order_id, row[0] if row else "MISSING"))
+            return original(order_id, front)
+
+        rt.order_engine._enqueue_order_id = spy
+        try:
+            resumed = await rt.order_engine.resume_paused_orders()
+            assert resumed == 1
+
+            # 1. The dispatcher was only told about the order once it was really PENDING.
+            assert seen_at_enqueue == [("ORD_RESUMED", "PENDING")], (
+                f"order handed to the dispatcher while the DB still said "
+                f"{seen_at_enqueue!r} -- the dispatcher would drop it as stale"
+            )
+
+            # 2. And it is genuinely queued, not orphaned.
+            assert rt.order_engine.qsize() == 1
+        finally:
+            rt.order_engine._enqueue_order_id = original
+            await rt.db.close()
+
+    asyncio.run(_run())

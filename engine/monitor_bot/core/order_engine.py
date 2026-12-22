@@ -298,6 +298,7 @@ class OrderEngine:
                     .order_by(Order.created_at.asc())
                 )
             ).scalars().all()
+            to_queue: list[str] = []
             for row in rows:
                 row.status = "PENDING"
                 row.error_code = None
@@ -310,9 +311,15 @@ class OrderEngine:
                     )
                 )
                 self._failed_accounts_by_order.pop(row.id, None)
-                self._enqueue_order_id(row.id)
+                to_queue.append(row.id)
                 resumed += 1
             await session.commit()
+
+        # Only hand the dispatcher orders whose PENDING status is committed: the
+        # enqueue wakes it immediately, and it drops anything still reading
+        # QUEUED_PAUSED in its own session as stale.
+        for oid in to_queue:
+            self._enqueue_order_id(oid)
         self._wakeup_event.set()
         return resumed
 
