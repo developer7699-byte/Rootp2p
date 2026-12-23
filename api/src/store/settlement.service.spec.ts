@@ -109,6 +109,12 @@ class StubProvider implements FulfilmentProvider {
    * may clear.
    */
   refuseNextCreate: ProviderRejection | null = null;
+  /**
+   * Makes `readOrder` refuse, as the engine does with a 404 for a
+   * `providerOrderId` it no longer holds — an engine restarted onto a database
+   * that has never seen our orders answers that way for every one of them.
+   */
+  refuseNextRead: ProviderRejection | null = null;
   /** Every create request this stub was handed, in order. */
   readonly createRequests: CreateOrderRequest[] = [];
 
@@ -206,6 +212,11 @@ class StubProvider implements FulfilmentProvider {
   }
 
   readOrder(providerOrderId: string): Promise<ProviderOrder> {
+    if (this.refuseNextRead) {
+      const rejection = this.refuseNextRead;
+      this.refuseNextRead = null;
+      return Promise.reject(rejection);
+    }
     const found = this.responses.get(providerOrderId);
     if (!found) {
       return Promise.reject(
@@ -896,6 +907,40 @@ describe('what the engine is actually sent, and what a refusal costs', () => {
     const result = await settlement.advance(orderId);
 
     expect(result.errorCode).toBe('Unknown product keyword "flipkartt".');
+  });
+
+  it('refunds the customer when the provider denies an order it already issued', async () => {
+    // Two orders sat PENDING for a day exactly this way: the engine was
+    // restarted onto a database that had never seen them, so every sweep's
+    // read threw 404 out of the transaction and left the row untouched. The
+    // customer's funds stayed LOCKED against an order nothing could settle.
+    const orderId = await buyOrder();
+    const submitted = await settlement.advance(orderId);
+    expect(submitted.providerOrderId).not.toBeNull();
+
+    provider.refuseNextRead = new ProviderRejection(
+      'Rooter GET /api/v1/orders/ORD_X failed with status 404.',
+      404,
+      'Order not found',
+    );
+
+    const result = await settlement.advance(orderId);
+
+    expect(result.status).toBe('FAILED');
+    expect(result.errorCode).toBe('Order not found');
+    await expect(journalLegs(`giftcard-failed:${orderId}`)).resolves.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ accountType: 'LOCKED', direction: 'DEBIT' }),
+        expect.objectContaining({
+          accountType: 'AVAILABLE',
+          direction: 'CREDIT',
+        }),
+      ]),
+    );
+    await expect(balances.balances(accountId)).resolves.toMatchObject({
+      AVAILABLE: '100.000000000000000000',
+      LOCKED: '0.000000000000000000',
+    });
   });
 
   it('leaves the order pending when the provider is merely unreachable', async () => {

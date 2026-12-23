@@ -159,7 +159,36 @@ export class StoreSettlementService {
         observed = null;
       }
 
-      observed ??= await this.provider.readOrder(current.providerOrderId);
+      // A provider that denies an order it previously acknowledged has refused
+      // us, not faulted: a read of a `providerOrderId` *it issued* does not
+      // start succeeding later. Refunded on the same path and for the same
+      // reason `submit` refunds a refusal — retrying every sweep would hold the
+      // customer's money forever against an order that can never settle.
+      //
+      // This is reachable without the provider being at fault at all: an engine
+      // restarted onto a database that has never seen our orders answers 404
+      // for every one of them. Two orders sat `PENDING` for a day that way, the
+      // read throwing out of this transaction on every sweep and leaving the
+      // row untouched, because the throw was never caught here.
+      //
+      // The cost of being wrong is asymmetric and deliberate: if the provider
+      // really did buy the voucher, we have refunded a customer for something
+      // we paid for. That is a loss of one order. Holding live funds against an
+      // order no provider admits to is a loss of the customer.
+      if (observed === null) {
+        try {
+          observed = await this.provider.readOrder(current.providerOrderId);
+        } catch (err) {
+          if (err instanceof ProviderRejection) {
+            this.log.error(
+              `Gift card order ${current.id} was refused by the provider when read back ` +
+                `with status ${err.status}; the customer has been refunded.`,
+            );
+            return this.fail(tx, current, err.errorCode);
+          }
+          throw err;
+        }
+      }
 
       return this.apply(tx, current, observed);
     });
