@@ -912,7 +912,9 @@ async def dismiss_blocking_overlays(page, selector: Optional[str] = None) -> dic
     return report
 
 
-async def _click_past_overlays(page, locator, selector: str, timeout: int, attempts: int = 3):
+async def _click_past_overlays(
+    page, locator, selector: str, timeout: int, attempts: int = 3, verify=None
+):
     """
     Click something, clearing anything that gets in the way first.
 
@@ -962,7 +964,10 @@ async def _click_past_overlays(page, locator, selector: str, timeout: int, attem
         )
         await locator.dispatch_event("click")
         await _pause(page, 900)
-        if await _selection_registered(page, selector):
+        # No verifier means the caller has a downstream guard that catches a
+        # no-op safely — the checkout button is one: if the modal never opens,
+        # the Pay button lookup fails and the order stops before any money.
+        if verify is None or await verify():
             return
         logger.warning("Dispatched click on %s did not register.", selector)
     except Exception as exc:
@@ -1706,7 +1711,10 @@ async def _select_exact_pack_card(page, target_float: Optional[float], selected_
     target_loc = page.locator("[data-bot-target='1']").first
     await target_loc.scroll_into_view_if_needed()
     await _pause(page, 300)
-    await _click_past_overlays(page, target_loc, "[data-bot-target='1']", 5000)
+    await _click_past_overlays(
+        page, target_loc, "[data-bot-target='1']", 5000,
+        verify=lambda: _selection_registered(page, "[data-bot-target='1']"),
+    )
     await _pause(page, 1200)
 
     try:
@@ -1957,7 +1965,15 @@ async def purchase_product(
                 await _notify(f"❌ {err}", photo_path=shot)
                 return {"success": False, "status": "FAILED", "error_code": "CHECKOUT_DISABLED", "error": err, "screenshot_path": shot}
 
-            await checkout_btn.click(timeout=_ms(10000))
+            # Tagged so the overlay sweep can hit-test this exact button; the
+            # locator is a text match and `document.querySelector` needs a
+            # selector it can resolve to the same node.
+            await checkout_btn.evaluate(
+                "el => el.setAttribute('data-bot-checkout', '1')"
+            )
+            await _click_past_overlays(
+                page, checkout_btn, "[data-bot-checkout='1']", 10000
+            )
             await _pause(page, 2500)
 
             if not uid_verified:

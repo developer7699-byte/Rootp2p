@@ -2014,3 +2014,60 @@ def test_a_dispatched_click_the_page_ignores_is_not_reported_as_success():
         ) is True
 
     _with_page(_UNDISMISSABLE_POPUP_PAGE, _check)
+
+
+_BLOCKED_CHECKOUT_PAGE = """
+<body style="margin:0">
+  <div style="padding:40px">
+    <button data-bot-checkout="1" id="checkout"
+            style="width:260px;height:56px">Pay via wallet</button>
+  </div>
+  <div id="wzrkImageOnlyDiv"
+       style="position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483647">
+    <ct-web-popup-imageonly style="display:block;position:absolute;inset:0;background:#031">
+    </ct-web-popup-imageonly>
+  </div>
+  <script>
+    window.checkoutClicks = 0;
+    document.getElementById('checkout')
+      .addEventListener('click', () => { window.checkoutClicks++; });
+    // Re-rendered by its vendor, exactly as the live one is.
+    const reopen = () => {
+      if (!document.getElementById('wzrkImageOnlyDiv')) {
+        const d = document.createElement('div');
+        d.id = 'wzrkImageOnlyDiv';
+        d.style.cssText =
+          'position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483647;background:#031';
+        document.body.appendChild(d);
+      }
+      requestAnimationFrame(reopen);
+    };
+    requestAnimationFrame(reopen);
+  </script>
+</body>
+"""
+
+
+def test_the_checkout_button_also_gets_clicked_past_the_popup():
+    """
+    The pack click was fixed first and the live run then died one step later:
+    the same popup covers the checkout button, which had no overlay handling at
+    all. Both clicks in the buy path need it, not just the first one.
+    """
+
+    async def _check(page):
+        btn = page.locator("[data-bot-checkout='1']").first
+
+        blocked = False
+        try:
+            await btn.click(timeout=1200)
+        except Exception:
+            blocked = True
+        assert blocked, "fixture is wrong — the popup is not intercepting"
+
+        await rooter_client._click_past_overlays(
+            page, btn, "[data-bot-checkout='1']", 1200
+        )
+        assert await page.evaluate("window.checkoutClicks") == 1
+
+    _with_page(_BLOCKED_CHECKOUT_PAGE, _check)
