@@ -28,6 +28,17 @@ VIEWPORT = {"width": WINDOW_WIDTH, "height": WINDOW_HEIGHT}
 CONFIRM_WINDOW_MS = 45000
 
 
+def _headless_enabled() -> bool:
+    """
+    Headless everywhere by default; set HEADLESS=false locally to watch the real
+    browser and see exactly where Rooter interrupts a checkout.
+    """
+    raw = os.getenv("HEADLESS", "").strip().lower()
+    if raw in ("false", "0", "no", "off"):
+        return False
+    return True
+
+
 def _no_charge_proven(wallet_before, after_auth: dict) -> bool:
     """
     True only when the wallet demonstrably did not move, i.e. Rooter never took the
@@ -153,7 +164,7 @@ class BrowserManager:
             await self._cleanup_unlocked()
             self._playwright = await async_playwright().start()
             launch_kwargs: dict[str, Any] = {
-                "headless": True,
+                "headless": _headless_enabled(),
                 "args": [
                     "--no-sandbox",
                     "--disable-setuid-sandbox",

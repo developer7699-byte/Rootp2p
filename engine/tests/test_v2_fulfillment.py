@@ -1503,3 +1503,23 @@ def test_a_provably_uncharged_checkout_fails_over_instead_of_waiting_for_a_human
             await rt.db.close()
 
     asyncio.run(_run())
+
+
+def test_headless_can_be_turned_off_to_watch_the_bot(monkeypatch):
+    """
+    Watching the real browser is the only way to see where Rooter interrupts a
+    checkout. Headless stays the default so servers are unaffected.
+    """
+    # 1. Default is headless -- unchanged for the container.
+    monkeypatch.delenv("HEADLESS", raising=False)
+    assert rooter_client._headless_enabled() is True
+
+    # 2. Operator switches it off locally to watch.
+    for falsey in ("false", "0", "no", "off", "FALSE"):
+        monkeypatch.setenv("HEADLESS", falsey)
+        assert rooter_client._headless_enabled() is False, falsey
+
+    # 3. Anything else keeps the safe default.
+    for truthy in ("true", "1", "yes", ""):
+        monkeypatch.setenv("HEADLESS", truthy)
+        assert rooter_client._headless_enabled() is True, truthy
