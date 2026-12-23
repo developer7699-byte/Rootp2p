@@ -2071,3 +2071,50 @@ def test_the_checkout_button_also_gets_clicked_past_the_popup():
         assert await page.evaluate("window.checkoutClicks") == 1
 
     _with_page(_BLOCKED_CHECKOUT_PAGE, _check)
+
+
+_OCCLUDED_PAY_PAGE = """
+<body style="margin:0">
+  <div style="padding:40px">
+    <button id="pay" style="width:260px;height:56px">Pay via wallet</button>
+  </div>
+  <div id="wzrkImageOnlyDiv"
+       style="position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483647;background:#031">
+  </div>
+  <script>
+    window.payClicks = 0; window.popupClicks = 0;
+    document.getElementById('pay')
+      .addEventListener('click', () => { window.payClicks++; });
+    document.getElementById('wzrkImageOnlyDiv')
+      .addEventListener('click', () => { window.popupClicks++; });
+  </script>
+</body>
+"""
+
+
+def test_an_occluded_pay_button_is_reported_as_not_topmost():
+    """
+    The Pay click is a coordinate click, so it lands on whatever owns those
+    pixels. With the promo popup over the modal that is the popup — and the
+    code sets `payment_attempted` either way, which is how an order reaches
+    MANUAL_REVIEW claiming an "ambiguous" confirmation for a payment that never
+    happened. The buy path now refuses to click blind; this proves the signal
+    it refuses on is real.
+    """
+
+    async def _check(page):
+        info = await rooter_client._find_foreground_pay_button_coords(page)
+        assert info is not None
+        assert info["isTopmost"] is False, info
+
+        # And a coordinate click really does hit the popup, not Pay.
+        await page.mouse.click(info["x"], info["y"])
+        assert await page.evaluate("window.payClicks") == 0
+        assert await page.evaluate("window.popupClicks") == 1
+
+        # With the overlay gone, the same lookup reports it clickable.
+        await page.evaluate("() => document.getElementById('wzrkImageOnlyDiv').remove()")
+        cleared = await rooter_client._find_foreground_pay_button_coords(page)
+        assert cleared["isTopmost"] is True, cleared
+
+    _with_page(_OCCLUDED_PAY_PAGE, _check)

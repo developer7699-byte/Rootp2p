@@ -2126,6 +2126,34 @@ async def purchase_product(
                 btn_info["text"],
             )
 
+            # A coordinate click lands on whatever owns those pixels. With the
+            # promo popup over the modal that is the popup, not Pay — and
+            # `payment_attempted` below would then claim a payment that never
+            # happened, which is how an order reaches MANUAL_REVIEW saying the
+            # confirmation was "ambiguous" with nothing having been charged.
+            if not btn_info.get("isTopmost"):
+                logger.warning("Pay button is occluded; clearing overlays before paying.")
+                await dismiss_blocking_overlays(page, "[data-bot-modal-pay='1']")
+                await _pause(page, 600)
+                btn_info = await _find_foreground_pay_button_coords(page) or btn_info
+
+            if not btn_info.get("isTopmost"):
+                # Refused rather than clicked blind. This is pre-pay: no money
+                # has moved, the order fails over to another account, and that
+                # is recoverable in a way a false MANUAL_REVIEW is not.
+                shot = _shot_path("pay_occluded", run_id)
+                await page.screenshot(path=shot)
+                err = "Pay button still covered by an overlay — refused to click blind."
+                logger.warning(err)
+                await _notify(f"❌ {err}", photo_path=shot)
+                return {
+                    "success": False,
+                    "status": "FAILED",
+                    "error_code": "PAY_BUTTON_OCCLUDED",
+                    "error": err,
+                    "screenshot_path": shot,
+                }
+
             await page.mouse.move(btn_info["x"], btn_info["y"])
             await _pause(page, 150)
             payment_attempted = True
