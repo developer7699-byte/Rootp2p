@@ -19,7 +19,7 @@ export function AdminNotices() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {toastMessage && <ToastNotification message={toastMessage} onClose={() => setToastMessage(null)} />}
 
       <AdminPageHeader
@@ -33,7 +33,7 @@ export function AdminNotices() {
             onClick={handleMarkAll}
             disabled={unreadCount === 0}
             className={cn(
-              'w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold border transition-all cursor-pointer',
+              'w-full sm:w-auto min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold border transition-all cursor-pointer',
               unreadCount > 0
                 ? 'bg-nx-accent text-white border-transparent hover:opacity-90'
                 : 'bg-nx-surface text-nx-muted border-nx-border opacity-60 cursor-default',
@@ -72,7 +72,7 @@ export function AdminNotices() {
                   if (n.unread) markAsRead(n.id)
                 }}
                 className={cn(
-                  'p-4 sm:p-5 transition-colors flex items-start justify-between gap-3 cursor-pointer',
+                  'p-3.5 sm:p-5 transition-colors flex items-start justify-between gap-3 cursor-pointer',
                   n.unread ? 'bg-nx-accent/5 hover:bg-nx-accent/10' : 'hover:bg-nx-surface/40',
                 )}
               >

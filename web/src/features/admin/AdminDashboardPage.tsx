@@ -148,9 +148,9 @@ export function AdminHome() {
     : []
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Hero Telemetry Banner */}
-      <div className="relative overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 sm:p-6 rounded-3xl bg-gradient-to-br from-nx-card via-nx-card to-nx-surface/75 border border-nx-border shadow-sm">
+      <div className="relative overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 p-3.5 sm:p-6 rounded-3xl bg-gradient-to-br from-nx-card via-nx-card to-nx-surface/75 border border-nx-border shadow-sm">
         <div className="space-y-1.5 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-nx-accent/15 text-nx-accent border border-nx-accent/30 uppercase tracking-wider">
@@ -159,7 +159,7 @@ export function AdminHome() {
             </span>
             <span className="text-xs text-nx-muted font-medium">Customer &amp; Merchant Operations</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-black text-nx-text tracking-tight">
+          <h1 className="text-lg sm:text-2xl font-black text-nx-text tracking-tight">
             {isReports
               ? 'Platform Ledger & Settlement Reports'
               : isAnalytics
@@ -179,7 +179,7 @@ export function AdminHome() {
           <Link
             to="/admin/disputes"
             className={cn(
-              'flex-1 sm:flex-initial justify-center px-4 py-2.5 rounded-2xl text-xs font-black flex items-center gap-2 transition-all shadow-sm whitespace-nowrap',
+              'flex-1 sm:flex-initial justify-center min-h-11 px-4 py-2.5 rounded-2xl text-xs font-black flex items-center gap-2 transition-all shadow-sm whitespace-nowrap',
               (live?.openDisputes ?? 0) > 0
                 ? 'bg-rose-600 hover:bg-rose-500 text-white animate-pulse'
                 : 'bg-nx-surface border border-nx-border text-nx-text hover:border-nx-accent/40',
@@ -190,7 +190,7 @@ export function AdminHome() {
           </Link>
           <Link
             to="/admin/settings"
-            className="flex-1 sm:flex-initial justify-center px-4 py-2.5 rounded-2xl bg-nx-accent hover:opacity-90 text-white text-xs font-black flex items-center gap-2 transition-opacity shadow-sm whitespace-nowrap"
+            className="flex-1 sm:flex-initial justify-center min-h-11 px-4 py-2.5 rounded-2xl bg-nx-accent hover:opacity-90 text-white text-xs font-black flex items-center gap-2 transition-opacity shadow-sm whitespace-nowrap"
           >
             <span>Engine Parameters</span>
             <ArrowRight className="w-3.5 h-3.5 shrink-0" />
@@ -383,9 +383,9 @@ export function AdminHome() {
           </div>
 
           {overview.isPending ? (
-            <Skeleton className="h-[250px] sm:h-[280px] w-full rounded-2xl" />
+            <Skeleton className="h-[210px] sm:h-[280px] w-full rounded-2xl" />
           ) : (
-            <div className="h-[250px] sm:h-[280px] w-full pt-1">
+            <div className="h-[210px] sm:h-[280px] w-full pt-1">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <AreaChart data={chartData} margin={{ top: 12, right: 8, left: 4, bottom: 0 }}>
                   <defs>

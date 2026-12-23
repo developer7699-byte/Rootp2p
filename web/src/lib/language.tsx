@@ -334,6 +334,16 @@ const translations: Record<Language, Record<string, string>> = {
     'admin.walletsRefresh': 'Refresh USDT',
     'admin.walletsRefreshing': 'Refreshing…',
     'admin.walletsSynced': '✓ Synced',
+    'admin.navHome': 'Home',
+    'admin.navDisputesShort': 'Disputes',
+    'admin.navOrdersShort': 'Orders',
+    'admin.navMoney': 'Money',
+    'admin.navMore': 'More',
+    'admin.moreTitle': 'Console menu',
+    'admin.navNotifications': 'Notifications',
+    'admin.navProfile': 'Profile',
+    'admin.appearance': 'Appearance',
+    'admin.language': 'Language',
   },
   hi: {
     // Dock Navigation
@@ -657,6 +667,16 @@ const translations: Record<Language, Record<string, string>> = {
     'admin.walletsRefresh': 'USDT रिफ्रेश',
     'admin.walletsRefreshing': 'रिफ्रेश हो रहा…',
     'admin.walletsSynced': '✓ सिंक हो गया',
+    'admin.navHome': 'होम',
+    'admin.navDisputesShort': 'विवाद',
+    'admin.navOrdersShort': 'ऑर्डर',
+    'admin.navMoney': 'पैसा',
+    'admin.navMore': 'और',
+    'admin.moreTitle': 'कंसोल मेनू',
+    'admin.navNotifications': 'सूचनाएं',
+    'admin.navProfile': 'प्रोफ़ाइल',
+    'admin.appearance': 'दिखावट',
+    'admin.language': 'भाषा',
   },
 }
 

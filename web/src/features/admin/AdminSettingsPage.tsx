@@ -145,7 +145,7 @@ export function AdminSettings() {
   if (q.isError) return <AdminLoadError error={q.error} />
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <ToastNotification message={toastMessage} onClose={() => setToastMessage(null)} />
 
       {/* Page Header */}
@@ -220,7 +220,7 @@ export function AdminSettings() {
               key={group.family}
               className="rounded-2xl border border-nx-border bg-nx-card overflow-hidden shadow-xs"
             >
-              <div className="px-5 py-3.5 border-b border-nx-border bg-nx-surface/60 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+              <div className="px-3.5 sm:px-5 py-3.5 border-b border-nx-border bg-nx-surface/60 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                 <div>
                   <h2 className="text-sm font-black text-nx-text">{group.family}</h2>
                   <p className="text-xs text-nx-muted">{group.subtitle}</p>
@@ -239,7 +239,7 @@ export function AdminSettings() {
                   return (
                     <div
                       key={key}
-                      className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-nx-surface/35 transition-colors"
+                      className="p-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 hover:bg-nx-surface/35 transition-colors"
                     >
                       <div className="space-y-1 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -275,7 +275,7 @@ export function AdminSettings() {
                           <button
                             type="button"
                             onClick={() => openEditor(key, s)}
-                            className="px-3.5 py-2 rounded-xl bg-nx-accent hover:opacity-90 text-white font-bold text-xs shadow-xs cursor-pointer transition-opacity whitespace-nowrap"
+                            className="min-h-10 px-3.5 py-2 rounded-xl bg-nx-accent hover:opacity-90 text-white font-bold text-xs shadow-xs cursor-pointer transition-opacity whitespace-nowrap"
                           >
                             Change…
                           </button>

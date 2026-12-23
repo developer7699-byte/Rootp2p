@@ -50,7 +50,7 @@ export function AdminProfile() {
   const isSuperAdmin = !!user?.roles.includes('SUPER_ADMIN')
   const hasMfa = !!user?.mfaEnrolledAt
   return (
-    <div className="space-y-5 animate-in fade-in duration-300">
+    <div className="space-y-4 sm:space-y-5 animate-in fade-in duration-300">
       <AdminPageHeader
         icon={<UserCheck className="w-5 h-5" />}
         tone={isSuperAdmin ? 'accent' : 'sky'}
@@ -64,7 +64,7 @@ export function AdminProfile() {
         }
       />
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-3 gap-3">
         <AdminStatCard
           label="Operator Account"
           value={user?.email ?? '—'}
@@ -88,7 +88,7 @@ export function AdminProfile() {
         />
       </div>
 
-      <Card className="rounded-2xl border border-nx-border bg-nx-card p-5 sm:p-6 text-sm text-nx-text space-y-3 shadow-xs">
+      <Card className="rounded-2xl border border-nx-border bg-nx-card p-3.5 sm:p-6 text-sm text-nx-text space-y-3 shadow-xs">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-xl bg-nx-accent/15 border border-nx-accent/25 flex items-center justify-center text-nx-accent shrink-0">
             <KeyRound className="w-4 h-4" />

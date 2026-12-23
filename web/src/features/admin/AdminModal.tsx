@@ -85,7 +85,7 @@ export function AdminModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/75 p-0 backdrop-blur-sm animate-in fade-in duration-200 sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -97,10 +97,11 @@ export function AdminModal({
         aria-label={title}
         tabIndex={-1}
         className={cn(
-          'w-full bg-nx-card text-nx-text rounded-3xl border border-nx-border p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto focus:outline-none',
-          maxWidth === 'sm' ? 'max-w-sm' : maxWidth === 'lg' ? 'max-w-lg' : 'max-w-md',
+          'w-full bg-nx-card text-nx-text rounded-t-3xl border border-nx-border p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto focus:outline-none sm:rounded-3xl sm:p-6 sm:pb-6 sm:max-h-[90vh]',
+          maxWidth === 'sm' ? 'sm:max-w-sm' : maxWidth === 'lg' ? 'sm:max-w-lg' : 'sm:max-w-md',
         )}
       >
+        <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-nx-border sm:hidden" aria-hidden />
         <div className="flex items-center justify-between pb-3 border-b border-nx-border gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             {icon && (
@@ -123,7 +124,7 @@ export function AdminModal({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="p-1.5 rounded-full text-nx-muted hover:text-nx-text hover:bg-nx-surface transition-colors cursor-pointer shrink-0"
+            className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-full text-nx-muted hover:text-nx-text hover:bg-nx-surface transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>

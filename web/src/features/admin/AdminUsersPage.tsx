@@ -160,7 +160,7 @@ export function AdminUsers() {
   const verifiedCount = users.filter((u) => !!u.emailVerifiedAt).length
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <ToastNotification message={toastMessage} onClose={() => setToastMessage(null)} />
 
       {/* Header */}

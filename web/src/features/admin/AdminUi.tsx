@@ -46,11 +46,11 @@ export function AdminPageHeader({
   right?: ReactNode
 }) {
   return (
-    <div className="relative overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 sm:p-5 rounded-3xl bg-gradient-to-br from-nx-card via-nx-card to-nx-surface/70 border border-nx-border shadow-sm">
-      <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+    <div className="relative overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 p-3.5 sm:p-5 rounded-3xl bg-gradient-to-br from-nx-card via-nx-card to-nx-surface/70 border border-nx-border shadow-sm">
+      <div className="flex items-start sm:items-center gap-3 min-w-0">
         <div
           className={cn(
-            'w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 shadow-xs',
+            'w-10 h-10 sm:w-11 sm:h-11 rounded-2xl flex items-center justify-center shrink-0 shadow-xs',
             ICON_TONE[tone],
           )}
         >
@@ -58,12 +58,12 @@ export function AdminPageHeader({
         </div>
         <div className="min-w-0 space-y-0.5">
           <div className="flex items-center gap-2 flex-wrap">
-            <h1 className="text-lg sm:text-2xl font-black tracking-tight text-nx-text leading-tight">
+            <h1 className="text-base sm:text-2xl font-black tracking-tight text-nx-text leading-tight">
               {title}
             </h1>
             {badge}
           </div>
-          <p className="text-xs text-nx-muted leading-relaxed">{subtitle}</p>
+          <p className="text-[11px] sm:text-xs text-nx-muted leading-relaxed">{subtitle}</p>
         </div>
       </div>
 
@@ -95,7 +95,7 @@ export function AdminStatCard({
   loading?: boolean
 }) {
   return (
-    <div className="p-4 sm:p-5 rounded-2xl bg-nx-card border border-nx-border hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 shadow-xs space-y-2 min-w-0">
+    <div className="p-3.5 sm:p-5 rounded-2xl bg-nx-card border border-nx-border hover:border-nx-accent/40 sm:hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 shadow-xs space-y-1.5 sm:space-y-2 min-w-0">
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="font-bold uppercase tracking-wider text-[10px] text-nx-muted flex items-center gap-1.5 min-w-0">
           {label}
@@ -117,7 +117,7 @@ export function AdminStatCard({
       ) : (
         <div
           className={cn(
-            'text-xl sm:text-2xl font-black font-mono tabular-nums tracking-tight break-words',
+            'text-lg sm:text-2xl font-black font-mono tabular-nums tracking-tight break-words',
             VALUE_TONE[tone],
           )}
         >
@@ -152,7 +152,7 @@ export function AdminSearchInput({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="w-full pl-9 pr-8 py-2 rounded-xl bg-nx-card border border-nx-border text-xs font-semibold text-nx-text placeholder:text-nx-muted focus:outline-none focus:ring-2 focus:ring-nx-accent transition-shadow"
+        className="w-full min-h-11 pl-9 pr-8 py-2.5 rounded-xl bg-nx-card border border-nx-border text-xs font-semibold text-nx-text placeholder:text-nx-muted focus:outline-none focus:ring-2 focus:ring-nx-accent transition-shadow"
       />
       {value && (
         <button
@@ -263,7 +263,7 @@ export function AdminFilterTabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl transition-all cursor-pointer whitespace-nowrap shrink-0 text-[11px] sm:text-xs',
+              'inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 rounded-xl transition-all cursor-pointer whitespace-nowrap shrink-0 text-[11px] sm:text-xs',
               active
                 ? 'bg-nx-accent text-white shadow-xs'
                 : 'text-nx-muted hover:text-nx-text hover:bg-nx-card/60',

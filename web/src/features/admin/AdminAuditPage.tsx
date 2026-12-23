@@ -113,7 +113,7 @@ export function AdminAudit() {
   if (q.isError) return <AdminLoadError error={q.error} />
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {toastMessage && <ToastNotification message={toastMessage} onClose={() => setToastMessage(null)} />}
 
       {/* Header */}
@@ -182,7 +182,7 @@ export function AdminAudit() {
             {filteredLogs.map((log) => {
               const hasDiff = log.oldValue !== null || log.newValue !== null
               return (
-                <div key={log.id} className="p-5 transition-colors hover:bg-nx-surface/35">
+                <div key={log.id} className="p-3.5 sm:p-5 transition-colors hover:bg-nx-surface/35">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="space-y-2 flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">

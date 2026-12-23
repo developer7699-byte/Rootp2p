@@ -22,7 +22,7 @@ export function AdminMerchants() {
   const liveBonded = overview.data?.bondedUsdt
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header */}
       <AdminPageHeader
         icon={<Store className="w-5 h-5" />}

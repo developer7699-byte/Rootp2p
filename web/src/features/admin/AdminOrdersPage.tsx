@@ -58,7 +58,7 @@ export function AdminOrders() {
   if (q.isError) return <AdminLoadError error={q.error} />
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header */}
       <AdminPageHeader
         icon={<ArrowLeftRight className="w-5 h-5" />}

@@ -153,7 +153,7 @@ export function AdminDisputes() {
   if (q.isError) return <AdminLoadError error={q.error} />
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <ToastNotification message={toastMessage} onClose={() => setToastMessage(null)} />
 
       {/* Header */}
@@ -245,7 +245,7 @@ export function AdminDisputes() {
           filteredDisputes.map((disp) => (
             <div
               key={disp.id}
-              className="p-5 sm:p-6 rounded-3xl bg-nx-card border border-nx-border shadow-sm space-y-4 relative overflow-hidden"
+              className="p-3.5 sm:p-6 rounded-3xl bg-nx-card border border-nx-border shadow-sm space-y-3 sm:space-y-4 relative overflow-hidden"
             >
               {/* Top Row */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-nx-border">

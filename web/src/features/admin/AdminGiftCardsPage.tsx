@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import {
   Gift,
@@ -39,6 +39,7 @@ import { ToastNotification } from '@/components/ui/ToastNotification'
 import { useAuth } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 import { AdminModal } from './AdminModal'
+import { AdminPageHeader } from './AdminUi'
 import {
   ackEngineAlert,
   checkEngineAccount,
@@ -716,48 +717,40 @@ export function AdminGiftCards() {
   */
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {toastMessage && (
         <ToastNotification message={toastMessage} onClose={() => setToastMessage(null)} />
       )}
 
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-nx-text">
-              Gift Cards & Two-Tier Fulfilment
-            </h1>
-            <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-400 border border-emerald-500/20">
-              Auto-Routing Active
-            </span>
-          </div>
-          <p className="mt-1 text-sm text-nx-muted">
-            Tier 1: the in-house vault, then Tier 2: the fulfilment engine. If neither
-            has the card, it cannot be bought.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Loading stock is a SUPER_ADMIN action — a SUPPORT agent reads this
-              screen and is offered nothing they would be refused. */}
-          {isSuperAdmin && (
-          <button
-            onClick={() => {
-              setActiveTab('INVENTORY')
-              openBatch()
-            }}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500 transition-colors"
-          >
-            <Plus className="h-4 w-4" />
-            Load Stock into Vault
-          </button>
-          )}
-        </div>
-      </div>
+      <AdminPageHeader
+        icon={<Gift className="w-5 h-5" />}
+        tone="emerald"
+        title="Gift Cards & Two-Tier Fulfilment"
+        subtitle="Tier 1: the in-house vault, then Tier 2: the fulfilment engine. If neither has the card, it cannot be bought."
+        badge={
+          <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-500 border border-emerald-500/20">
+            Auto-Routing Active
+          </span>
+        }
+        right={
+          isSuperAdmin ? (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('INVENTORY')
+                openBatch()
+              }}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-11 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500 transition-colors"
+            >
+              <Plus className="h-4 w-4" />
+              Load Stock into Vault
+            </button>
+          ) : undefined
+        }
+      />
 
       {/* Two-tier fulfilment flow banner */}
-      <div className="rounded-2xl border border-nx-border bg-nx-surface p-5">
+      <div className="rounded-2xl border border-nx-border bg-nx-surface p-3.5 sm:p-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex-1 space-y-1">
             <div className="flex items-center gap-2">
@@ -772,8 +765,8 @@ export function AdminGiftCards() {
           </div>
 
           <div className="flex items-center gap-2 text-xs font-mono shrink-0 overflow-x-auto pb-1">
-            <div className="flex items-center gap-1.5 rounded-xl bg-nx-base px-3 py-2 border border-nx-border">
-              <span className="w-2 h-2 rounded-full bg-emerald-400" />
+            <div className="flex items-center gap-1.5 rounded-xl bg-nx-base px-3 py-2 border border-nx-border whitespace-nowrap">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
               <span className="text-nx-text font-bold">1. In-House Vault</span>
               <span className="text-nx-muted">
                 ({vaultSummary ? `${vaultSummary.count} in stock` : 'reading…'})
@@ -825,8 +818,11 @@ export function AdminGiftCards() {
       </div>
 
       {/* Live KPI Cards (Demo preview/simulator cards hidden) */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-nx-border bg-nx-card p-5 shadow-xs min-w-0 hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
+      <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-3 sm:gap-4">
+        <div
+          data-testid="vault-stock-tile"
+          className="rounded-2xl border border-nx-border bg-nx-card p-3.5 sm:p-5 shadow-xs min-w-0 hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200"
+        >
           <div className="flex items-center justify-between gap-2">
             <p className="text-[10px] font-bold uppercase tracking-wider text-nx-muted">
               In-House Vault Stock
@@ -843,7 +839,7 @@ export function AdminGiftCards() {
           </p>
         </div>
 
-        <div className="rounded-2xl border border-nx-border bg-nx-card p-5 shadow-xs min-w-0 hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
+        <div className="rounded-2xl border border-nx-border bg-nx-card p-3.5 sm:p-5 shadow-xs min-w-0 hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[10px] font-bold uppercase tracking-wider text-nx-muted">
               Fulfilment Engine
@@ -873,7 +869,7 @@ export function AdminGiftCards() {
           </p>
         </div>
 
-        <div className="rounded-2xl border border-nx-border bg-nx-card p-5 shadow-xs min-w-0 hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
+        <div className="rounded-2xl border border-nx-border bg-nx-card p-3.5 sm:p-5 shadow-xs min-w-0 hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[10px] font-bold uppercase tracking-wider text-nx-muted">
               Held Manual Review
@@ -892,7 +888,7 @@ export function AdminGiftCards() {
       </div>
 
       {/* Navigation Tabs (Demo FORWARDED & SIMULATOR tabs hidden) */}
-      <div className="flex border-b border-nx-border gap-1.5 overflow-x-auto no-scrollbar">
+      <div className="flex gap-1.5 overflow-x-auto no-scrollbar p-1 rounded-2xl bg-nx-surface border border-nx-border">
         {[
           { key: 'INVENTORY', label: 'In-House Vault (Tier 1)', count: vaultSummary?.count },
           { key: 'ROUTER', label: 'Fulfilment Engine' },
@@ -906,15 +902,22 @@ export function AdminGiftCards() {
             type="button"
             onClick={() => setActiveTab(tab.key as 'INVENTORY' | 'ROUTER' | 'LOGS' | 'HELD')}
             className={cn(
-              'flex items-center gap-2 pb-3 pt-2 text-sm font-semibold border-b-2 whitespace-nowrap transition-colors px-2',
+              'flex items-center gap-2 min-h-10 rounded-xl px-3 text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors',
               activeTab === tab.key
-                ? 'border-emerald-500 text-emerald-400'
-                : 'border-transparent text-nx-muted hover:text-nx-text'
+                ? 'bg-emerald-600 text-white'
+                : 'text-nx-muted hover:text-nx-text'
             )}
           >
             <span>{tab.label}</span>
             {tab.count !== undefined && tab.count > 0 && (
-              <span className="rounded-full px-2 py-0.5 text-[10px] font-black bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
+              <span
+                className={cn(
+                  'rounded-full px-2 py-0.5 text-[10px] font-black',
+                  activeTab === tab.key
+                    ? 'bg-white/20 text-white'
+                    : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300',
+                )}
+              >
                 {tab.count}
               </span>
             )}
@@ -948,7 +951,7 @@ export function AdminGiftCards() {
                     setBrandFilter(e.target.value)
                     setPage(0)
                   }}
-                  className="rounded-xl border border-nx-border bg-nx-surface px-3 py-2 text-xs font-semibold text-nx-text focus:border-emerald-500 focus:outline-none"
+                  className="min-h-11 rounded-xl border border-nx-border bg-nx-surface px-3 py-2 text-xs font-semibold text-nx-text focus:border-emerald-500 focus:outline-none"
                 >
                   <option value="">All brands</option>
                   {vaultBrands.map((b) => (
@@ -974,7 +977,7 @@ export function AdminGiftCards() {
                     setStatusFilter(e.target.value as '' | VaultCardStatus)
                     setPage(0)
                   }}
-                  className="rounded-xl border border-nx-border bg-nx-surface px-3 py-2 text-xs font-semibold text-nx-text focus:border-emerald-500 focus:outline-none"
+                  className="min-h-11 rounded-xl border border-nx-border bg-nx-surface px-3 py-2 text-xs font-semibold text-nx-text focus:border-emerald-500 focus:outline-none"
                 >
                   {/* Default hides voided stock — it does not show everything.
                       Seeing what was pulled is a thing you ask for. */}
@@ -994,7 +997,7 @@ export function AdminGiftCards() {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search brand..."
-                  className="w-full rounded-xl border border-nx-border bg-nx-surface pl-9 pr-4 py-2 text-xs text-nx-text placeholder:text-nx-muted focus:border-emerald-500 focus:outline-none"
+                  className="w-full min-h-11 rounded-xl border border-nx-border bg-nx-surface pl-9 pr-4 py-2 text-xs text-nx-text placeholder:text-nx-muted focus:border-emerald-500 focus:outline-none"
                 />
               </div>
             </div>
@@ -1044,7 +1047,7 @@ export function AdminGiftCards() {
               {vaultTotals && (
                 <div
                   data-testid="vault-totals"
-                  className="grid grid-cols-1 gap-3 rounded-2xl border border-nx-border bg-nx-surface p-4 sm:grid-cols-3"
+                  className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-3 rounded-2xl border border-nx-border bg-nx-surface p-3.5 sm:p-4"
                 >
                   <div>
                     <p className="text-[10px] font-bold uppercase tracking-wider text-nx-muted">
@@ -1073,7 +1076,105 @@ export function AdminGiftCards() {
                 </div>
               )}
 
-              <div className="rounded-2xl border border-nx-border bg-nx-surface overflow-hidden">
+              <div className="md:hidden rounded-2xl border border-nx-border bg-nx-surface overflow-hidden">
+                {vaultQuery.isLoading && (
+                  <p className="px-4 py-6 text-center text-xs text-nx-muted">Reading the vault…</p>
+                )}
+                {!vaultQuery.isLoading && vaultCards.length === 0 && (
+                  <p className="px-4 py-6 text-center text-xs text-nx-muted">
+                    No card matches this filter.
+                  </p>
+                )}
+                <div className="divide-y divide-nx-border">
+                  {vaultCards.map((c) => (
+                    <article key={c.id} className="p-3.5 space-y-2">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="font-mono text-[11px] text-nx-muted">{c.displayId}</p>
+                          <p className="font-bold text-sm text-nx-text truncate">{c.brandName}</p>
+                          <p className="font-mono font-bold text-emerald-500">₹{grp2(dp2(c.faceValueInr))}</p>
+                        </div>
+                        <span
+                          className={cn(
+                            'rounded-full px-2.5 py-0.5 text-[10px] font-bold border shrink-0',
+                            c.status === 'AVAILABLE'
+                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                              : c.status === 'SOLD'
+                                ? 'bg-sky-500/10 text-sky-400 border-sky-500/20'
+                                : 'bg-slate-500/10 text-slate-400 border-slate-500/20',
+                          )}
+                        >
+                          {c.status}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+                        <span className="font-bold text-nx-text">{c.codeMasked}</span>
+                        {c.hasPin && <span className="text-[10px] text-nx-muted">+ PIN</span>}
+                        {c.exposedAt && (
+                          <span className="rounded-full border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-black text-amber-500">
+                            EXPOSED
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-nx-muted">
+                        Expiry {c.expiresAt ? new Date(c.expiresAt).toLocaleDateString('en-IN') : 'none'} · Loaded{' '}
+                        {new Date(c.createdAt).toLocaleDateString('en-IN')}
+                      </p>
+                      {c.soldOrderDisplayId && (
+                        <p className="font-mono text-[10px] text-nx-muted">{c.soldOrderDisplayId}</p>
+                      )}
+                      {showsMoney && (
+                        <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
+                          <div>
+                            <p className="text-nx-muted">Paid</p>
+                            <p className="font-bold text-nx-text">₹{grp2(dp2(c.costInr ?? '0'))}</p>
+                          </div>
+                          <div>
+                            <p className="text-nx-muted">Sells for</p>
+                            <p className="font-bold text-nx-text">₹{grp2(dp2(c.priceInr ?? '0'))}</p>
+                          </div>
+                          <div>
+                            <p className="text-nx-muted">Margin</p>
+                            <p className="font-bold text-emerald-500">₹{grp2(dp2(c.marginInr ?? '0'))}</p>
+                          </div>
+                        </div>
+                      )}
+                      {isSuperAdmin && (
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                          {c.status === 'SOLD' ? (
+                            <span className="text-[10px] italic text-nx-muted">Sold — belongs to its order</span>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                aria-label="Reveal this code"
+                                title="Privileged reveal (writes an audit row, flags EXPOSED)"
+                                onClick={() => openReveal(c)}
+                                className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-xl border border-nx-border text-nx-muted hover:bg-amber-500/10 hover:text-amber-500 cursor-pointer"
+                              >
+                                <Eye className="h-4 w-4" />
+                              </button>
+                              {c.status !== 'VOIDED' && (
+                                <button
+                                  type="button"
+                                  aria-label="Void this card"
+                                  title="Void (the row stays, with your reason)"
+                                  onClick={() => openVoid(c)}
+                                  className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-xl border border-nx-border text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 cursor-pointer"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              </div>
+
+              <div className="hidden md:block rounded-2xl border border-nx-border bg-nx-surface overflow-hidden">
                 <div className="overflow-x-auto">
                   <table aria-label="Vault stock" className="w-full text-left text-xs">
                     <thead className="bg-nx-base text-nx-muted uppercase text-[10px] tracking-wider border-b border-nx-border">
@@ -1273,8 +1374,8 @@ export function AdminGiftCards() {
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-2xl border border-nx-border bg-nx-surface p-5">
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <div className="rounded-2xl border border-nx-border bg-nx-surface p-3.5 sm:p-5">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-nx-muted">
                     Mode
                   </span>
@@ -1293,7 +1394,7 @@ export function AdminGiftCards() {
                   </span>
                 </div>
 
-                <div className="rounded-2xl border border-nx-border bg-nx-surface p-5">
+                <div className="rounded-2xl border border-nx-border bg-nx-surface p-3.5 sm:p-5">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-nx-muted">
                     Provider accounts
                   </span>
@@ -1312,7 +1413,7 @@ export function AdminGiftCards() {
                   </span>
                 </div>
 
-                <div className="rounded-2xl border border-nx-border bg-nx-surface p-5">
+                <div className="rounded-2xl border border-nx-border bg-nx-surface p-3.5 sm:p-5">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-nx-muted">
                     Catalogue
                   </span>
@@ -1331,7 +1432,7 @@ export function AdminGiftCards() {
                   </span>
                 </div>
 
-                <div className="rounded-2xl border border-nx-border bg-nx-surface p-5">
+                <div className="rounded-2xl border border-nx-border bg-nx-surface p-3.5 sm:p-5">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-nx-muted">
                     Fulfilment
                   </span>
@@ -2127,196 +2228,231 @@ export function AdminGiftCards() {
                   <p className="text-sm font-semibold text-nx-text">Nothing held for manual review</p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-nx-base text-nx-muted uppercase text-[10px] tracking-wider border-b border-nx-border">
-                      <tr>
-                        <th className="px-5 py-3.5 font-bold">Order</th>
-                        <th className="px-5 py-3.5 font-bold">Customer</th>
-                        <th className="px-5 py-3.5 font-bold">Pack</th>
-                        <th className="px-5 py-3.5 font-bold">Amount Held</th>
-                        <th className="px-5 py-3.5 font-bold">Held Since</th>
-                        <th className="px-5 py-3.5 font-bold">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-nx-border">
-                      {heldOrders.map((row) => (
-                        <Fragment key={row.id}>
-                        <tr className="hover:bg-nx-border/20 transition-colors">
-                          <td className="px-5 py-3.5 font-mono font-bold text-nx-text">{row.id}</td>
-                          <td className="px-5 py-3.5 font-mono text-nx-text">{row.userId}</td>
-                          <td className="px-5 py-3.5">
-                            <span className="font-bold text-nx-text block">{row.productName}</span>
-                            <span className="text-nx-muted">{row.packLabel}</span>
-                          </td>
-                          <td className="px-5 py-3.5">
-                            <span className="font-bold text-nx-text block">{dp2(row.usdtAmount)} USDT</span>
-                            <span className="text-nx-muted">₹{grp2(row.priceInr)}</span>
-                          </td>
-                          <td className="px-5 py-3.5 text-nx-muted">{new Date(row.createdAt).toLocaleString('en-IN')}</td>
-                          <td className="px-5 py-3.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                closeResolveForm()
-                                setResolvingId(row.id)
-                              }}
-                              className="rounded-xl border border-nx-border bg-nx-base px-3 py-1.5 text-xs font-bold text-nx-text hover:border-emerald-500"
-                            >
-                              Resolve
-                            </button>
-                          </td>
+                <>
+                  <div className="md:hidden divide-y divide-nx-border">
+                    {heldOrders.map((row) => (
+                      <article key={row.id} className="p-3.5 space-y-2">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="font-mono text-[11px] text-nx-muted">{row.id}</p>
+                            <p className="font-bold text-sm text-nx-text">{row.productName}</p>
+                            <p className="text-xs text-nx-muted">{row.packLabel}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              closeResolveForm()
+                              setResolvingId(row.id)
+                            }}
+                            className="min-h-10 shrink-0 rounded-xl border border-nx-border bg-nx-base px-3 py-1.5 text-xs font-bold text-nx-text hover:border-emerald-500"
+                          >
+                            Resolve
+                          </button>
+                        </div>
+                        <p className="font-mono text-xs text-nx-text">{row.userId}</p>
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-bold text-nx-text">{dp2(row.usdtAmount)} USDT</span>
+                          <span className="text-nx-muted">₹{grp2(row.priceInr)}</span>
+                        </div>
+                        <p className="text-[11px] text-nx-muted">{new Date(row.createdAt).toLocaleString('en-IN')}</p>
+                      </article>
+                    ))}
+                  </div>
+
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-nx-base text-nx-muted uppercase text-[10px] tracking-wider border-b border-nx-border">
+                        <tr>
+                          <th className="px-5 py-3.5 font-bold">Order</th>
+                          <th className="px-5 py-3.5 font-bold">Customer</th>
+                          <th className="px-5 py-3.5 font-bold">Pack</th>
+                          <th className="px-5 py-3.5 font-bold">Amount Held</th>
+                          <th className="px-5 py-3.5 font-bold">Held Since</th>
+                          <th className="px-5 py-3.5 font-bold">Action</th>
                         </tr>
-                        {resolvingId === row.id && (
-                          <tr>
-                            <td colSpan={6} className="bg-nx-base px-5 py-5">
-                              <div className="space-y-4">
-                                <div>
-                                  <h4 className="text-sm font-bold text-nx-text">
-                                    Resolve {row.productName} {row.packLabel}
-                                  </h4>
-                                  <p className="text-xs text-nx-muted mt-0.5">
-                                    This tells the engine what happened to the
-                                    order. The customer&rsquo;s balance changes when
-                                    the engine&rsquo;s callback arrives &mdash; not by
-                                    this button.
-                                  </p>
-                                </div>
-
-                                <fieldset className="space-y-2">
-                                  <legend className="text-xs font-semibold text-nx-muted uppercase tracking-wider">
-                                    Outcome
-                                  </legend>
-                                  <label className="flex items-center gap-2 text-xs text-nx-text">
-                                    <input
-                                      type="radio"
-                                      name={`resolve-status-${row.id}`}
-                                      value="FAILED"
-                                      aria-label="Failed — refund the customer"
-                                      checked={resolveStatus === 'FAILED'}
-                                      onChange={() => {
-                                        setResolveStatus('FAILED')
-                                        setResolveError(null)
-                                      }}
-                                    />
-                                    <span>
-                                      <strong>Failed</strong> &mdash; the card was
-                                      never delivered. The engine&rsquo;s callback
-                                      refunds the customer.
-                                    </span>
-                                  </label>
-                                  <label className="flex items-center gap-2 text-xs text-nx-text">
-                                    <input
-                                      type="radio"
-                                      name={`resolve-status-${row.id}`}
-                                      value="COMPLETED"
-                                      aria-label="Delivered — the card was issued"
-                                      checked={resolveStatus === 'COMPLETED'}
-                                      onChange={() => {
-                                        setResolveStatus('COMPLETED')
-                                        setResolveError(null)
-                                      }}
-                                    />
-                                    <span>
-                                      <strong>Delivered</strong> &mdash; you have the
-                                      card. Enter it below; the customer sees it
-                                      once the callback settles the order.
-                                    </span>
-                                  </label>
-                                </fieldset>
-
-                                {resolveStatus === 'COMPLETED' && (
-                                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                    <div className="space-y-1.5">
-                                      <label
-                                        htmlFor={`resolve-code-${row.id}`}
-                                        className="text-xs font-semibold text-nx-muted uppercase tracking-wider"
-                                      >
-                                        Code
-                                      </label>
-                                      <input
-                                        id={`resolve-code-${row.id}`}
-                                        type="text"
-                                        value={resolveCode}
-                                        onChange={(e) => {
-                                          setResolveCode(e.target.value)
-                                          setResolveError(null)
-                                        }}
-                                        className="w-full rounded-xl border border-nx-border bg-nx-surface px-3.5 py-2 text-sm font-mono text-nx-text focus:border-emerald-500 focus:outline-none"
-                                      />
-                                    </div>
-                                    <div className="space-y-1.5">
-                                      <label
-                                        htmlFor={`resolve-pin-${row.id}`}
-                                        className="text-xs font-semibold text-nx-muted uppercase tracking-wider"
-                                      >
-                                        PIN (if the card has one)
-                                      </label>
-                                      <input
-                                        id={`resolve-pin-${row.id}`}
-                                        type="text"
-                                        value={resolvePin}
-                                        onChange={(e) => setResolvePin(e.target.value)}
-                                        className="w-full rounded-xl border border-nx-border bg-nx-surface px-3.5 py-2 text-sm font-mono text-nx-text focus:border-emerald-500 focus:outline-none"
-                                      />
-                                    </div>
-                                  </div>
-                                )}
-
-                                <div className="space-y-1.5">
-                                  <label
-                                    htmlFor={`resolve-reason-${row.id}`}
-                                    className="text-xs font-semibold text-nx-muted uppercase tracking-wider"
-                                  >
-                                    Reason
-                                  </label>
-                                  <input
-                                    id={`resolve-reason-${row.id}`}
-                                    type="text"
-                                    value={resolveReason}
-                                    onChange={(e) => {
-                                      setResolveReason(e.target.value)
-                                      setResolveError(null)
-                                    }}
-                                    placeholder="What happened, for the audit trail"
-                                    className="w-full rounded-xl border border-nx-border bg-nx-surface px-3.5 py-2 text-sm text-nx-text focus:border-emerald-500 focus:outline-none"
-                                  />
-                                </div>
-
-                                {resolveError && (
-                                  <p className="text-xs font-semibold text-rose-400">
-                                    {resolveError}
-                                  </p>
-                                )}
-
-                                <div className="flex gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={resolveMutation.isPending}
-                                    onClick={() => submitResolution(row.id)}
-                                    className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
-                                  >
-                                    {resolveMutation.isPending
-                                      ? 'Sending…'
-                                      : 'Confirm resolution'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={closeResolveForm}
-                                    className="rounded-xl border border-nx-border bg-nx-surface px-4 py-2 text-xs font-bold text-nx-muted"
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              </div>
+                      </thead>
+                      <tbody className="divide-y divide-nx-border">
+                        {heldOrders.map((row) => (
+                          <tr key={row.id} className="hover:bg-nx-border/20 transition-colors">
+                            <td className="px-5 py-3.5 font-mono font-bold text-nx-text">{row.id}</td>
+                            <td className="px-5 py-3.5 font-mono text-nx-text">{row.userId}</td>
+                            <td className="px-5 py-3.5">
+                              <span className="font-bold text-nx-text block">{row.productName}</span>
+                              <span className="text-nx-muted">{row.packLabel}</span>
+                            </td>
+                            <td className="px-5 py-3.5">
+                              <span className="font-bold text-nx-text block">{dp2(row.usdtAmount)} USDT</span>
+                              <span className="text-nx-muted">₹{grp2(row.priceInr)}</span>
+                            </td>
+                            <td className="px-5 py-3.5 text-nx-muted">{new Date(row.createdAt).toLocaleString('en-IN')}</td>
+                            <td className="px-5 py-3.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  closeResolveForm()
+                                  setResolvingId(row.id)
+                                }}
+                                className="rounded-xl border border-nx-border bg-nx-base px-3 py-1.5 text-xs font-bold text-nx-text hover:border-emerald-500"
+                              >
+                                Resolve
+                              </button>
                             </td>
                           </tr>
-                        )}
-                        </Fragment>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {(() => {
+                    const row = heldOrders.find((item) => item.id === resolvingId)
+                    if (!row) return null
+                    return (
+                      <div className="border-t border-nx-border bg-nx-base p-3.5 sm:p-5">
+                        <div className="space-y-4">
+                          <div>
+                            <h4 className="text-sm font-bold text-nx-text">
+                              Resolve {row.productName} {row.packLabel}
+                            </h4>
+                            <p className="text-xs text-nx-muted mt-0.5">
+                              This tells the engine what happened to the
+                              order. The customer&rsquo;s balance changes when
+                              the engine&rsquo;s callback arrives &mdash; not by
+                              this button.
+                            </p>
+                          </div>
+
+                          <fieldset className="space-y-2">
+                            <legend className="text-xs font-semibold text-nx-muted uppercase tracking-wider">
+                              Outcome
+                            </legend>
+                            <label className="flex items-start gap-2 text-xs text-nx-text">
+                              <input
+                                type="radio"
+                                name={`resolve-status-${row.id}`}
+                                value="FAILED"
+                                aria-label="Failed — refund the customer"
+                                checked={resolveStatus === 'FAILED'}
+                                onChange={() => {
+                                  setResolveStatus('FAILED')
+                                  setResolveError(null)
+                                }}
+                                className="mt-0.5"
+                              />
+                              <span>
+                                <strong>Failed</strong> &mdash; the card was
+                                never delivered. The engine&rsquo;s callback
+                                refunds the customer.
+                              </span>
+                            </label>
+                            <label className="flex items-start gap-2 text-xs text-nx-text">
+                              <input
+                                type="radio"
+                                name={`resolve-status-${row.id}`}
+                                value="COMPLETED"
+                                aria-label="Delivered — the card was issued"
+                                checked={resolveStatus === 'COMPLETED'}
+                                onChange={() => {
+                                  setResolveStatus('COMPLETED')
+                                  setResolveError(null)
+                                }}
+                                className="mt-0.5"
+                              />
+                              <span>
+                                <strong>Delivered</strong> &mdash; you have the
+                                card. Enter it below; the customer sees it
+                                once the callback settles the order.
+                              </span>
+                            </label>
+                          </fieldset>
+
+                          {resolveStatus === 'COMPLETED' && (
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                              <div className="space-y-1.5">
+                                <label
+                                  htmlFor={`resolve-code-${row.id}`}
+                                  className="text-xs font-semibold text-nx-muted uppercase tracking-wider"
+                                >
+                                  Code
+                                </label>
+                                <input
+                                  id={`resolve-code-${row.id}`}
+                                  type="text"
+                                  value={resolveCode}
+                                  onChange={(e) => {
+                                    setResolveCode(e.target.value)
+                                    setResolveError(null)
+                                  }}
+                                  className="w-full min-h-11 rounded-xl border border-nx-border bg-nx-surface px-3.5 py-2 text-sm font-mono text-nx-text focus:border-emerald-500 focus:outline-none"
+                                />
+                              </div>
+                              <div className="space-y-1.5">
+                                <label
+                                  htmlFor={`resolve-pin-${row.id}`}
+                                  className="text-xs font-semibold text-nx-muted uppercase tracking-wider"
+                                >
+                                  PIN (if the card has one)
+                                </label>
+                                <input
+                                  id={`resolve-pin-${row.id}`}
+                                  type="text"
+                                  value={resolvePin}
+                                  onChange={(e) => setResolvePin(e.target.value)}
+                                  className="w-full min-h-11 rounded-xl border border-nx-border bg-nx-surface px-3.5 py-2 text-sm font-mono text-nx-text focus:border-emerald-500 focus:outline-none"
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="space-y-1.5">
+                            <label
+                              htmlFor={`resolve-reason-${row.id}`}
+                              className="text-xs font-semibold text-nx-muted uppercase tracking-wider"
+                            >
+                              Reason
+                            </label>
+                            <input
+                              id={`resolve-reason-${row.id}`}
+                              type="text"
+                              value={resolveReason}
+                              onChange={(e) => {
+                                setResolveReason(e.target.value)
+                                setResolveError(null)
+                              }}
+                              placeholder="What happened, for the audit trail"
+                              className="w-full min-h-11 rounded-xl border border-nx-border bg-nx-surface px-3.5 py-2 text-sm text-nx-text focus:border-emerald-500 focus:outline-none"
+                            />
+                          </div>
+
+                          {resolveError && (
+                            <p className="text-xs font-semibold text-rose-400">
+                              {resolveError}
+                            </p>
+                          )}
+
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={resolveMutation.isPending}
+                              onClick={() => submitResolution(row.id)}
+                              className="min-h-11 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
+                            >
+                              {resolveMutation.isPending
+                                ? 'Sending…'
+                                : 'Confirm resolution'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={closeResolveForm}
+                              className="min-h-11 rounded-xl border border-nx-border bg-nx-surface px-4 py-2 text-xs font-bold text-nx-muted"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })()}
+                </>
               )}
             </div>
           )}

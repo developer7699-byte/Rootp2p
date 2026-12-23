@@ -43,7 +43,7 @@ export function AdminLedgerPage() {
   const uniqueTxCount = new Set(entries.map((e) => e.transactionId)).size
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header */}
       <AdminPageHeader
         icon={<BookOpen className="w-5 h-5" />}

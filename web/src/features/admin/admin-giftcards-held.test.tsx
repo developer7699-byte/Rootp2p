@@ -101,8 +101,8 @@ async function openResolveForm(): Promise<void> {
   await userEvent.click(
     screen.getByRole('button', { name: /Held for Manual Review/i }),
   )
-  await waitFor(() => expect(screen.getByText('cust-abc')).toBeInTheDocument())
-  await userEvent.click(screen.getByRole('button', { name: /^resolve/i }))
+  await waitFor(() => expect(screen.getAllByText('cust-abc').length).toBeGreaterThan(0))
+  await userEvent.click(screen.getAllByRole('button', { name: /^resolve/i })[0])
 }
 
 function resolveCall(): Routed | undefined {
@@ -119,9 +119,9 @@ afterEach(cleanup)
 it('lists held orders with the customer, the pack and the amount held', async () => {
   renderGiftCards([heldOrder()])
   screen.getByRole('button', { name: /Held for Manual Review/i }).click()
-  await waitFor(() => expect(screen.getByText('cust-abc')).toBeInTheDocument())
-  expect(screen.getByText('₹1,000')).toBeInTheDocument()
-  expect(screen.getByText(/11.03 USDT/)).toBeInTheDocument()
+  await waitFor(() => expect(screen.getAllByText('cust-abc').length).toBeGreaterThan(0))
+  expect(screen.getAllByText('₹1,000').length).toBeGreaterThan(0)
+  expect(screen.getAllByText(/11.03 USDT/).length).toBeGreaterThan(0)
 })
 
 it('resolves a held order as delivered with a code', async () => {
@@ -216,7 +216,10 @@ it('surfaces a 503 as the engine being unreachable', async () => {
   )
 })
 
-it('leaves the other tabs on their demo mock', async () => {
+it('keeps the live vault, engine and alerts tabs free of demo badges', async () => {
   renderGiftCards([])
-  expect(screen.getAllByText('Demo').length).toBeGreaterThan(0)
+  expect(screen.queryByText('Demo')).toBeNull()
+  expect(screen.getByRole('button', { name: /In-House Vault/i })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Fulfilment Engine/i })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Engine Alerts/i })).toBeInTheDocument()
 })

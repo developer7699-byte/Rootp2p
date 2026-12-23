@@ -7,7 +7,7 @@ import { AdminPageHeader } from './AdminUi'
 export function AdminSettlements() {
   /* Demo local-store fiat settlement queue commented out — live withdrawals review lives at /admin/withdrawals */
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <AdminPageHeader
         icon={<Building2 className="w-5 h-5" />}
         tone="blue"

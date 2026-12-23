@@ -1,15 +1,16 @@
+import { useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   ShieldCheck,
   RefreshCw,
   Lock,
-  // ExternalLink, // Demo BEP-20 vaults hidden
-  // Copy,
-  // Check,
+  ExternalLink,
+  Copy,
+  Check,
   Smartphone,
   Wallet,
   TrendingUp,
-  // Layers,
+  Flame,
 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { UsdtLogo } from '@/components/brand/UsdtLogo'
@@ -94,6 +95,24 @@ export function AdminWallets() {
   })
   const live = overview.data
   const vault = custody.data?.configured ? custody.data : null
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const [checkingReserves, setCheckingReserves] = useState(false)
+
+  const copyAddress = (text: string, key: string) => {
+    void navigator.clipboard?.writeText(text)
+    setCopiedKey(key)
+    setTimeout(() => setCopiedKey(null), 2000)
+  }
+
+  const checkReserves = async () => {
+    if (checkingReserves) return
+    setCheckingReserves(true)
+    try {
+      await custody.refetch()
+    } finally {
+      setCheckingReserves(false)
+    }
+  }
 
   /* Demo custody preview state & static vaults commented out
   const [toastMessage, setToastMessage] = useState<string | null>(null)
@@ -140,7 +159,7 @@ export function AdminWallets() {
   */
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* {toastMessage && <ToastNotification message={toastMessage} onClose={() => setToastMessage(null)} />} */}
 
       {/* Header */}
@@ -162,7 +181,7 @@ export function AdminWallets() {
         right={
           <Link
             to="/admin/settings"
-            className="flex-1 sm:flex-initial text-center rounded-xl border border-nx-border bg-nx-surface px-3.5 py-2 text-xs font-bold text-nx-text hover:opacity-85 whitespace-nowrap"
+            className="w-full sm:w-auto min-h-11 inline-flex items-center justify-center text-center rounded-xl border border-nx-border bg-nx-surface px-3.5 py-2 text-xs font-bold text-nx-text hover:opacity-85 whitespace-nowrap"
           >
             Gas & Sweep Bounds →
           </Link>
@@ -173,7 +192,7 @@ export function AdminWallets() {
       {isWithdrawalsView && <AdminWithdrawalsSection />}
 
       {/* Live Ledger vs Demo Custody Banner */}
-      <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-5">
+      <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 sm:p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-500">
@@ -242,8 +261,8 @@ export function AdminWallets() {
       </div>
 
       {/* 3 Live Ledger KPI Cards (Demo custody card hidden) */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-nx-border bg-nx-card p-5 min-w-0 shadow-xs hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
+      <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="rounded-2xl border border-nx-border bg-nx-card p-3.5 sm:p-5 min-w-0 shadow-xs hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[10px] font-bold uppercase tracking-wider text-nx-muted">Live Escrow Locked</p>
             <div className="w-7 h-7 rounded-xl bg-amber-500/15 text-amber-500 border border-amber-500/25 flex items-center justify-center shrink-0">
@@ -269,7 +288,7 @@ export function AdminWallets() {
           <p className="mt-1 text-xs text-nx-muted">Authoritative LOCKED ledger</p>
         </div>
 
-        <div className="rounded-2xl border border-nx-border bg-nx-card p-5 min-w-0 shadow-xs hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
+        <div className="rounded-2xl border border-nx-border bg-nx-card p-3.5 sm:p-5 min-w-0 shadow-xs hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[10px] font-bold uppercase tracking-wider text-nx-muted">Live Merchant Bond Pool</p>
             <div className="w-7 h-7 rounded-xl bg-sky-500/15 text-sky-500 border border-sky-500/25 flex items-center justify-center shrink-0">
@@ -296,7 +315,7 @@ export function AdminWallets() {
           <p className="mt-1 text-xs text-nx-muted">Authoritative BONDED ledger</p>
         </div>
 
-        <div className="rounded-2xl border border-nx-border bg-nx-card p-5 min-w-0 shadow-xs hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
+        <div className="rounded-2xl border border-nx-border bg-nx-card p-3.5 sm:p-5 min-w-0 shadow-xs hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[10px] font-bold uppercase tracking-wider text-nx-muted">Live Platform Revenue</p>
             <div className="w-7 h-7 rounded-xl bg-emerald-500/15 text-nx-mint border border-emerald-500/25 flex items-center justify-center shrink-0">
@@ -323,8 +342,7 @@ export function AdminWallets() {
           <p className="mt-1 text-xs text-nx-muted">Authoritative REVENUE ledger</p>
         </div>
 
-        {/* Demo KPI Card + Static Custody Vaults & Fiat Nodal Pools commented out
-        <div className="rounded-2xl border border-nx-border bg-nx-card p-5 min-w-0 shadow-xs hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
+        <div className="rounded-2xl border border-nx-border bg-nx-card p-3.5 sm:p-5 min-w-0 shadow-xs hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[10px] font-bold uppercase tracking-wider text-nx-muted">Hot Wallet USDT</p>
             <div className="w-7 h-7 rounded-xl bg-orange-500/15 text-orange-500 border border-orange-500/25 flex items-center justify-center shrink-0">
@@ -346,13 +364,136 @@ export function AdminWallets() {
                 : 'Chain not configured'}
           </p>
         </div>
-        */}
       </div>
 
-      {/* Show Live Withdrawal Queue below KPI cards when viewing Wallets / Financials */}
-      {!isWithdrawalsView && <AdminWithdrawalsSection />}
+      <section className="rounded-2xl border border-nx-border bg-nx-card p-3.5 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-black text-nx-text">On-Chain Custody</h3>
+            <p className="text-xs text-nx-muted">Hot wallet, gas wallet, and the reconciliation the server already computed.</p>
+          </div>
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => void checkReserves()}
+              disabled={checkingReserves || custody.isFetching}
+              className="w-full sm:w-auto min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl border border-nx-border bg-nx-surface px-3.5 text-xs font-bold text-nx-text cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={cn('w-3.5 h-3.5', (checkingReserves || custody.isFetching) && 'animate-spin')} />
+              Check Reserves
+            </button>
+          )}
+        </div>
 
-      {/* Demo On-Chain Vault Infrastructure & Fiat Nodal Pools commented out until live custody telemetry routes exist */}
+        {!isSuperAdmin ? (
+          <p className="rounded-xl border border-nx-border bg-nx-surface px-3 py-3 text-xs text-nx-muted">
+            Custody figures are super admins only.
+          </p>
+        ) : custody.isError ? (
+          <AdminLoadError error={custody.error} />
+        ) : custody.isPending ? (
+          <div className="space-y-2">
+            <Skeleton className="h-20 rounded-2xl" />
+            <Skeleton className="h-20 rounded-2xl" />
+          </div>
+        ) : !custody.data?.configured ? (
+          <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-3 text-xs text-nx-text">
+            The chain is not configured in this environment. USDT_CONTRACT_ADDRESS is unset, so no wallet balances are shown.
+          </p>
+        ) : vault ? (
+          <div className="space-y-3">
+            {[
+              {
+                key: 'hot',
+                title: 'Hot wallet',
+                address: vault.hot.address,
+                usdt: vault.hot.usdt,
+                bnb: vault.hot.bnb,
+              },
+              {
+                key: 'gas',
+                title: 'Gas wallet',
+                address: vault.gas.address,
+                usdt: null as string | null,
+                bnb: vault.gas.bnb,
+              },
+            ].map((row) => (
+              <div key={row.key} className="rounded-2xl border border-nx-border bg-nx-surface p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-black text-nx-text">{row.title}</p>
+                  <a
+                    href={bscScanAddressUrl(row.address, vault.networkCode)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-nx-accent"
+                  >
+                    BscScan
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+                <div className="flex items-start gap-2">
+                  <p className="font-mono text-[11px] text-nx-text break-all">{row.address}</p>
+                  <button
+                    type="button"
+                    onClick={() => copyAddress(row.address, row.key)}
+                    aria-label={`Copy ${row.title} address`}
+                    className="min-h-9 min-w-9 inline-flex items-center justify-center rounded-lg border border-nx-border text-nx-muted cursor-pointer shrink-0"
+                  >
+                    {copiedKey === row.key ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-mono">
+                  {row.usdt && <span className="font-bold text-nx-text">{dp2(row.usdt)} USDT</span>}
+                  <span className="text-nx-muted">{dp4(row.bnb)} BNB</span>
+                </div>
+              </div>
+            ))}
+
+            {isBelow(vault.gas.bnb, vault.thresholds.gasFloorBnb) && (
+              <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs font-semibold text-rose-500">
+                Gas wallet is below the gas floor of {dp4(vault.thresholds.gasFloorBnb)} BNB. Sweeps will refuse until it is topped up.
+              </p>
+            )}
+
+            <div className="rounded-2xl border border-nx-border bg-nx-surface p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-black text-nx-text">Reconciliation</p>
+                <span
+                  className={cn(
+                    'rounded-full px-2.5 py-0.5 text-[10px] font-black border',
+                    vault.reconciliation.clean
+                      ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
+                      : 'bg-rose-500/10 text-rose-500 border-rose-500/20',
+                  )}
+                >
+                  {vault.reconciliation.clean ? 'Reconciled' : 'Drift detected'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-2 text-xs">
+                <div>
+                  <p className="text-nx-muted">Ledger</p>
+                  <p className="font-mono font-bold text-nx-text">{dp2(vault.reconciliation.ledgerUsdt)} USDT</p>
+                </div>
+                <div>
+                  <p className="text-nx-muted">On Chain</p>
+                  <p className="font-mono font-bold text-nx-text">{dp2(vault.reconciliation.onChainUsdt)} USDT</p>
+                </div>
+                <div>
+                  <p className="text-nx-muted">Drift</p>
+                  <p className="font-mono font-bold text-nx-text">{dp2(vault.reconciliation.drift)} USDT</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </section>
+
+      {!isWithdrawalsView && <AdminWithdrawalsSection />}
     </div>
   )
+}
+
+function bscScanAddressUrl(address: string, networkCode?: string): string {
+  const host = networkCode === 'BSC_TESTNET' ? 'testnet.bscscan.com' : 'bscscan.com'
+  return `https://${host}/address/${address}`
 }

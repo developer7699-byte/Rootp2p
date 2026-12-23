@@ -7,7 +7,7 @@ import { AdminPageHeader } from './AdminUi'
 export function AdminSupport() {
   /* Demo local-store support ticket queue commented out — live alerts live at /admin/notifications & disputes at /admin/disputes */
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <AdminPageHeader
         icon={<Headphones className="w-5 h-5" />}
         tone="sky"
