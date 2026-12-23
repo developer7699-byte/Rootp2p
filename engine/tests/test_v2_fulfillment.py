@@ -10,7 +10,7 @@ from cryptography.fernet import Fernet
 from monitor_bot import rooter_client
 from monitor_bot.api_server import create_api_app
 from monitor_bot.config import Config
-from monitor_bot.core.database import Order
+from monitor_bot.core.database import Account, Order
 from monitor_bot.core.pricing import (
     calculate_customer_price,
     calculate_net_profit,
@@ -1640,3 +1640,57 @@ def test_the_checkout_modal_is_never_dismissed():
         assert await page.locator("#payModal button").count() == 1
 
     _with_page(_PAY_MODAL_PAGE, _check)
+
+
+def test_idle_account_health_refresh_corrects_a_drifted_balance(tmp_path):
+    """
+    The pool once declared itself exhausted for a Rs 9.95 order while the real
+    Rooter wallet held hundreds: the recorded balance is seeded by hand and only
+    ever decremented, so a wrong seed never recovers. The scheduled refresh
+    reads the live wallet back. A busy account is skipped — a health check
+    drives its own browser context, and two contexts on one Rooter login is the
+    thing the allocator exists to prevent.
+    """
+
+    async def _run():
+        cfg = _make_test_config(tmp_path)
+        rt = RuntimeServices(cfg)
+        await rt.db.init()
+        try:
+            # `db.init()` seeds the pool; drift one idle and one busy account.
+            async with rt.db.session_factory() as session:
+                for n in (1, 2):
+                    acc = await session.get(Account, n)
+                    acc.is_active = True
+                    acc.is_healthy = True
+                    acc.is_busy = (n == 2)
+                    acc.balance = 65.20
+                    acc.session_path = f"/tmp/acct_{n}.json"
+                for n in (3, 4, 5):
+                    (await session.get(Account, n)).is_active = False
+                await session.commit()
+
+            checked: list[str] = []
+
+            async def fake_check(path):
+                checked.append(path)
+                return {"healthy": True, "logged_in": True,
+                        "wallet_balance": 456.0, "reason": "Session active"}
+
+            with patch.object(rooter_client, "check_account_session", fake_check), \
+                 patch("monitor_bot.core.account_manager.check_account_session", fake_check):
+                await rt.account_manager.refresh_idle_account_health()
+
+            async with rt.db.session_factory() as session:
+                idle = await session.get(Account, 1)
+                busy = await session.get(Account, 2)
+                # The drifted seed is replaced by what Rooter actually holds.
+                assert idle.balance == 456.0, idle.balance
+                # The busy account was never opened.
+                assert busy.balance == 65.20, busy.balance
+
+            assert checked == ["/tmp/acct_1.json"], checked
+        finally:
+            await rt.db.close()
+
+    asyncio.run(_run())
