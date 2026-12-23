@@ -1906,3 +1906,111 @@ def test_admin_resolve_answers_without_waiting_for_the_webhook(tmp_path):
             await rt.db.close()
 
     asyncio.run(_run())
+
+
+_UNDISMISSABLE_POPUP_PAGE = """
+<body style="margin:0">
+  <div style="padding:40px">
+    <input type="radio" id="chip-input" style="display:none">
+    <label data-bot-target="1" for="chip-input" id="chip"
+           style="display:inline-block;width:220px;height:60px;background:#444">Rs 10</label>
+  </div>
+  <div id="wzrkImageOnlyDiv"
+       style="position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483647">
+    <ct-web-popup-imageonly style="display:block;position:absolute;inset:0;background:#031">
+      <span class="wzrk-alert-close" style="position:absolute;right:10px;top:10px;width:24px;height:24px">x</span>
+    </ct-web-popup-imageonly>
+  </div>
+  <script>
+    window.chipClicks = 0;
+    // Mantine's chip: a real React-style onClick on the label.
+    document.getElementById('chip').addEventListener('click', () => {
+      window.chipClicks++;
+      document.getElementById('chip-input').checked = true;
+      document.getElementById('chip').setAttribute('data-checked', '');
+    });
+    // CleverTap re-renders its popup on its own schedule. Closing it is a race
+    // we do not always win — this fixture is the case where we lose it.
+    const reopen = () => {
+      if (!document.getElementById('wzrkImageOnlyDiv')) {
+        const d = document.createElement('div');
+        d.id = 'wzrkImageOnlyDiv';
+        d.style.cssText =
+          'position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483647;background:#031';
+        document.body.appendChild(d);
+      }
+      requestAnimationFrame(reopen);
+    };
+    requestAnimationFrame(reopen);
+  </script>
+</body>
+"""
+
+
+def test_a_popup_that_cannot_be_closed_still_does_not_fail_the_order():
+    """
+    The live failure three nights running: `<ct-web-popup-imageonly>` inside
+    `#wzrkImageOnlyDiv` intercepts the pack click, and dismissing it is a race
+    against a third party that re-renders it. A dispatched event is not a
+    pointer — it goes straight to the element, so there is nothing to sit on top
+    of and no hit-test to lose.
+    """
+
+    async def _check(page):
+        chip = page.locator("[data-bot-target='1']").first
+
+        blocked = False
+        try:
+            await chip.click(timeout=1200)
+        except Exception:
+            blocked = True
+        assert blocked, "fixture is wrong — the popup is not intercepting"
+
+        await rooter_client._click_past_overlays(
+            page, chip, "[data-bot-target='1']", 1200
+        )
+
+        assert await page.evaluate("window.chipClicks") == 1
+        assert await page.evaluate("document.getElementById('chip-input').checked") is True
+        # The popup is still there; the order went through anyway.
+        assert await page.locator("#wzrkImageOnlyDiv").count() == 1
+
+    _with_page(_UNDISMISSABLE_POPUP_PAGE, _check)
+
+
+def test_a_dispatched_click_the_page_ignores_is_not_reported_as_success():
+    """
+    The dispatch fallback is only safe because it is verified. A chip the page
+    never acts on must read as not-registered — reporting it as success would
+    settle an order against a pack that was never selected.
+
+    Note what the Mantine shape gives us for free: a <label for="..."> forwards
+    a dispatched click to its input natively, so the selection registers even
+    with every script handler stripped. This asserts the negative case, where
+    there is no input to forward to and nothing listening.
+    """
+
+    async def _check(page):
+        await page.evaluate(
+            """() => {
+                const c = document.getElementById('chip');
+                const bare = c.cloneNode(true);
+                bare.removeAttribute('for');          // nothing to forward to
+                c.replaceWith(bare);                  // nothing listening
+            }"""
+        )
+        chip = page.locator("[data-bot-target='1']").first
+        await chip.dispatch_event("click")
+        assert (
+            await rooter_client._selection_registered(page, "[data-bot-target='1']")
+        ) is False
+
+        # And a chip the page *did* act on reads as registered.
+        await page.evaluate(
+            "() => document.getElementById('chip').setAttribute('data-checked', '')"
+        )
+        assert (
+            await rooter_client._selection_registered(page, "[data-bot-target='1']")
+        ) is True
+
+    _with_page(_UNDISMISSABLE_POPUP_PAGE, _check)

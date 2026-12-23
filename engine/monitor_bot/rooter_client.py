@@ -39,19 +39,34 @@ def _headless_enabled() -> bool:
     return True
 
 
-def _no_charge_proven(wallet_before, after_auth: dict) -> bool:
+def _no_charge_proven(wallet_before, after_auth: dict, before_source: str = "header") -> bool:
     """
     True only when the wallet demonstrably did not move, i.e. Rooter never took the
     money. Used to turn a silently-reset checkout into a clean failure instead of a
     MANUAL_REVIEW a human has to chase.
 
-    Deliberately strict: only the header pill is trusted (the receipt DOM lags and
-    has previously shown the order amount), and a missing reading on either side
-    proves nothing.
+    The protection is that both readings come from the **same** place, not that the
+    place is the header. Insisting on the header made this unsatisfiable on the one
+    screen it is asked about: a reset checkout lands back on the product page, which
+    carries no header balance pill at all and states the wallet only as
+    "₹9.95 (Wallet Balance: ₹456.14)" in the body. So every reset checkout read as
+    unprovable and went to MANUAL_REVIEW with the customer's money held, which is
+    exactly what this function exists to prevent.
+
+    A body reading is safe to compare because `_extract_wallet_and_auth_state` only
+    accepts one behind an explicit "wallet/available/closing balance" label — it
+    cannot match the bare price or the order amount, which is what the old
+    header-only rule was really guarding against. Comparing a header reading against
+    a body one is still refused, since those two can legitimately differ.
+
+    A missing reading, or a source that changed between the two, proves nothing.
     """
     if wallet_before is None:
         return False
-    if after_auth.get("balance_source") != "header":
+    after_source = after_auth.get("balance_source")
+    if after_source not in ("header", "labeled"):
+        return False
+    if after_source != before_source:
         return False
     after = after_auth.get("wallet_balance")
     if after is None:
@@ -841,13 +856,29 @@ _DISMISS_OVERLAY_JS = r"""
             if (top && top !== target && !target.contains(top) && !top.contains(target)) {
                 // Climb to the outermost positioned box, so we close the popup
                 // rather than one label inside it.
+                //
+                // The climb must never swallow the element we are going to click.
+                // A promo backdrop whose positioned ancestors run all the way up to
+                // the app wrapper used to climb into that wrapper, which contains
+                // both the target and the Pay button -- so `isProtected` refused it
+                // and the sweep reported a blocker it had not actually cleared.
+                // That is the EXTRA10 overlay that timed the pack click out at
+                // 12.5s, three attempts running.
                 let box = top;
                 while (box.parentElement && box.parentElement !== document.body) {
                     if (getComputedStyle(box.parentElement).position === 'static') break;
+                    if (box.parentElement.contains(target)) break;
                     box = box.parentElement;
                 }
                 report.blocker = describe(box);
                 dismiss(box, target);
+                // Still covered? Act on the exact node that is in the way rather
+                // than giving up on a climbed box we were not allowed to touch.
+                const stillTop = document.elementFromPoint(cx, cy);
+                if (stillTop && stillTop !== target && !target.contains(stillTop)
+                    && !stillTop.contains(target) && stillTop !== box) {
+                    dismiss(stillTop, target);
+                }
             }
         }
     }
@@ -913,7 +944,56 @@ async def _click_past_overlays(page, locator, selector: str, timeout: int, attem
                 await locator.scroll_into_view_if_needed()
             except Exception:
                 pass
+
+    # Dismissal failed. Rooter's promo popup is a third party's widget that it
+    # re-renders on its own schedule and can hide behind a closed shadow root,
+    # so "find the node and close it" is a race we do not always win — and
+    # losing it fails an order over an advertisement.
+    #
+    # A dispatched event is not a pointer: it goes straight to the element, so
+    # nothing can sit on top of it and there is no hit-test to lose. Mantine's
+    # chip is a <label> with a React onClick, which is exactly what this fires.
+    # Verified below rather than assumed, because a dispatched click that the
+    # page ignores would otherwise look like success and buy the wrong pack.
+    try:
+        logger.warning(
+            "Overlay still covering %s after %d attempts; dispatching the click "
+            "directly past it.", selector, attempts,
+        )
+        await locator.dispatch_event("click")
+        await _pause(page, 900)
+        if await _selection_registered(page, selector):
+            return
+        logger.warning("Dispatched click on %s did not register.", selector)
+    except Exception as exc:
+        logger.warning("Dispatched click on %s failed: %s", selector, exc)
+
     raise last_error
+
+
+async def _selection_registered(page, selector: str) -> bool:
+    """
+    Did the chip actually take? Mantine marks the checked input, and the label
+    carries a data-checked attribute, so either is proof the page acted on the
+    dispatched event rather than swallowing it.
+    """
+    try:
+        return bool(
+            await page.evaluate(
+                """(sel) => {
+                    const el = document.querySelector(sel);
+                    if (!el) return false;
+                    if (el.getAttribute('data-checked') !== null) return true;
+                    if (el.matches('[aria-checked="true"], [data-active="true"]')) return true;
+                    const id = el.getAttribute('for');
+                    const input = id ? document.getElementById(id) : el.querySelector('input');
+                    return Boolean(input && input.checked);
+                }""",
+                selector,
+            )
+        )
+    except Exception:
+        return False
 
 
 async def handle_popup_and_banners(page):
@@ -1776,6 +1856,9 @@ async def purchase_product(
                 return {"success": False, "status": "FAILED", "error_code": "SESSION_EXPIRED", "error": err, "screenshot_path": shot}
 
             wallet_before = auth_state.get("wallet_balance")
+            # Where the opening reading came from, so the post-pay comparison can
+            # refuse to measure a header pill against a body label.
+            wallet_before_source = auth_state.get("balance_source")
             is_topup_mode = await click_top_up_tab_if_present(page)
 
             target_str = str(target_value).strip()
@@ -2176,7 +2259,7 @@ async def purchase_product(
                     and not provider_order_id
                 ):
                     after_auth = await _extract_wallet_and_auth_state(page)
-                    if _no_charge_proven(wallet_before, after_auth):
+                    if _no_charge_proven(wallet_before, after_auth, wallet_before_source):
                         explicit_failure = api_errors[-1] if api_errors else "Checkout did not submit (wallet unchanged)."
                         break
 
@@ -2241,7 +2324,7 @@ async def purchase_product(
                     final_auth = await _extract_wallet_and_auth_state(page)
                 except Exception:
                     final_auth = {}
-                if _no_charge_proven(wallet_before, final_auth):
+                if _no_charge_proven(wallet_before, final_auth, wallet_before_source):
                     reason = (
                         "Rooter sent the checkout back to the product page and the wallet "
                         "never moved, so nothing was charged."
