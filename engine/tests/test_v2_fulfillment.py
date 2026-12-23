@@ -2118,3 +2118,29 @@ def test_an_occluded_pay_button_is_reported_as_not_topmost():
         assert cleared["isTopmost"] is True, cleared
 
     _with_page(_OCCLUDED_PAY_PAGE, _check)
+
+
+def test_an_occluded_pay_button_is_reached_by_dispatch_not_by_coordinates():
+    """
+    The live run reached this and stopped: the Pay button was genuinely covered
+    (`topmost=False` at (683, 515)) and the overlay would not clear, so the
+    guard refused. Refusing is safe but sells nothing. Dispatching to the button
+    the finder already marked is the safer click of the two — a coordinate click
+    is the one that can land on an advertisement and report a payment that never
+    happened.
+    """
+
+    async def _check(page):
+        info = await rooter_client._find_foreground_pay_button_coords(page)
+        assert info["isTopmost"] is False
+
+        # The finder marks the button it chose, even while occluded.
+        marked = page.locator("[data-bot-modal-pay='1']").first
+        assert await marked.count() == 1
+
+        await marked.dispatch_event("click")
+        assert await page.evaluate("window.payClicks") == 1
+        # And nothing leaked into the overlay.
+        assert await page.evaluate("window.popupClicks") == 0
+
+    _with_page(_OCCLUDED_PAY_PAGE, _check)

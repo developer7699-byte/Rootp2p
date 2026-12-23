@@ -2138,26 +2138,38 @@ async def purchase_product(
                 btn_info = await _find_foreground_pay_button_coords(page) or btn_info
 
             if not btn_info.get("isTopmost"):
-                # Refused rather than clicked blind. This is pre-pay: no money
-                # has moved, the order fails over to another account, and that
-                # is recoverable in a way a false MANUAL_REVIEW is not.
-                shot = _shot_path("pay_occluded", run_id)
-                await page.screenshot(path=shot)
-                err = "Pay button still covered by an overlay — refused to click blind."
-                logger.warning(err)
-                await _notify(f"❌ {err}", photo_path=shot)
-                return {
-                    "success": False,
-                    "status": "FAILED",
-                    "error_code": "PAY_BUTTON_OCCLUDED",
-                    "error": err,
-                    "screenshot_path": shot,
-                }
-
-            await page.mouse.move(btn_info["x"], btn_info["y"])
-            await _pause(page, 150)
-            payment_attempted = True
-            await page.mouse.click(btn_info["x"], btn_info["y"])
+                # Still covered, and the popup cannot be removed — so stop
+                # aiming at pixels. `_find_foreground_pay_button_coords` has
+                # already marked this exact button, chosen by its own text and
+                # proven not disabled, so dispatching to that element is *more*
+                # precise than a coordinate click, not less: a coordinate click
+                # is the one that can land on an advertisement instead.
+                pay_el = page.locator("[data-bot-modal-pay='1']").first
+                if not await _wait_visible(pay_el, timeout=1500) or await pay_el.is_disabled():
+                    shot = _shot_path("pay_occluded", run_id)
+                    await page.screenshot(path=shot)
+                    err = "Pay button covered by an overlay and not reachable — refused to click blind."
+                    logger.warning(err)
+                    await _notify(f"❌ {err}", photo_path=shot)
+                    return {
+                        "success": False,
+                        "status": "FAILED",
+                        "error_code": "PAY_BUTTON_OCCLUDED",
+                        "error": err,
+                        "screenshot_path": shot,
+                    }
+                logger.warning(
+                    "Pay button occluded; dispatching to the marked button (%s).",
+                    btn_info.get("text"),
+                )
+                payment_attempted = True
+                await pay_el.dispatch_event("click")
+                await _pause(page, 2800)
+            else:
+                await page.mouse.move(btn_info["x"], btn_info["y"])
+                await _pause(page, 150)
+                payment_attempted = True
+                await page.mouse.click(btn_info["x"], btn_info["y"])
             await _pause(page, 2800)
 
             if not order_request_fired and await _wait_visible(page.locator("text=Delivery Details").first, timeout=800):
