@@ -119,6 +119,10 @@ class OrderEngine:
 
         self._order_tg_messages: dict[str, list[tuple[int, int]]] = {}
         self._exchange_received_orders: set[str] = set()
+        # Strong references to detached webhook pushes. asyncio only holds a
+        # weak one, so without this the garbage collector can cancel a delivery
+        # mid-flight.
+        self._detached_webhooks: set[asyncio.Task] = set()
 
     def qsize(self) -> int:
         return len(self._pending_order_ids)
@@ -1027,6 +1031,25 @@ class OrderEngine:
             "account_pool": await self.account_manager.get_pool_metrics(),
         }
 
+    def _push_webhook_detached(self, order_id: str) -> None:
+        """
+        Delivers the callback without making the caller wait for it.
+
+        `_push_webhook_if_configured` retries on a 0/1/3/8-second ladder, so an
+        unreachable callback host costs twelve seconds before it gives up. Awaited
+        inside an admin resolve, that outlives the API's ten-second budget for an
+        engine call: the resolve commits, the API aborts the connection, and the
+        panel reports "the fulfilment engine could not be reached" for an action
+        that in fact succeeded. An admin who believes it failed then presses the
+        button again. Delivery is not part of resolving, so it does not get to
+        decide whether resolving looks like it worked.
+        """
+        task = asyncio.create_task(
+            self._push_webhook_if_configured(order_id), name=f"webhook_push:{order_id}"
+        )
+        self._detached_webhooks.add(task)
+        task.add_done_callback(self._detached_webhooks.discard)
+
     async def _push_webhook_if_configured(self, order_id: str) -> bool:
         """Delivers HMAC-SHA256 signed webhook with exponential backoff retries (0s, 1s, 3s, 8s)."""
         data = await self.get_order(order_id, include_secrets=True, mark_exchange_received=False)
@@ -1299,7 +1322,7 @@ class OrderEngine:
             )
 
         if data.get("callback_url"):
-            await self._push_webhook_if_configured(data["order_id"])
+            self._push_webhook_detached(data["order_id"])
 
         return data
 
