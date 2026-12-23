@@ -732,7 +732,194 @@ async def click_top_up_tab_if_present(page, status_callback=None) -> bool:
         return False
 
 
+# Marketing chrome Rooter injects over its own storefront. CleverTap's popup is
+# the one that has actually cost us orders: `<ct-web-popup-imageonly>` inside
+# `#wzrkImageOnlyDiv` lands on top of the pack chips and swallows every click,
+# so Playwright retries until it times out and the order fails pre-pay with an
+# AUTOMATION_EXCEPTION — with nothing wrong with the checkout itself.
+#
+# These selectors are vendor promo containers and are never part of a checkout,
+# so they are safe to close on sight. Anything else is touched only when it is
+# provably sitting on top of the element we are trying to click.
+_VENDOR_OVERLAY_SELECTORS = (
+    "#wzrkImageOnlyDiv",
+    "#wzrkPopupDiv",
+    "div[id^='wzrk']",
+    "ct-web-popup-imageonly",
+    "ct-web-popup",
+    "ct-web-interstitial",
+)
+
+
+_DISMISS_OVERLAY_JS = r"""
+(opts) => {
+    const CLOSE_WORDS = ['close', 'dismiss', 'cross', 'skip', 'not now', 'no thanks', 'maybe later'];
+    const CLOSE_GLYPHS = ['×', '✕', '✖', '✗', '✘', '⨯', 'x'];
+    const report = { closed: [], removed: [], blocker: null };
+
+    // Shadow roots count: CleverTap renders its popup inside a custom element,
+    // so a plain querySelectorAll never reaches the close button.
+    const roots = [];
+    (function collect(root) {
+        roots.push(root);
+        for (const el of root.querySelectorAll('*')) if (el.shadowRoot) collect(el.shadowRoot);
+    })(document);
+
+    const describe = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '');
+
+    const isVisible = (el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) return false;
+        const s = getComputedStyle(el);
+        return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
+    };
+
+    const classOf = (el) => {
+        const c = el.className;
+        return (c && c.baseVal !== undefined) ? c.baseVal : (typeof c === 'string' ? c : '');
+    };
+
+    // Never touch the checkout modal, or anything holding the element we are on
+    // our way to click. A promo popup is noise; the Pay dialog is the order.
+    const isProtected = (el, target) => {
+        if (target && (el === target || el.contains(target))) return true;
+        for (const b of el.querySelectorAll('button, [role=button]')) {
+            if (/pay via|pay ₹|confirm|proceed|place order/i.test(b.innerText || '')) return true;
+        }
+        return false;
+    };
+
+    const findCloseControl = (container) => {
+        const scopes = [container];
+        for (const el of container.querySelectorAll('*')) if (el.shadowRoot) scopes.push(el.shadowRoot);
+        for (const scope of scopes) {
+            for (const c of scope.querySelectorAll('button, a, [role=button], svg, span, div, img, i')) {
+                if (!isVisible(c)) continue;
+                const r = c.getBoundingClientRect();
+                if (r.width > 80 || r.height > 80) continue;   // a close control is small
+                const label = [
+                    c.getAttribute('aria-label'), c.getAttribute('title'), c.getAttribute('alt'),
+                    c.id, classOf(c), c.getAttribute('data-testid'),
+                ].filter(Boolean).join(' ').toLowerCase();
+                const text = (c.innerText || c.textContent || '').trim().toLowerCase();
+                if (CLOSE_WORDS.some(w => label.includes(w))) return c;
+                if (text.length <= 2 && CLOSE_GLYPHS.includes(text)) return c;
+                if (CLOSE_WORDS.some(w => text === w)) return c;
+            }
+        }
+        return null;
+    };
+
+    const dismiss = (container, target) => {
+        if (!container || !isVisible(container) || isProtected(container, target)) return;
+        const closer = findCloseControl(container);
+        if (closer) {
+            closer.click();
+            report.closed.push(describe(container));
+            return;
+        }
+        // No reachable control: take the node out. Only vendor promo chrome and
+        // proven blockers reach this line, both already cleared by isProtected.
+        container.remove();
+        report.removed.push(describe(container));
+    };
+
+    const target = opts.selector ? document.querySelector(opts.selector) : null;
+
+    for (const sel of opts.vendorSelectors) {
+        for (const root of roots) {
+            for (const el of root.querySelectorAll(sel)) dismiss(el, target);
+        }
+    }
+
+    // Whatever is demonstrably covering the element we want to click.
+    if (target) {
+        const r = target.getBoundingClientRect();
+        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        if (cx >= 0 && cy >= 0 && cx <= innerWidth && cy <= innerHeight) {
+            const top = document.elementFromPoint(cx, cy);
+            if (top && top !== target && !target.contains(top) && !top.contains(target)) {
+                // Climb to the outermost positioned box, so we close the popup
+                // rather than one label inside it.
+                let box = top;
+                while (box.parentElement && box.parentElement !== document.body) {
+                    if (getComputedStyle(box.parentElement).position === 'static') break;
+                    box = box.parentElement;
+                }
+                report.blocker = describe(box);
+                dismiss(box, target);
+            }
+        }
+    }
+    return report;
+}
+"""
+
+
+async def dismiss_blocking_overlays(page, selector: Optional[str] = None) -> dict:
+    """
+    Close whatever Rooter has dropped on top of the page — the CleverTap promo
+    popup, or anything else covering `selector`.
+
+    Clicking the vendor's own close control is preferred over ripping the node
+    out, because that is what stops the popup being re-shown on the next page.
+    Removal is the fallback for a popup with no reachable control.
+    """
+    try:
+        report = await page.evaluate(
+            _DISMISS_OVERLAY_JS,
+            {"selector": selector, "vendorSelectors": list(_VENDOR_OVERLAY_SELECTORS)},
+        )
+    except Exception as exc:
+        logger.debug("Overlay sweep failed harmlessly: %s", exc)
+        return {"closed": [], "removed": [], "blocker": None}
+    if report.get("closed") or report.get("removed"):
+        logger.info(
+            "Dismissed overlay(s): closed=%s removed=%s blocking=%s",
+            report.get("closed"), report.get("removed"), report.get("blocker"),
+        )
+    return report
+
+
+async def _click_past_overlays(page, locator, selector: str, timeout: int, attempts: int = 3):
+    """
+    Click something, clearing anything that gets in the way first.
+
+    Rooter drops a promo popup over its own storefront at unpredictable moments.
+    When it lands on the element we are mid-click on, Playwright reports
+    "subtree intercepts pointer events" and keeps retrying until the timeout.
+    The retry here is not hiding a flake: each attempt removes a cause the
+    previous attempt proved was there.
+    """
+    last_error: Optional[Exception] = None
+    for attempt in range(attempts):
+        # Probe briefly while there is still a retry left; spend the caller's
+        # full budget only on the final attempt.
+        budget = timeout if attempt == attempts - 1 else max(1500, timeout // 2)
+        try:
+            await locator.click(timeout=_ms(budget))
+            return
+        except Exception as exc:
+            last_error = exc
+            if attempt == attempts - 1:
+                break
+            report = await dismiss_blocking_overlays(page, selector)
+            logger.info(
+                "Click on %s blocked (attempt %d/%d); cleared %s",
+                selector, attempt + 1, attempts, report.get("blocker") or "no named blocker",
+            )
+            await _pause(page, 400)
+            try:
+                await locator.scroll_into_view_if_needed()
+            except Exception:
+                pass
+    raise last_error
+
+
 async def handle_popup_and_banners(page):
+    # Sweep the vendor promo chrome first — it is the overlay that has actually
+    # broken checkouts, and it is cheap to clear before anything else is tried.
+    await dismiss_blocking_overlays(page)
     for phrase in ("No, stay on this site", "stay on this site"):
         try:
             stay_btn = page.get_by_text(phrase, exact=False).first
@@ -1439,7 +1626,7 @@ async def _select_exact_pack_card(page, target_float: Optional[float], selected_
     target_loc = page.locator("[data-bot-target='1']").first
     await target_loc.scroll_into_view_if_needed()
     await _pause(page, 300)
-    await target_loc.click(timeout=_ms(5000))
+    await _click_past_overlays(page, target_loc, "[data-bot-target='1']", 5000)
     await _pause(page, 1200)
 
     try:

@@ -1523,3 +1523,120 @@ def test_headless_can_be_turned_off_to_watch_the_bot(monkeypatch):
     for truthy in ("true", "1", "yes", ""):
         monkeypatch.setenv("HEADLESS", truthy)
         assert rooter_client._headless_enabled() is True, truthy
+
+
+# ---------------------------------------------------------------------------
+# Rooter drops a CleverTap promo popup over its own storefront. When it lands on
+# the pack chip the checkout is mid-click on, Playwright reports
+# "<ct-web-popup-imageonly> ... intercepts pointer events" and retries until the
+# timeout, and the order dies pre-pay with an AUTOMATION_EXCEPTION. These run in
+# a real Chromium because the behaviour under test is hit-testing and shadow DOM
+# — the two things a DOM stub does not have.
+# ---------------------------------------------------------------------------
+
+_BLOCKED_PACK_PAGE = """
+<body style="margin:0">
+  <div style="padding:40px">
+    <label data-bot-target="1" id="chip" style="display:inline-block;width:220px;height:60px;background:#444">
+      Rs 10
+    </label>
+  </div>
+  <div id="wzrkImageOnlyDiv"
+       style="position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483647">
+    <ct-web-popup-imageonly
+       style="display:block;position:absolute;inset:0;background:#031">
+      <span class="wzrk-alert-close"
+            style="position:absolute;right:10px;top:10px;width:24px;height:24px">x</span>
+    </ct-web-popup-imageonly>
+  </div>
+  <script>
+    window.chipClicks = 0;
+    document.getElementById('chip').addEventListener('click', () => { window.chipClicks++; });
+    document.querySelector('.wzrk-alert-close').addEventListener('click', () => {
+      document.getElementById('wzrkImageOnlyDiv').remove();
+    });
+  </script>
+</body>
+"""
+
+_PAY_MODAL_PAGE = """
+<body style="margin:0">
+  <div style="padding:40px">
+    <label data-bot-target="1" id="chip" style="display:inline-block;width:220px;height:60px">Rs 10</label>
+  </div>
+  <div id="payModal"
+       style="position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:900;background:#013">
+    <span class="close-icon" style="position:absolute;right:10px;top:10px;width:24px;height:24px">x</span>
+    <button style="margin-top:200px">Pay via wallet</button>
+  </div>
+</body>
+"""
+
+
+def _with_page(html, fn):
+    """Runs `fn(page)` against `html` in a real headless Chromium."""
+    from playwright.async_api import async_playwright
+
+    async def _run():
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(headless=True, args=["--no-sandbox"])
+            try:
+                page = await (await browser.new_context()).new_page()
+                await page.set_content(html)
+                return await fn(page)
+            finally:
+                await browser.close()
+
+    return asyncio.run(_run())
+
+
+def test_clevertap_popup_is_closed_by_its_own_x_and_the_pack_click_lands():
+    """The exact failure that paused the queue: popup over the chip, click times out."""
+
+    async def _check(page):
+        chip = page.locator("[data-bot-target='1']").first
+
+        # Before: the popup owns the pixels, so the click cannot land.
+        blocked = False
+        try:
+            await chip.click(timeout=1200)
+        except Exception:
+            blocked = True
+        assert blocked, "fixture is wrong — the popup is not actually intercepting"
+        assert await page.evaluate("window.chipClicks") == 0
+
+        report = await rooter_client.dismiss_blocking_overlays(page, "[data-bot-target='1']")
+
+        # The vendor's own X was used, not a node rip-out: that is what stops
+        # CleverTap re-showing the popup on the next page.
+        assert "div#wzrkImageOnlyDiv" in report["closed"], report
+        assert report["removed"] == [], report
+
+        await chip.click(timeout=2000)
+        assert await page.evaluate("window.chipClicks") == 1
+
+    _with_page(_BLOCKED_PACK_PAGE, _check)
+
+
+def test_click_past_overlays_retries_through_a_popup_that_appears_mid_click():
+    """`_click_past_overlays` clears the blocker itself — callers just click."""
+
+    async def _check(page):
+        chip = page.locator("[data-bot-target='1']").first
+        await rooter_client._click_past_overlays(page, chip, "[data-bot-target='1']", 1200)
+        assert await page.evaluate("window.chipClicks") == 1
+        assert await page.locator("#wzrkImageOnlyDiv").count() == 0
+
+    _with_page(_BLOCKED_PACK_PAGE, _check)
+
+
+def test_the_checkout_modal_is_never_dismissed():
+    """A promo popup is noise; the Pay dialog is the order. Never close it."""
+
+    async def _check(page):
+        report = await rooter_client.dismiss_blocking_overlays(page, "[data-bot-target='1']")
+        assert report["closed"] == [] and report["removed"] == [], report
+        assert await page.locator("#payModal").count() == 1
+        assert await page.locator("#payModal button").count() == 1
+
+    _with_page(_PAY_MODAL_PAGE, _check)
