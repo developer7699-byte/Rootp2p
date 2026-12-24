@@ -111,8 +111,6 @@ class AccountManager:
         self._last_pause_alert_ts: float = -9999.0
         self._last_oversized_alert_ts: dict[str, float] = {}
         self._last_duplicate_logins: list[list[int]] = []
-        self._health_task: Optional[asyncio.Task] = None
-        self._health_stop = asyncio.Event()
 
         # Fair distribution & pacing state (in-memory, zero DB migration needed)
         self._assign_history: dict[int, deque[float]] = {}
@@ -362,70 +360,6 @@ class AccountManager:
                 self._seen_eligible.discard(account_id)
             await session.commit()
             return acc
-
-    def start_health_refresh_loop(self):
-        """
-        Keeps every idle account's recorded balance honest.
-
-        `refresh_account_health` already reads the live Rooter wallet and writes
-        it back, but until now nothing called it except an admin pressing the
-        button. Between presses the balance is only ever *decremented* by the
-        exact cost of each order, so a seeded figure that was wrong to begin
-        with stays wrong for good — which is how the pool came to declare itself
-        exhausted for a Rs 9.95 order while the real wallet held hundreds.
-        """
-        if self._health_task and not self._health_task.done():
-            return
-        self._health_stop.clear()
-        self._health_task = asyncio.create_task(
-            self._health_refresh_loop(), name="account_health_refresh_loop"
-        )
-
-    async def stop_health_refresh_loop(self):
-        self._health_stop.set()
-        if self._health_task and not self._health_task.done():
-            self._health_task.cancel()
-            try:
-                await self._health_task
-            except asyncio.CancelledError:
-                pass
-
-    async def _health_refresh_loop(self):
-        interval_sec = max(300, self.config.account_health_refresh_minutes * 60)
-        while not self._health_stop.is_set():
-            try:
-                await asyncio.wait_for(self._health_stop.wait(), timeout=interval_sec)
-                return
-            except asyncio.TimeoutError:
-                pass
-            try:
-                await self.refresh_idle_account_health()
-            except Exception as e:
-                logger.exception("Account health refresh loop error: %s", e)
-
-    async def refresh_idle_account_health(self) -> list[dict]:
-        """
-        Refreshes one account at a time, and never a busy one.
-
-        A health check drives its own browser context. Running them in parallel,
-        or against an account mid-checkout, would put two contexts on one Rooter
-        login — the exact thing the allocator exists to prevent.
-        """
-        results: list[dict] = []
-        async with self.db.session_factory() as session:
-            rows = (await session.execute(select(Account).where(Account.is_active))).scalars().all()
-            candidates = [(a.id, a.is_busy) for a in rows]
-
-        for account_id, is_busy in candidates:
-            if self._health_stop.is_set():
-                break
-            if is_busy:
-                continue
-            try:
-                results.append(await self.refresh_account_health(account_id))
-            except Exception as e:
-                logger.warning("Health refresh failed for account #%s: %s", account_id, e)
-        return results
 
     async def refresh_account_health(self, account_id: int) -> dict:
         acc = await self.get_account(account_id)

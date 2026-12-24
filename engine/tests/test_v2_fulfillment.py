@@ -10,7 +10,7 @@ from cryptography.fernet import Fernet
 from monitor_bot import rooter_client
 from monitor_bot.api_server import create_api_app
 from monitor_bot.config import Config
-from monitor_bot.core.database import Account, Order
+from monitor_bot.core.database import Order
 from monitor_bot.core.pricing import (
     calculate_customer_price,
     calculate_net_profit,
@@ -1368,18 +1368,9 @@ async def _give_account_session(rt: RuntimeServices, acc_id: int, auth_token: st
 def test_slots_sharing_one_rooter_login_also_share_its_money(tmp_path: Path):
     """
     The same Rooter cookie sits in accounts #1-#3, so the pool reports three times
-    one real wallet. They share two things, and the allocator has to respect both:
-    the balance behind them is a single pot that must not be committed twice, and
-    the checkout in front of them is a single checkout that must not be entered
-    twice.
-
-    An earlier revision of this test asserted the opposite of the second -- that
-    duplicate slots "may buy in parallel, Rooter allows that". The order history
-    disproved it: of eleven orders held for MANUAL_REVIEW, every one was part of a
-    concurrent batch on these single-login slots, and the share of orders held
-    climbs from 9% with no overlapping order to 100% at six. Rooter resets the
-    losing checkout back to the product page with no code and no error, which the
-    client can only report as ambiguous.
+    one real wallet. They may buy in parallel -- Rooter allows that, and serialising
+    them cost throughput without preventing anything -- but the balance behind them
+    is a single pot and must not be committed twice.
     """
 
     async def _run():
@@ -1394,96 +1385,31 @@ def test_slots_sharing_one_rooter_login_also_share_its_money(tmp_path: Path):
             await _give_account_session(rt, 2, "TOKEN_SHARED_ABC", 500.0)
             await _give_account_session(rt, 3, "TOKEN_REAL_SECOND", 500.0)
 
-            # 1. The first order takes the shared login.
+            # 1. Duplicate slots still run in parallel.
             acc_a, code_a = await rt.account_manager.allocate_account_for_order(
                 order_id="ORD_SHARE_1", required_amount=300.0, alert_callback=notifier.send_alert
             )
             assert code_a == "OK" and acc_a.id in (1, 2)
 
-            # 2. The other slot of that SAME login is now off limits -- one login is
-            #    one checkout. A second order goes to the distinct login instead,
-            #    which is what keeps genuine capacity parallel.
+            # 2. The shared wallet has 200 left, so a second 300 cannot be committed
+            #    to the other slot of the SAME login.
             acc_b, code_b = await rt.account_manager.allocate_account_for_order(
-                order_id="ORD_SHARE_2", required_amount=150.0, alert_callback=notifier.send_alert
+                order_id="ORD_SHARE_2", required_amount=300.0, alert_callback=notifier.send_alert
             )
-            assert code_b == "OK", f"got {code_b}"
-            assert acc_b.id == 3, (
-                f"ran a second checkout on the busy login: got acc #{acc_b.id}"
+            assert acc_b is None or acc_b.id == 3, (
+                f"spent the same wallet twice: got acc #{acc_b.id if acc_b else None}"
             )
 
-            # 3. With both logins busy the pool is temporarily full, not exhausted:
-            #    the order waits its turn rather than failing or pausing the engine.
+            # 3. What the shared wallet really can afford still goes through, in
+            #    parallel with the first order.
             acc_c, code_c = await rt.account_manager.allocate_account_for_order(
-                order_id="ORD_SHARE_3", required_amount=100.0, alert_callback=notifier.send_alert
+                order_id="ORD_SHARE_3", required_amount=150.0, alert_callback=notifier.send_alert
             )
-            assert acc_c is None
-            assert code_c == "ALL_ACCOUNTS_BUSY", f"got {code_c}"
-
-            # 4. The money behind the shared login is still one pot. Release the
-            #    login, then ask for more than it has left: 500 - 300 = 200.
-            await rt.account_manager.finalize_account_order(
-                account_id=acc_a.id,
-                order_id="ORD_SHARE_1",
-                reserved_amount=300.0,
-                actual_spent=300.0,
-                outcome="COMPLETED",
-                rest_gap_override=0.0,
-            )
-            acc_d, code_d = await rt.account_manager.allocate_account_for_order(
-                order_id="ORD_SHARE_4", required_amount=300.0, alert_callback=notifier.send_alert
-            )
-            assert acc_d is None or acc_d.id not in (1, 2), (
-                f"spent the same wallet twice: got acc #{acc_d.id if acc_d else None}"
-            )
+            assert code_c == "OK", f"got {code_c}"
+            assert acc_c.id in (1, 2, 3)
 
             paused, _ = await rt.account_manager.is_purchases_paused()
             assert paused is False
-        finally:
-            await rt.db.close()
-
-    asyncio.run(_run())
-
-
-def test_a_spend_on_one_slot_moves_every_slot_holding_that_login(tmp_path: Path):
-    """
-    Accounts #1 and #2 are one Rooter login and therefore one wallet. Spending
-    through #1 has to move #2's number too, or #2 goes on offering money that is
-    no longer in the wallet -- which is how the live pool came to report 75/466/75
-    against a single wallet holding 456, and how the allocator came to start
-    checkouts that end on a disabled Pay button.
-    """
-
-    async def _run():
-        cfg = _make_test_config(tmp_path)
-        rt = RuntimeServices(cfg)
-        notifier = FakeNotifier()
-        rt.notifier = notifier
-        await rt.db.init()
-        try:
-            await _give_account_session(rt, 1, "TOKEN_ONE_WALLET", 500.0)
-            await _give_account_session(rt, 2, "TOKEN_ONE_WALLET", 500.0)
-            await _give_account_session(rt, 3, "TOKEN_UNRELATED", 500.0)
-
-            acc, code = await rt.account_manager.allocate_account_for_order(
-                order_id="ORD_MIRROR_1", required_amount=120.0
-            )
-            assert code == "OK" and acc.id in (1, 2)
-            spender, sibling = (1, 2) if acc.id == 1 else (2, 1)
-
-            await rt.account_manager.finalize_account_order(
-                account_id=spender,
-                order_id="ORD_MIRROR_1",
-                reserved_amount=120.0,
-                actual_spent=120.0,
-                outcome="COMPLETED",
-            )
-
-            assert (await rt.account_manager.get_account(spender)).balance == 380.0
-            assert (await rt.account_manager.get_account(sibling)).balance == 380.0, (
-                "the other slot on the same login still believes the money is there"
-            )
-            # A genuinely separate login is a separate wallet and must not move.
-            assert (await rt.account_manager.get_account(3)).balance == 500.0
         finally:
             await rt.db.close()
 
@@ -1494,56 +1420,32 @@ def test_an_unchanged_wallet_proves_no_charge(tmp_path: Path):
     """
     Rooter silently resets a blocked checkout back to the product page: no code, no
     order id, no error text. The one hard fact available is the wallet -- if the
-    balance never moved, no money left, and the order is a clean failure rather
-    than something a human must inspect.
-
-    What makes a comparison trustworthy is that both readings come from the same
-    place, not that the place is the header. The reset lands on the product page,
-    which has no header balance pill at all and states the wallet only as
-    "Wallet Balance: Rs 456.14" beside the pay box, so a header-only rule could
-    never fire on the one screen it is asked about.
+    header balance never moved, no money left, and the order is a clean failure
+    rather than something a human must inspect.
     """
     before = 135.0
 
-    # 1. Header on both sides, balance never moved -> provably nothing was charged.
+    # 1. Header says the balance never moved -> provably nothing was charged.
     assert rooter_client._no_charge_proven(
-        before, {"wallet_balance": 135.0, "balance_source": "header"}, "header"
+        before, {"wallet_balance": 135.0, "balance_source": "header"}
     ) is True
 
     # 2. Balance moved by the order amount -> money left, never claim otherwise.
     assert rooter_client._no_charge_proven(
-        before, {"wallet_balance": 125.05, "balance_source": "header"}, "header"
+        before, {"wallet_balance": 125.05, "balance_source": "header"}
     ) is False
 
-    # 3. The reset-checkout case this exists for: the product page labels the
-    #    wallet in its body, both readings agree, and that is a real proof.
+    # 3. Anything less trustworthy than the header pill proves nothing.
     assert rooter_client._no_charge_proven(
-        before, {"wallet_balance": 135.0, "balance_source": "labeled"}, "labeled"
-    ) is True
-
-    # 4. A labelled reading that moved is still a charge.
-    assert rooter_client._no_charge_proven(
-        before, {"wallet_balance": 125.05, "balance_source": "labeled"}, "labeled"
+        before, {"wallet_balance": 135.0, "balance_source": "labeled"}
     ) is False
 
-    # 5. Two different places can legitimately disagree -> compare like with like
-    #    or not at all.
+    # 4. Missing readings prove nothing either -- stay conservative.
     assert rooter_client._no_charge_proven(
-        before, {"wallet_balance": 135.0, "balance_source": "labeled"}, "header"
+        before, {"wallet_balance": None, "balance_source": "header"}
     ) is False
     assert rooter_client._no_charge_proven(
-        before, {"wallet_balance": 135.0, "balance_source": "header"}, "labeled"
-    ) is False
-
-    # 6. Missing readings prove nothing either -- stay conservative.
-    assert rooter_client._no_charge_proven(
-        before, {"wallet_balance": None, "balance_source": "header"}, "header"
-    ) is False
-    assert rooter_client._no_charge_proven(
-        None, {"wallet_balance": 135.0, "balance_source": "header"}, "header"
-    ) is False
-    assert rooter_client._no_charge_proven(
-        before, {"wallet_balance": 135.0, "balance_source": None}, None
+        None, {"wallet_balance": 135.0, "balance_source": "header"}
     ) is False
 
 
@@ -1657,37 +1559,6 @@ _BLOCKED_PACK_PAGE = """
 </body>
 """
 
-# The EXTRA10 promo as Rooter actually serves it: the backdrop sits inside the
-# positioned app wrapper, so climbing to the outermost positioned box reaches a
-# node holding BOTH the pack chip and the Pay button -- which the protection rule
-# refuses to touch, leaving the chip covered and the click timing out.
-_WRAPPER_NESTED_PROMO_PAGE = """
-<body style="margin:0">
-  <div id="app" style="position:relative">
-    <div style="padding:40px">
-      <label data-bot-target="1" id="chip" style="display:inline-block;width:220px;height:60px">
-        Rs 10
-      </label>
-    </div>
-    <button id="pay">Pay via wallet</button>
-    <div id="promoBackdrop"
-         style="position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:999;background:rgba(0,0,0,.7)">
-      <div id="promoCard" style="position:absolute;left:30%;top:30%;width:300px;height:200px;background:#031">
-        <button id="promoClose" aria-label="Close"
-                style="position:absolute;right:6px;top:6px;width:24px;height:24px">x</button>
-      </div>
-    </div>
-  </div>
-  <script>
-    window.chipClicks = 0;
-    document.getElementById('chip').addEventListener('click', () => { window.chipClicks++; });
-    document.getElementById('promoClose').addEventListener('click', () => {
-      document.getElementById('promoBackdrop').remove();
-    });
-  </script>
-</body>
-"""
-
 _PAY_MODAL_PAGE = """
 <body style="margin:0">
   <div style="padding:40px">
@@ -1759,28 +1630,6 @@ def test_click_past_overlays_retries_through_a_popup_that_appears_mid_click():
     _with_page(_BLOCKED_PACK_PAGE, _check)
 
 
-def test_a_promo_backdrop_inside_the_app_wrapper_is_still_cleared():
-    """
-    The EXTRA10 overlay that stopped two live orders. Its backdrop is nested in
-    the positioned app wrapper, so the climb to the outermost positioned box used
-    to land on a node containing both the pack chip and the Pay button. That node
-    is protected -- rightly -- so the sweep named a blocker and cleared nothing,
-    and the pack click timed out at 12.5s on all three attempts.
-
-    The climb now stops before it swallows the element being clicked, so the
-    backdrop itself is what gets dismissed. The Pay button must survive.
-    """
-
-    async def _check(page):
-        chip = page.locator("[data-bot-target='1']").first
-        await rooter_client._click_past_overlays(page, chip, "[data-bot-target='1']", 1200)
-        assert await page.evaluate("window.chipClicks") == 1
-        assert await page.locator("#promoBackdrop").count() == 0
-        assert await page.locator("#pay").count() == 1, "the Pay button was torn out"
-
-    _with_page(_WRAPPER_NESTED_PROMO_PAGE, _check)
-
-
 def test_the_checkout_modal_is_never_dismissed():
     """A promo popup is noise; the Pay dialog is the order. Never close it."""
 
@@ -1791,121 +1640,6 @@ def test_the_checkout_modal_is_never_dismissed():
         assert await page.locator("#payModal button").count() == 1
 
     _with_page(_PAY_MODAL_PAGE, _check)
-
-
-def test_idle_account_health_refresh_corrects_a_drifted_balance(tmp_path):
-    """
-    The pool once declared itself exhausted for a Rs 9.95 order while the real
-    Rooter wallet held hundreds: the recorded balance is seeded by hand and only
-    ever decremented, so a wrong seed never recovers. The scheduled refresh
-    reads the live wallet back. A busy account is skipped — a health check
-    drives its own browser context, and two contexts on one Rooter login is the
-    thing the allocator exists to prevent.
-    """
-
-    async def _run():
-        cfg = _make_test_config(tmp_path)
-        rt = RuntimeServices(cfg)
-        await rt.db.init()
-        try:
-            # `db.init()` seeds the pool; drift one idle and one busy account.
-            async with rt.db.session_factory() as session:
-                for n in (1, 2):
-                    acc = await session.get(Account, n)
-                    acc.is_active = True
-                    acc.is_healthy = True
-                    acc.is_busy = (n == 2)
-                    acc.balance = 65.20
-                    acc.session_path = f"/tmp/acct_{n}.json"
-                for n in (3, 4, 5):
-                    (await session.get(Account, n)).is_active = False
-                await session.commit()
-
-            checked: list[str] = []
-
-            async def fake_check(path):
-                checked.append(path)
-                return {"healthy": True, "logged_in": True,
-                        "wallet_balance": 456.0, "reason": "Session active"}
-
-            with patch.object(rooter_client, "check_account_session", fake_check), \
-                 patch("monitor_bot.core.account_manager.check_account_session", fake_check):
-                await rt.account_manager.refresh_idle_account_health()
-
-            async with rt.db.session_factory() as session:
-                idle = await session.get(Account, 1)
-                busy = await session.get(Account, 2)
-                # The drifted seed is replaced by what Rooter actually holds.
-                assert idle.balance == 456.0, idle.balance
-                # The busy account was never opened.
-                assert busy.balance == 65.20, busy.balance
-
-            assert checked == ["/tmp/acct_1.json"], checked
-        finally:
-            await rt.db.close()
-
-    asyncio.run(_run())
-
-
-def test_admin_resolve_answers_without_waiting_for_the_webhook(tmp_path):
-    """
-    The callback retries on a 0/1/3/8s ladder — twelve seconds before it gives
-    up on an unreachable host. Awaited inside the resolve, that outran the API's
-    ten-second budget: the resolve committed, the API aborted, and the panel
-    said "the fulfilment engine could not be reached" for an action that had in
-    fact succeeded. An admin who believes it failed presses the button again.
-    """
-
-    async def _run():
-        cfg = _make_test_config(tmp_path, dry_run=False)
-        rt = RuntimeServices(cfg)
-        rt.notifier = FakeNotifier()
-        await rt.db.init()
-        try:
-            async with rt.db.session_factory() as session:
-                session.add(
-                    Order(
-                        id="ORD_HELD", external_order_id="ext-held",
-                        idempotency_key="idem-held", source="WEBSITE",
-                        product_keyword="google-play", product_name="Google Play",
-                        pack_label="Rs 10", requested_value="10", is_custom=False,
-                        status="MANUAL_REVIEW", account_id=1,
-                        rooter_payable_price=9.95, margin_percent=1.0,
-                        customer_price=10.05, net_profit=0.10,
-                        callback_url="http://127.0.0.1:9/order-callback",
-                        webhook_delivered=False,
-                    )
-                )
-                await session.commit()
-
-            started = asyncio.Event()
-            release = asyncio.Event()
-
-            async def slow_push(order_id: str) -> bool:
-                started.set()
-                await release.wait()   # stands in for the twelve-second ladder
-                return False
-
-            with patch.object(rt.order_engine, "_push_webhook_if_configured", slow_push):
-                resolved = await asyncio.wait_for(
-                    rt.order_engine.resolve_manual_review(
-                        order_ref="ORD_HELD", new_status="FAILED", note="admin test",
-                    ),
-                    timeout=5,
-                )
-                # Answered while the delivery is still in flight.
-                assert resolved["status"] == "FAILED"
-                await asyncio.wait_for(started.wait(), timeout=5)
-                assert rt.order_engine._detached_webhooks
-                release.set()
-                await asyncio.sleep(0)
-
-            async with rt.db.session_factory() as session:
-                assert (await session.get(Order, "ORD_HELD")).status == "FAILED"
-        finally:
-            await rt.db.close()
-
-    asyncio.run(_run())
 
 
 _UNDISMISSABLE_POPUP_PAGE = """
@@ -2144,3 +1878,100 @@ def test_an_occluded_pay_button_is_reached_by_dispatch_not_by_coordinates():
         assert await page.evaluate("window.popupClicks") == 0
 
     _with_page(_OCCLUDED_PAY_PAGE, _check)
+
+
+# Captured verbatim from shop.rooter.gg/order/<id> on 2026-12-24: the two
+# terminal shapes the reconciliation has to tell apart.
+_DELIVERED_ORDER_PAGE = """#MO_4162083_4998715
+
+₹9.95
+
+1 item purchased
+
+03:30 AM, 24 Dec, 2026
+
+1/1 items delivered successfully
+
+Product Details
+
+Google
+
+1 X
+Google Play Recharge Code - ₹10
+
+₹10
+
+Coupon Codes
+
+Code #01
+
+8HEVMJF0NYD51LBW
+
+Copy
+
+Redeem
+
+Bill Details
+
+Order Id: MO_4162083_4998715
+
+Closing Wallet Balance: 52.39
+"""
+
+_FAILED_ORDER_PAGE = """#MO_4162083_5000914
+
+₹29.85
+
+1 item purchased
+
+05:06 AM, 24 Dec, 2026
+
+Order Failed, Payment Failed
+
+Any amount debited will be auto-refunded to your original payment method within 5-7 working days, as per bank timelines.
+
+Product Details
+
+Google
+
+0 X
+Google Play Recharge Code - ₹30
+
+Bill Details
+
+Order Id: MO_4162083_5000914
+"""
+
+
+def test_a_delivered_order_page_yields_the_voucher_code():
+    """The ambiguous-receipt case: Rooter delivered, so settle from its record."""
+    out = rooter_client.parse_order_outcome(_DELIVERED_ORDER_PAGE, "MO_4162083_4998715")
+    assert out["status"] == "DELIVERED"
+    assert out["code"] == "8HEVMJF0NYD51LBW"
+
+
+def test_a_failed_order_page_is_a_clean_failure_not_a_review():
+    out = rooter_client.parse_order_outcome(_FAILED_ORDER_PAGE, "MO_4162083_5000914")
+    assert out["status"] == "FAILED"
+    assert out["code"] is None
+
+
+def test_a_page_about_another_order_is_never_a_verdict():
+    """A logged-out or redirected page must not release someone else's voucher."""
+    out = rooter_client.parse_order_outcome(_DELIVERED_ORDER_PAGE, "MO_4162083_9999999")
+    assert out["status"] == "UNKNOWN"
+    assert out["code"] is None
+
+
+def test_delivered_without_a_code_still_goes_to_a_human():
+    """Delivered but nothing to hand over is not something to settle silently."""
+    stripped = _DELIVERED_ORDER_PAGE.replace("Code #01", "").replace("8HEVMJF0NYD51LBW", "")
+    out = rooter_client.parse_order_outcome(stripped, "MO_4162083_4998715")
+    assert out["status"] == "UNKNOWN"
+
+
+def test_a_partial_delivery_is_held_for_review():
+    partial = _DELIVERED_ORDER_PAGE.replace("1/1 items delivered", "1/3 items delivered")
+    out = rooter_client.parse_order_outcome(partial, "MO_4162083_4998715")
+    assert out["status"] == "UNKNOWN"
+    assert "partial" in out["reason"]

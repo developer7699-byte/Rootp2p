@@ -212,7 +212,7 @@ it('shows the real USDT figure the catalogue priced, with no arithmetic needed t
 
   await user.click(await screen.findByText('Flipkart'))
   await screen.findByText(FLIPKART_PACK_IN_STOCK.label)
-  expect(screen.getByText('5.50 USDT')).toBeInTheDocument()
+  expect(screen.getByText('≈ 5.50 USDT')).toBeInTheDocument()
 })
 
 it('disables buying with one line when the catalogue priced no USDT figure (rate feed down)', async () => {
@@ -386,7 +386,7 @@ it('takes the USDT figure from a refreshed catalogue when the rupee leg refuses 
 
   await screen.findByText(/price changed/i)
   expect(screen.getByText('5.53 USDT')).toBeInTheDocument()
-  expect(screen.queryByText('5.50 USDT')).toBeNull()
+  expect(screen.queryByText('≈ 5.50 USDT')).toBeNull()
 
   await user.click(screen.getByRole('button', { name: /confirm & pay/i }))
 

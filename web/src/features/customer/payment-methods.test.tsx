@@ -55,7 +55,8 @@ async function openModal() {
       </AuthContext.Provider>
     </QueryClientProvider>,
   )
-  await userEvent.click(await screen.findByRole('tab', { name: /preference/i }))
+  // Payment Accounts was moved out of Preference and now sits under Security.
+  await userEvent.click(await screen.findByRole('tab', { name: /security/i }))
   await userEvent.click(await screen.findByRole('button', { name: /payment accounts/i }))
   return { invalidate }
 }

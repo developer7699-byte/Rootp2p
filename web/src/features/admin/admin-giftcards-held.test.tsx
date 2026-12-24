@@ -216,7 +216,13 @@ it('surfaces a 503 as the engine being unreachable', async () => {
   )
 })
 
-it('leaves the other tabs on their demo mock', async () => {
+// The mock Merchant Forwarded and Dispatch Simulator tabs used to sit here
+// behind a Demo badge. They were removed outright instead, so every tab this
+// page still shows is served by a real route. The guard is now that no mock
+// tab came back unbadged, rather than that a badge is present.
+it('carries no mock tab: the demo tabs were removed, not badged', async () => {
   renderGiftCards([])
-  expect(screen.getAllByText('Demo').length).toBeGreaterThan(0)
+  expect(screen.queryByText(/Merchant Forwarded/i)).toBeNull()
+  expect(screen.queryByText(/Dispatch Simulator/i)).toBeNull()
+  expect(screen.queryByText('Demo')).toBeNull()
 })

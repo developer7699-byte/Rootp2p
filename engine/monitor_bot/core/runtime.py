@@ -243,7 +243,6 @@ class RuntimeServices:
         await self.order_engine.recover_on_startup()
         self.order_engine.start_workers()
         self.catalog_sync.start_background_loop()
-        self.account_manager.start_health_refresh_loop()
         self._started = True
         logger.info(
             "RuntimeServices V3 started (dry_run=%s, telegram=%s, idle_reaper=%ds)",
@@ -256,7 +255,6 @@ class RuntimeServices:
         if not self._started:
             return
         await self.catalog_sync.stop_background_loop()
-        await self.account_manager.stop_health_refresh_loop()
         await self.order_engine.stop_workers()
         await shutdown_browser()
         await self.db.close()

@@ -56,8 +56,6 @@ class Config:
     screenshot_ttl_hours: int = 72
     ui_drift_alert_threshold: int = 2
     account_cooldown_seconds: int = 120
-    # How often every idle account's live Rooter wallet balance is read back.
-    account_health_refresh_minutes: int = 30
     account_max_consecutive_failures: int = 3
     # V3.1 smart queue, fair load balancing & burst protection (safe defaults)
     max_concurrent_checkouts: int = 3
@@ -154,9 +152,6 @@ def load_config() -> Config:
         ),
         catalog_sync_interval_minutes=max(
             5, _parse_int(os.getenv("CATALOG_SYNC_INTERVAL_MINUTES", "30"), 30)
-        ),
-        account_health_refresh_minutes=max(
-            5, _parse_int(os.getenv("ACCOUNT_HEALTH_REFRESH_MINUTES", "30"), 30)
         ),
         price_tolerance_inr=max(
             0.0, _parse_float(os.getenv("PRICE_TOLERANCE_INR", "2.0"), 2.0)

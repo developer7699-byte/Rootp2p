@@ -106,7 +106,7 @@ it('shows the engine mode, healthy accounts and sync freshness', async () => {
   // DRY_RUN is rendered, not assumed: an engine in DRY_RUN buys nothing, and
   // an admin who cannot see that from the screen will read a day of
   // "successful" orders as real.
-  await waitFor(() => expect(screen.getByText(/DRY_RUN/)).toBeInTheDocument())
+  await waitFor(() => expect(screen.getAllByText(/DRY_RUN/).length).toBeGreaterThan(0))
   expect(screen.getByText(/4 of 5/)).toBeInTheDocument()
   expect(screen.getByText(/catalogue is fresh/i)).toBeInTheDocument()
 })
@@ -136,7 +136,7 @@ it('shows a dead engine as unavailable, not as zero accounts', async () => {
 it('requires a reason to pause', async () => {
   const { calls } = renderEngine()
   await openEngineTab()
-  await waitFor(() => expect(screen.getByText(/DRY_RUN/)).toBeInTheDocument())
+  await waitFor(() => expect(screen.getAllByText(/DRY_RUN/).length).toBeGreaterThan(0))
 
   await userEvent.click(screen.getByRole('button', { name: /^pause/i }))
 
@@ -147,7 +147,7 @@ it('requires a reason to pause', async () => {
 it('warns that a pause holds customer money before confirming', async () => {
   const { calls } = renderEngine()
   await openEngineTab()
-  await waitFor(() => expect(screen.getByText(/DRY_RUN/)).toBeInTheDocument())
+  await waitFor(() => expect(screen.getAllByText(/DRY_RUN/).length).toBeGreaterThan(0))
 
   await userEvent.type(
     // Addressed by id rather than by label. The engine tab carries several
@@ -202,7 +202,7 @@ it('offers resume once the engine is paused', async () => {
 it('no longer badges the engine tab as a demo', async () => {
   renderEngine()
   await openEngineTab()
-  await waitFor(() => expect(screen.getByText(/DRY_RUN/)).toBeInTheDocument())
+  await waitFor(() => expect(screen.getAllByText(/DRY_RUN/).length).toBeGreaterThan(0))
 
   const tab = screen.getByRole('button', { name: /fulfilment engine/i })
   expect(tab.textContent).not.toMatch(/demo/i)

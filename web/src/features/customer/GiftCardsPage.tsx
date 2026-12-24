@@ -1349,11 +1349,11 @@ export function GiftCardsPage() {
                             )}
                             <span
                               className={cn(
-                                'text-[14px] font-black block leading-tight tracking-tight',
+                                'text-[14px] font-black block truncate leading-tight tracking-tight',
                                 active ? 'text-[#0B0F1A]' : 'text-slate-900 dark:text-white',
                               )}
                             >
-                              ₹{faceCompact}
+                              {pack.label}
                             </span>
                             <span
                               className={cn(

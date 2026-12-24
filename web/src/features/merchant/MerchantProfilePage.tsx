@@ -77,7 +77,9 @@ export function MerchantProfile() {
   const handleSaveLimits = (e: React.FormEvent) => {
     e.preventDefault()
     setIsLimitsModalOpen(false)
-    showToast('Platform trading limits are managed globally.')
+    showToast(
+      'Trading limits are a platform-wide setting, so this control is not wired to a route yet — nothing was saved.',
+    )
   }
 
   return (
@@ -169,7 +171,9 @@ export function MerchantProfile() {
           <button
             type="button"
             onClick={() =>
-              showToast('Desk pause controls are managed automatically.')
+              showToast(
+                'Pausing a desk is not wired to a route yet — nothing was changed.',
+              )
             }
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 font-black text-[10.5px] transition-transform active:scale-95 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap"
           >

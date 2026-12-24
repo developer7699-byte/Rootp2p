@@ -27,6 +27,79 @@ VIEWPORT = {"width": WINDOW_WIDTH, "height": WINDOW_HEIGHT}
 # or a failure, before the order is handed to a human as MANUAL_REVIEW.
 CONFIRM_WINDOW_MS = 45000
 
+# Rooter's own order page, which outlives our receipt window and states the
+# outcome in plain text. Reachable directly by order id -- no navigation
+# through the profile menu -- so a held order can be settled from the
+# merchant's own record instead of a human's.
+ORDER_DETAIL_URL = "https://" + ALLOWED_HOST + "/order/{order_id}"
+
+# "1/1 items delivered successfully" on a delivered order; the failed page says
+# "Order Failed, Payment Failed" and promises an auto-refund.
+_DELIVERED_RE = re.compile(r"(\d+)\s*/\s*(\d+)\s+items?\s+delivered successfully", re.I)
+_ORDER_FAILED_RE = re.compile(r"Order Failed|Payment Failed", re.I)
+# "Coupon Codes\n\nCode #01\n\n8HEVMJF0NYD51LBW"
+_COUPON_CODE_RE = re.compile(r"Code\s*#\s*0*\d+\s*\n+\s*([A-Z0-9][A-Z0-9-]{7,31})\b")
+
+
+def parse_order_outcome(page_text: str, expected_order_id: str) -> dict:
+    """
+    Reads a Rooter order page for a terminal verdict on `expected_order_id`.
+
+    Returns `status` of DELIVERED (with `code`), FAILED, or UNKNOWN. UNKNOWN is
+    the safe answer and keeps the order with a human: it is returned whenever
+    the page is not demonstrably about this order, when delivery is partial, or
+    when Rooter says delivered but shows no code to hand over.
+
+    Requiring the id to appear on the page is what makes settling from this
+    safe. A session that has been logged out, or an id Rooter does not know,
+    renders some other screen -- without this check its text could be read as a
+    verdict on the wrong order and release a voucher that was never bought.
+    """
+    if not expected_order_id or expected_order_id not in page_text:
+        return {"status": "UNKNOWN", "code": None, "reason": "order id is not on the page"}
+
+    delivered = _DELIVERED_RE.search(page_text)
+    if delivered:
+        got, want = int(delivered.group(1)), int(delivered.group(2))
+        if got >= 1 and got == want:
+            coupon = _COUPON_CODE_RE.search(page_text)
+            if coupon:
+                return {"status": "DELIVERED", "code": coupon.group(1), "reason": delivered.group(0)}
+            return {"status": "UNKNOWN", "code": None, "reason": "delivered but no code is shown"}
+        return {"status": "UNKNOWN", "code": None, "reason": f"partial delivery {got}/{want}"}
+
+    if _ORDER_FAILED_RE.search(page_text):
+        return {"status": "FAILED", "code": None, "reason": "Rooter reports the order failed"}
+
+    return {"status": "UNKNOWN", "code": None, "reason": "no terminal wording on the page"}
+
+
+async def fetch_order_outcome(context, provider_order_id: str) -> dict:
+    """
+    Asks Rooter what became of `provider_order_id`, in its own order page.
+
+    Opens a second tab on the live context so the checkout tab -- and the
+    screenshot taken from it -- survive untouched. Any failure answers UNKNOWN,
+    because losing the lookup must never be worse than not having one.
+    """
+    page = await context.new_page()
+    try:
+        await page.goto(
+            ORDER_DETAIL_URL.format(order_id=provider_order_id),
+            wait_until="networkidle",
+            timeout=_ms(45000),
+        )
+        await _pause(page, 2500)
+        text = await page.inner_text("body")
+    except Exception as e:
+        return {"status": "UNKNOWN", "code": None, "reason": f"lookup failed: {str(e)[:120]}"}
+    finally:
+        try:
+            await page.close()
+        except Exception:
+            pass
+    return parse_order_outcome(text, provider_order_id)
+
 
 def _headless_enabled() -> bool:
     """
@@ -2399,6 +2472,63 @@ async def purchase_product(
                         "duration_seconds": elapsed,
                         "screenshot_path": final_shot,
                     }
+
+            # The receipt did not resolve in time, but Rooter's own order page
+            # still knows the answer and keeps it long after our window closes.
+            # Ask it before handing the customer's money to a human queue: every
+            # order held tonight turned out to be delivered, with the voucher
+            # sitting on that page the whole time.
+            if provider_order_id:
+                verdict = await fetch_order_outcome(page.context, provider_order_id)
+                if verdict["status"] == "DELIVERED" and verdict["code"]:
+                    logger.info(
+                        "Order page settles %s as delivered (%s)", provider_order_id, verdict["reason"]
+                    )
+                    await _notify(
+                        f"✅ *Reconciled from Rooter's order page* ({elapsed}s)\n"
+                        f"🧾 *Rooter Order ID:* `{provider_order_id}`",
+                        photo_path=final_shot,
+                    )
+                    return {
+                        "success": True,
+                        "status": "COMPLETED",
+                        "delivery_type": "VOUCHER",
+                        "code": verdict["code"],
+                        "pin": None,
+                        "payable_price": live_payable or expected_payable_price or target_float,
+                        "provider_order_id": provider_order_id,
+                        "wallet_after": wallet_after,
+                        "duration_seconds": elapsed,
+                        "screenshot_path": final_shot,
+                        "reconciled_from_order_page": True,
+                    }
+                if verdict["status"] == "FAILED":
+                    logger.info(
+                        "Order page settles %s as failed (%s)", provider_order_id, verdict["reason"]
+                    )
+                    await _notify(
+                        f"❌ *Rooter's order page reports a failed order* ({elapsed}s)\n"
+                        f"🧾 `{provider_order_id}`",
+                        photo_path=final_shot,
+                    )
+                    return {
+                        "success": False,
+                        "status": "FAILED",
+                        "payment_attempted": True,
+                        "error_code": "ORDER_FAILED_ON_ROOTER",
+                        "error": "Rooter's order page reports the order failed; it auto-refunds the wallet.",
+                        "payable_price": live_payable or expected_payable_price or target_float,
+                        "provider_order_id": provider_order_id,
+                        "wallet_after": wallet_after,
+                        "duration_seconds": elapsed,
+                        "screenshot_path": final_shot,
+                        "reconciled_from_order_page": True,
+                    }
+                logger.warning(
+                    "Order page gave no verdict for %s (%s); holding for review",
+                    provider_order_id,
+                    verdict["reason"],
+                )
 
             review_reason = "Payment clicked but final voucher/top-up confirmation was ambiguous. Auto-retry disabled."
             extra_lines = []

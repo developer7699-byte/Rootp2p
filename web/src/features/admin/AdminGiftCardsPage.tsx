@@ -826,7 +826,10 @@ export function AdminGiftCards() {
 
       {/* Live KPI Cards (Demo preview/simulator cards hidden) */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-nx-border bg-nx-card p-5 shadow-xs min-w-0 hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
+        <div
+          data-testid="vault-stock-tile"
+          className="rounded-2xl border border-nx-border bg-nx-card p-5 shadow-xs min-w-0 hover:border-nx-accent/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200"
+        >
           <div className="flex items-center justify-between gap-2">
             <p className="text-[10px] font-bold uppercase tracking-wider text-nx-muted">
               In-House Vault Stock

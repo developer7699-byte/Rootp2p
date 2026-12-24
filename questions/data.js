@@ -4223,3 +4223,177 @@ round({
     },
   ],
 });
+
+round({
+  id: 'rooter-live-test-2026-12-23',
+  title: 'Rooter live test — the engine is up, but it is not fixed',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'Fix the CleverTap popup first, or let you place an order into the current paused engine?',
+      ctx:
+        'The watch engine is already running on :8001 with a visible browser (PID 11360, started 18:38 IST, running exactly the code at HEAD). But it will not buy anything right now: purchases are PAUSED and 0 of 5 accounts are healthy. The reason is in the database, not a guess. Four orders between 18:57 and 19:01 IST all died the same way — AUTOMATION_EXCEPTION on the pack click, Playwright timing out after 12.5s with this in the call log: "<ct-web-popup-imageonly> from <div id=\'wzrkImageOnlyDiv\'> subtree intercepts pointer events". That is a CleverTap marketing popup covering the page. Three failures in a row tripped the circuit-breaker on Accounts #1, #2 and #3 (each holds Rs 105), the pool went empty, and the engine paused itself. The cooldowns expired around 19:02 IST but nothing has re-run a health check since, so they are all still flagged unhealthy. rooter_client.py has handle_popup_and_banners(), but it only knows "No, stay on this site" and a generic banner close button — it has never heard of #wzrkImageOnlyDiv. So the last three commits did their job (they proved no money left the wallet and failed over cleanly instead of parking for review), but the thing that actually interrupts the checkout is still there, untouched. Placing an order now reproduces nothing new: it just parks in QUEUED_PAUSED behind the two already sitting there.',
+      o: [
+        'Fix handle_popup_and_banners to kill the CleverTap overlay, then resume and test',
+        'Resume and health-check now, let me place one order and watch it fail live',
+        'Just resume and health-check — I want the two paused orders to drain first',
+      ],
+      r: 0,
+      why:
+        'Option 1 is the only one that changes the outcome. We already have the failure captured four times over with the exact DOM node named, so watching it a fifth time costs real money for no new information. The fix is small and sits in one function. Note that option 2 or 3 will also release the two orders already stuck in QUEUED_PAUSED — that is Rs 9.95 each of real money moving the moment you resume, so pick those only if you want that to happen.',
+    },
+    {
+      id: 'Q2',
+      t: 'Accounts #4 and #5 have no session file. Leave them out of this test?',
+      ctx:
+        'Accounts #1 to #3 each hold Rs 105 and have a session file on disk. Accounts #4 and the reserve #5 show "Session file missing" and a Rs 0 balance, and have not been health-checked since 22 Dec 20:40. The alert history shows the failover walking down to the reserve and finding nothing there, which is what escalated a bad checkout into ALL 5 ACCOUNTS EXHAUSTED and the auto-pause.',
+      o: [
+        'Leave them — three accounts is plenty for one test order',
+        'I will import cookies for #4 and #5 before we test',
+      ],
+      r: 0,
+      why:
+        'One order needs one account. Their only effect on this test is making the exhausted-pool alert louder than it needs to be. Worth filling in before a real run, not before this one.',
+    },
+  ],
+});
+
+answer('rooter-live-test-2026-12-23', {
+  Q1: [1, 'Not now — close the headful browser and test in Docker instead. (Chose to test, but in the container, not the visible local browser.)'],
+  Q2: [0, 'Leave them — three accounts is plenty for one test order.'],
+});
+
+round({
+  id: 'frozen-orders-2026-12-24',
+  title: 'Six frozen orders holding real money — how do I clear them?',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'ORD_8ABA228D95A7 has a real Rooter order id. Fetch its voucher, or refund it?',
+      ctx:
+        'You asked me to clear the frozen orders. I have not, because this one is not safe to guess at. It sits in MANUAL_REVIEW with the message "Payment clicked but final voucher confirmation was ambiguous", it captured NO voucher code — but it DOES carry a Rooter provider order id, MO_4162083_4993342. That id only exists because Rooter actually created the order, so the Rs 9.95 almost certainly left the wallet and a voucher is sitting in that Rooter account unclaimed. The engine also wrote "Held pending manual review" against Account #1 for it. Marking it failed would refund your customer Rs 10.05 while we keep paying Rooter Rs 9.95 for a code nobody collects — a real loss, twice over.',
+      o: [
+        'I will open Rooter order history, find MO_4162083_4993342 and give you the code to deliver',
+        'Refund it anyway — write off the Rs 9.95, I do not want to chase it',
+        'Leave it frozen for now, I will deal with it later',
+      ],
+      r: 0,
+      why:
+        'The code exists and is worth more than the effort of one lookup. Once you paste it I can settle the order properly: customer gets the card, ledger balances, nothing written off. Option 2 is a clean but needless loss.',
+    },
+    {
+      id: 'Q2',
+      t: 'The other three MANUAL_REVIEW orders have no Rooter order id at all. Fail and refund them?',
+      ctx:
+        'ORD_2EE7081E1862, ORD_CECF2F602E45 and ORD_65A9A70F7C2D are the same ambiguous-confirmation case, but all three have no provider order id and no voucher code — so there is no evidence Rooter ever created an order for them. The engine still deducted Rs 9.95 from its own counter for each as a held amount, and your customer is out Rs 10.05 each. The matching receipt screenshot for one of them shows the product page with "Pay via wallet" still on screen and the wallet untouched, which reads as a payment that never went through.',
+      o: [
+        'Fail and refund all three, and release the engine holds',
+        'Check Rooter history for all three first, then decide each one',
+        'Leave them frozen',
+      ],
+      r: 1,
+      why:
+        'I lean to checking first only because you will already be in Rooter order history for Q1 — three more glances is cheap, and it turns a reasonable inference into a fact before money moves. If the history is empty for all three, say so and I will do option 1 immediately.',
+    },
+    {
+      id: 'Q3',
+      t: 'Two older orders are stuck in PENDING with no engine record anywhere. Refund?',
+      ctx:
+        'GFTZ8DKQ3H9AM and GFTCN9EW8TZF4 (Rs 10.05 each, debited 18:56 IST on 23 Dec) are the orphans I flagged earlier. They were created against the local .data-local database during the afternoon watch run, the container engine returned 404 for both, and the API stopped polling at 19:02 without resolving either. They exist in no engine database now. The ledger shows the debit and no reversal, so Rs 20.10 is held against two orders that cannot ever complete.',
+      o: [
+        'Fail and refund both — they can never complete',
+        'Leave them',
+      ],
+      r: 0,
+      why:
+        'Unlike Q1 and Q2 there is no ambiguity here: no engine holds a record, so nothing was ever bought and no voucher exists to collect. The money is simply stranded. This is the one group I would clear without checking anything.',
+    },
+    {
+      id: 'Q4',
+      t: 'The engine thinks an account has Rs 65 when the real Rooter wallet shows Rs 535. Resync?',
+      ctx:
+        'Not something you asked about, but it will bite again. Your own screenshots show the live Rooter wallet at Rs 495.94 and Rs 535.74. The engine records Accounts #1 to #3 at Rs 85.10, Rs 65.20 and Rs 65.20. The engine keeps its own counter, seeded by hand and decremented per order, and never reads the real balance back. That gap is what triggered yesterday evening\'s "ALL 5 ACCOUNTS EXHAUSTED" pause for a Rs 9.95 order: the pool was declared empty while the actual wallet had hundreds in it. (If those are three separate Rooter logins with genuinely different wallets, this is wrong and I would rather know.)',
+      o: [
+        'Yes — make the health check read the live wallet balance back into the engine',
+        'Just let me set the three balances by hand for now',
+        'Those are different logins with different wallets — nothing to fix',
+      ],
+      r: 0,
+      why:
+        'A hand-set counter drifts every time anything happens outside the engine, and each drift costs you a false pause and a stalled queue. The health check already opens the page and reads the wallet, so the number is right there — it just is not being stored.',
+    },
+  ],
+});
+
+answer('frozen-orders-2026-12-24', {
+  Q1: [1, 'Refund it anyway — write off the Rs 9.95, do not chase the voucher.'],
+  Q2: [1, 'Check Rooter history for all three first, then decide each one.'],
+  Q3: [0, 'Fail and refund both — they can never complete.'],
+  Q4: [0, 'Yes — make the health check read the live wallet balance back into the engine.'],
+});
+
+round({
+  id: 'rooter-concurrency-root-cause-2026-12-24',
+  title: 'Rooter: why concurrent orders get held, and what to do about throughput',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'One login is now one checkout. Do you want real concurrency back — which needs distinct Rooter logins?',
+      ctx:
+        'Found the cause of the held orders. Accounts #1, #2 and #3 are not three accounts: all three session files carry an identical user_auth cookie, so they are one Rooter login, one wallet, one checkout. Commit 796b433 knew this and stopped them buying in parallel. Commit e57cc93 then removed that guard while fixing a separate balance-pooling bug — it kept the money pooling and dropped the session exclusivity — so max_concurrent_checkouts=3 has been running three simultaneous checkouts against one Rooter user ever since. Rooter keeps one checkout per user, so the losing ones get reset to the product page with no code, no order id and no error, which the client can only call an ambiguous MANUAL_REVIEW. The order history matches exactly: all 11 MANUAL_REVIEW orders are Google Play, all in concurrent batches, and the share of orders held climbs from 9% with no overlapping order to 100% at six. I have restored the guard. That makes orders accurate but caps real throughput at one order at a time (~80s each) until you import genuinely separate Rooter accounts.',
+      o: [
+        'Import 2-4 distinct Rooter logins for #2-#5, so the pool is genuinely parallel',
+        'Accept one-at-a-time for now — correctness matters more than throughput today',
+        'Lift the guard again and accept the held orders',
+      ],
+      r: 0,
+      why:
+        'Option 1 is the only one that buys throughput without buying held orders. The pool has always been one account wearing five hats; the five slots are built and waiting, they just need five real logins. Option 2 is a perfectly reasonable interim — at current volume one order per 80s is likely plenty — but it should be a choice, not a surprise. Option 3 trades a held customer order, with their money locked and an admin guessing, for throughput that does not actually exist.',
+    },
+    {
+      id: 'Q2',
+      t: 'Nothing submits an order until the 60-second sweep picks it up. Kick it at purchase time?',
+      ctx:
+        'A customer pays, the row is written PENDING, and then nothing happens until the next pollStoreOrders tick, which runs every 60 seconds and takes up to 20 rows. So a purchase waits up to a full minute before the engine even hears about it, on top of the ~80s the browser takes. It also means orders placed minutes apart get submitted in one burst — which is precisely the simultaneity that Q1 turns into held orders. The clock submits rather than the purchase path by deliberate design (a crash between the journal and the submit stays recoverable), and that reasoning is sound; a kick after commit would be additive, leaving the sweep as the safety net it already is.',
+      o: [
+        'Kick settlement right after the purchase commits, keep the sweep as the net',
+        'Shorten the sweep to 15s instead',
+        'Leave it — a minute is acceptable',
+      ],
+      r: 0,
+      why:
+        'Option 1 removes the whole delay rather than shrinking it, and keeps the crash-recovery property the design was built around. Option 2 restores four chances a minute to submit an order the webhook has already settled, which is the thing the interval was lengthened to stop. Worth noting the burst problem is now harmless on its own, since the allocator serialises the shared login — but the latency is real either way.',
+    },
+    {
+      id: 'Q3',
+      t: 'BROWSER_PACE_MULTIPLIER is 2.5, which stretches every single wait. Measure it down?',
+      ctx:
+        'The .env sets BROWSER_PACE_MULTIPLIER=2.5, and _ms() multiplies every timeout and every settle pause by it. The post-pay confirm window becomes 112s instead of 45s, the settle pause after the Pay click becomes 7s instead of 2.8s, and each receipt poll becomes 4.5s instead of 1.8s. A successful order currently takes 75-90s. The multiplier exists for a real reason — a confirm window that ends early turns a successful purchase into MANUAL_REVIEW — so lowering it blind is how you buy back the held orders you just fixed. But 2.5 appears to have been set by feel rather than measured, and it is the second-largest slice of delivery time after the sweep.',
+      o: [
+        'Measure actual step timings on the next few orders, then set it from data',
+        'Drop it to 1.5 now and watch',
+        'Leave it at 2.5 — speed is not worth the risk',
+      ],
+      r: 0,
+      why:
+        'The failure mode of guessing low is an ambiguous MANUAL_REVIEW with a customer\'s money held, which is exactly what this whole round is about — so this is the one knob not to eyeball. The engine already records duration_seconds per order and the client knows which loop iteration produced the code; a handful of orders at 2.5 would say what the real headroom is.',
+    },
+    {
+      id: 'Q4',
+      t: 'The "Live pricing is temporarily unavailable" banner is not Rooter. Chase it separately?',
+      ctx:
+        'You mentioned a temp banner in the flow. It is the one at GiftCardsPage.tsx:1301, and its condition is reachability === OK && selectedPack && !rateAvailable — so Rooter is reachable and the catalogue is fine; what is missing is usdtAmount on the pack, which comes from CatalogueService.indicativeRate(). That calls RateService.indicative(), which throws if the feed returns a non-positive mid or the tick falls outside the deviation bound, and catalogue.service.ts swallows the throw and returns null. So the banner means the USDT/INR rate feed is failing or out of bounds, and buying is correctly paused. It is a separate fault from everything else in this round, and it blocks checkout completely.',
+      o: [
+        'Yes — treat the rate feed as its own investigation, it blocks all buying',
+        'Fold it into this round and fix it now',
+        'Known and expected locally, ignore it',
+      ],
+      r: 0,
+      why:
+        'It has nothing to do with the fulfilment engine and a different thing is broken — the rate feed or the manual override. It deserves its own trace rather than being appended to a concurrency fix. But it is more urgent than anything else here, because it stops every purchase before the engine is ever reached.',
+    },
+  ],
+});

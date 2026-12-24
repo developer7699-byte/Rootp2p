@@ -1375,6 +1375,10 @@ function QuoteScreen({ side }: { side: 'BUY' | 'SELL' | 'CONVERT' }) {
               type="button"
               disabled={!isValidAmount || isOpeningDrawer}
               onClick={openOrderDrawer}
+              // The loading state is a bare spinner, so without this the button
+              // announces no name at all while the quote is being prepared.
+              aria-busy={isOpeningDrawer}
+              aria-label={isOpeningDrawer ? 'Preparing order…' : undefined}
               className={cn(
                 'w-full h-[52px] rounded-2xl text-sm font-black tracking-tight transition-all flex items-center justify-center gap-2',
                 isValidAmount
