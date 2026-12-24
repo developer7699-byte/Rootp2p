@@ -232,6 +232,13 @@
       "when": 1797709756495,
       "tag": "0032_deferred_security_factor",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798150000000,
+      "tag": "0033_bill_payment_fields",
+      "breakpoints": true
     }
   ]
 }

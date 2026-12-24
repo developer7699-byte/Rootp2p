@@ -1,7 +1,15 @@
 import { useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronRight, Search, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { parsePlanFacts, planFact, type PlanFact } from './plan-facts'
+import {
+  formatPlanValidity,
+  parsePlanFacts,
+  planCardSummary,
+  planFact,
+  splitPlanBenefits,
+  type PlanFact,
+} from './plan-facts'
 import type { PlanCategory, RechargePlan } from './recharge-adapter'
 
 /**
@@ -63,16 +71,26 @@ export function PlanBrowser({
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState(0)
   const [sheet, setSheet] = useState<Row | null>(null)
+  const [visibleCount, setVisibleCount] = useState(5)
 
   const searching = query.trim() !== ''
 
-  const tabs = useMemo(
-    () => categories.map((c) => ({ name: c.name, rows: rowsOf(c) })).filter((t) => t.rows.length > 0),
-    [categories],
-  )
+  const tabs = useMemo(() => {
+    const rank = (name: string) => {
+      const n = name.toLowerCase()
+      if (n.includes('popular') || n.includes('recommended')) return 0
+      if (n.includes('unlimited')) return 1
+      if (n.includes('trai')) return 6
+      return 3
+    }
+    return categories
+      .map((c, index) => ({ name: c.name, rows: rowsOf(c), index }))
+      .filter((t) => t.rows.length > 0)
+      .sort((a, b) => rank(a.name) - rank(b.name) || a.index - b.index)
+  }, [categories])
 
   // Searching looks across every heading; browsing stays inside one.
-  const shown = useMemo(() => {
+  const matched = useMemo(() => {
     if (!searching) return tabs[tab]?.rows ?? []
     const seen = new Set<string>()
     return tabs
@@ -86,6 +104,8 @@ export function PlanBrowser({
       })
   }, [tabs, tab, query, searching])
 
+  const shown = matched.slice(0, visibleCount)
+
   if (tabs.length === 0) return null
 
   return (
@@ -96,7 +116,10 @@ export function PlanBrowser({
           id="plan-search"
           aria-label="Search plans"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value)
+            setVisibleCount(5)
+          }}
           placeholder="Search plans, like 349 or 2GB"
           className="flex-1 min-w-0 bg-transparent text-[13px] font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
         />
@@ -112,22 +135,25 @@ export function PlanBrowser({
         )}
       </div>
 
-      {/* Tabs are the vendor's own headings. Hidden while searching, which
-          deliberately ignores them. */}
+      {/* Vendor headings, wrapped so every category stays on screen.
+          Hidden while searching, which looks across all of them. */}
       {!searching && (
-        <div role="tablist" className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1">
+        <div role="tablist" className="grid grid-cols-2 gap-1.5">
           {tabs.map((t, i) => (
             <button
               key={t.name}
               role="tab"
               type="button"
               aria-selected={i === tab}
-              onClick={() => setTab(i)}
+              onClick={() => {
+                setTab(i)
+                setVisibleCount(5)
+              }}
               className={cn(
-                'shrink-0 px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer border',
+                'min-h-8 px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer border text-left leading-snug',
                 i === tab
                   ? 'bg-indigo-500 text-white border-indigo-500'
-                  : 'bg-transparent text-slate-500 dark:text-[#94A3B8] border-slate-200 dark:border-[#24324D] hover:border-indigo-400/60',
+                  : 'bg-white dark:bg-[#0E1626] text-slate-600 dark:text-[#94A3B8] border-slate-200 dark:border-[#24324D] hover:border-indigo-400/60',
               )}
             >
               {t.name}
@@ -136,13 +162,12 @@ export function PlanBrowser({
         </div>
       )}
 
-      {shown.length === 0 ? (
+      {matched.length === 0 ? (
         <p className="px-3 py-6 text-center text-[12.5px] font-semibold text-slate-500 dark:text-[#94A3B8]">
-          No plan matches &ldquo;{query.trim()}&rdquo;. Try a price, or enter the
-          amount yourself below.
+          No plan matches &ldquo;{query.trim()}&rdquo;. Try a price or a data amount.
         </p>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-2 max-h-[26rem] overflow-y-auto pr-0.5">
           {shown.map((row) => (
             <PlanCard
               key={`${row.rupees}-${row.plan.validity ?? ''}-${row.plan.description ?? ''}`}
@@ -152,6 +177,15 @@ export function PlanBrowser({
               onDetails={() => setSheet(row)}
             />
           ))}
+          {matched.length > shown.length && (
+            <button
+              type="button"
+              onClick={() => setVisibleCount((n) => n + 8)}
+              className="w-full min-h-11 rounded-2xl border border-slate-200 dark:border-[#24324D] bg-slate-50 dark:bg-[#0E1626] text-[12.5px] font-bold text-indigo-600 dark:text-indigo-300 cursor-pointer"
+            >
+              Show {Math.min(8, matched.length - shown.length)} more plans
+            </button>
+          )}
         </div>
       )}
 
@@ -187,20 +221,20 @@ function PlanCard({
   onChoose: () => void
   onDetails: () => void
 }) {
-  const data = planFact(row.facts, 'data')
-  const validity = row.plan.validity ?? planFact(row.facts, 'validity')
-  // Whatever is left after the two columns, as a single readable line.
-  const rest = row.facts
-    .filter((f) => f.label?.toLowerCase() !== 'data' && f.label?.toLowerCase() !== 'validity')
-    .map((f) => (f.label ? `${f.label}: ${f.value}` : f.value))
+  const summary = planCardSummary(row.plan.description)
+  const data =
+    planFact(row.facts, 'data') ??
+    summary?.match(/\d+(?:\.\d+)?GB(?:\/day)?|Unlimited 5G/i)?.[0] ??
+    null
+  const validity = formatPlanValidity(row.plan.validity ?? planFact(row.facts, 'validity'))
 
   return (
     <div
       className={cn(
         'rounded-2xl border overflow-hidden transition-all',
         selected
-          ? 'border-indigo-500 bg-indigo-500/8'
-          : 'border-slate-200 dark:border-[#1E2D45] bg-slate-50 dark:bg-[#0E1626]',
+          ? 'border-indigo-500 bg-indigo-500/8 shadow-sm'
+          : 'border-slate-200 dark:border-[#1E2D45] bg-white dark:bg-[#0E1626] shadow-[0_1px_0_rgba(15,23,42,0.04)]',
       )}
     >
       <button
@@ -208,43 +242,41 @@ function PlanCard({
         onClick={onChoose}
         className="w-full px-3.5 py-3 text-left cursor-pointer active:scale-[0.995] transition-transform"
       >
-        <span className="flex items-stretch gap-3">
-          <span className="shrink-0 w-[72px] text-[19px] font-black tabular-nums tracking-tight text-slate-900 dark:text-white leading-none self-center">
+        <span className="flex items-start gap-3">
+          <span className="shrink-0 min-w-[4.5rem] text-[20px] font-black tabular-nums tracking-tight text-slate-900 dark:text-white leading-none pt-0.5">
             &#8377;{Number(row.rupees).toLocaleString('en-IN')}
           </span>
-
-          <span className="shrink-0 w-px bg-slate-200 dark:bg-[#1E2D45]" />
 
           <span className={cn('flex-1 min-w-0 grid gap-2', data ? 'grid-cols-2' : 'grid-cols-1')}>
             <span className="min-w-0">
               <span className="block text-[10px] font-semibold text-slate-400">Validity</span>
-              <span className="block text-[12.5px] font-bold text-slate-900 dark:text-white truncate">
+              <span className="block text-[12.5px] font-bold text-slate-900 dark:text-white break-words">
                 {validity ?? '\u2014'}
               </span>
             </span>
             {data && (
               <span className="min-w-0">
                 <span className="block text-[10px] font-semibold text-slate-400">Data</span>
-                <span className="block text-[12.5px] font-bold text-slate-900 dark:text-white truncate">
+                <span className="block text-[12.5px] font-bold text-slate-900 dark:text-white break-words">
                   {data}
                 </span>
               </span>
             )}
           </span>
 
-          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0 self-center" />
+          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0 mt-1" />
         </span>
 
         {/* Inside the button on purpose: the benefits are what the customer is
             choosing, so the whole card has to be the target that chooses. */}
-        {rest.length > 0 && (
-          <span className="mt-2 block text-[11px] font-medium text-slate-600 dark:text-slate-300 line-clamp-2">
-            {rest.join(' \u00b7 ')}
+        {summary && !data && (
+          <span className="mt-2 block text-[11px] font-medium text-slate-600 dark:text-slate-300 line-clamp-1">
+            {summary}
           </span>
         )}
       </button>
 
-      {row.facts.length > 0 && (
+      {row.plan.description && (
         <div className="flex justify-end px-3.5 py-1.5 border-t border-slate-200/80 dark:border-[#1E2D45]">
           <button
             type="button"
@@ -269,8 +301,12 @@ function PlanDetailSheet({
   onUse: () => void
   onClose: () => void
 }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center">
+  const host = document.querySelector('main') ?? document.body
+
+  const facts = splitPlanBenefits(row.plan.description)
+
+  return createPortal(
+    <div className="absolute inset-0 z-50 flex items-end justify-center">
       <button
         type="button"
         aria-label="Close plan details"
@@ -281,16 +317,16 @@ function PlanDetailSheet({
         role="dialog"
         aria-modal="true"
         aria-label={`Plan details`}
-        className="relative w-full max-w-md max-h-[80vh] overflow-y-auto rounded-t-3xl bg-white dark:bg-[#0E1626] border-t border-x border-slate-200 dark:border-[#24324D] p-4 space-y-4"
+        className="relative w-full max-h-[min(72%,560px)] overflow-y-auto rounded-t-3xl bg-white dark:bg-[#0E1626] border-t border-x border-slate-200 dark:border-[#24324D] p-4 pb-24 space-y-4"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[22px] font-black tabular-nums tracking-tight text-slate-900 dark:text-white leading-none">
               &#8377;{Number(row.rupees).toLocaleString('en-IN')}
             </p>
-            {row.plan.validity && (
+            {formatPlanValidity(row.plan.validity) && (
               <p className="mt-1 text-[12px] font-semibold text-slate-500 dark:text-[#94A3B8]">
-                Valid for {row.plan.validity}
+                Valid for {formatPlanValidity(row.plan.validity)}
               </p>
             )}
           </div>
@@ -304,15 +340,31 @@ function PlanDetailSheet({
           </button>
         </div>
 
-        {row.facts.length > 0 && (
+        {facts.length > 0 && facts.every((fact) => !fact.label) ? (
+          <ol className="space-y-2">
+            {facts.map((fact, i) => (
+              <li
+                key={i}
+                className="flex items-start gap-2.5 pb-2.5 border-b border-slate-100 dark:border-[#1E2D45] last:border-0 last:pb-0"
+              >
+                <span className="shrink-0 w-5 h-5 rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 text-[10px] font-black grid place-items-center">
+                  {i + 1}
+                </span>
+                <span className="flex-1 min-w-0 text-[12.5px] font-semibold text-slate-900 dark:text-white break-words">
+                  {fact.value}
+                </span>
+              </li>
+            ))}
+          </ol>
+        ) : facts.length > 0 ? (
           <dl className="space-y-2.5">
-            {row.facts.map((fact, i) => (
+            {facts.map((fact, i) => (
               <div
                 key={`${fact.label ?? 'note'}-${i}`}
                 className="flex items-start gap-3 pb-2.5 border-b border-slate-100 dark:border-[#1E2D45] last:border-0 last:pb-0"
               >
                 <dt className="shrink-0 w-24 text-[11.5px] font-bold text-slate-500 dark:text-[#94A3B8]">
-                  {fact.label ?? 'Also'}
+                  {fact.label ?? 'Note'}
                 </dt>
                 <dd className="flex-1 min-w-0 text-[12.5px] font-semibold text-slate-900 dark:text-white break-words">
                   {fact.value}
@@ -320,7 +372,7 @@ function PlanDetailSheet({
               </div>
             ))}
           </dl>
-        )}
+        ) : null}
 
         <button
           type="button"
@@ -330,6 +382,7 @@ function PlanDetailSheet({
           Use this plan
         </button>
       </div>
-    </div>
+    </div>,
+    host,
   )
 }

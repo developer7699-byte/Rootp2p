@@ -68,23 +68,25 @@ export function RechargeHistoryPage() {
   const rows = orders.data ?? []
 
   return (
-    <div className="space-y-4 max-w-lg mx-auto w-full pb-6">
-      <div className="flex items-center justify-between gap-2.5 pb-2 border-b border-slate-100 dark:border-slate-800">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <BackButton fallback="/customer/utilities" />
-          <div className="min-w-0">
-            <h1 className="text-base font-black text-slate-900 dark:text-white uppercase truncate">
-              My Recharges
-            </h1>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">Mobile and DTH, newest first</p>
+    <div className="space-y-4 max-w-lg mx-auto w-full pb-24">
+      <div className="rounded-[24px] bg-white dark:bg-[#0B0F1A] border border-slate-200 dark:border-[#1E2B45] px-3.5 min-[380px]:px-4 py-3.5 shadow-[0_14px_40px_-14px_rgba(15,23,42,0.18)] dark:shadow-[0_18px_50px_-14px_rgba(0,0,0,0.65)]">
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BackButton fallback="/customer/utilities" />
+            <div className="min-w-0">
+              <h1 className="text-[18px] min-[380px]:text-[20px] font-black text-slate-900 dark:text-white tracking-tight truncate">
+                My Recharges & Bills
+              </h1>
+              <p className="text-[12px] font-medium text-slate-500 dark:text-[#94A3B8]">Newest first</p>
+            </div>
           </div>
+          <Link
+            to="/customer/utilities/mobile-recharge"
+            className="min-h-9 px-3 rounded-full bg-gradient-to-r from-[#FFD23F] to-[#FF9500] text-slate-950 text-[11px] font-black shadow-sm hover:brightness-105 shrink-0 inline-flex items-center"
+          >
+            + New Recharge
+          </Link>
         </div>
-        <Link
-          to="/customer/utilities/mobile-recharge"
-          className="px-3 py-1.5 rounded-full bg-gradient-to-r from-[#f7a83b] to-amber-500 text-slate-950 text-[11px] font-black shadow-xs hover:brightness-105 shrink-0"
-        >
-          + New Recharge
-        </Link>
       </div>
 
       {orders.isPending && (
@@ -102,13 +104,13 @@ export function RechargeHistoryPage() {
       )}
 
       {orders.isSuccess && rows.length === 0 && (
-        <div className="p-6 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 text-center space-y-2">
+        <div className="p-6 rounded-[24px] bg-white dark:bg-[#0B0F1A] border border-slate-200 dark:border-[#1E2B45] text-center space-y-2">
           <p className="text-sm font-black text-slate-900 dark:text-white">
             No recharges yet
           </p>
-          <p className="text-xs text-slate-500">
-            Top up a prepaid mobile or a DTH subscription straight from your
-            USDT balance.
+          <p className="text-xs text-slate-500 dark:text-[#94A3B8]">
+            Top up a mobile or DTH, or pay a postpaid, electricity or FASTag
+            bill, from your USDT balance.
           </p>
           <Link
             to="/customer/utilities/mobile-recharge"
@@ -129,14 +131,20 @@ export function RechargeHistoryPage() {
           return (
             <div
               key={order.id}
-              className="p-3.5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 shadow-2xs space-y-1.5"
+              className="p-3.5 rounded-2xl bg-white dark:bg-[#0E1626] border border-slate-200 dark:border-[#1E2D45] shadow-sm space-y-1.5"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-black text-slate-900 dark:text-white">
                   <OperatorBrandMark
                     code={order.operatorCode}
                     name={order.operatorName}
-                    className="w-5 h-5 rounded-md"
+                    className={
+                      order.operatorCode === 'TTV' ||
+                      order.operatorCode === 'STV' ||
+                      order.operatorCode === 'DTV'
+                        ? 'h-5 w-10 rounded-sm'
+                        : 'w-5 h-5 rounded-md'
+                    }
                   />
                   {order.operatorName}
                 </span>

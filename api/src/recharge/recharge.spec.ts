@@ -19,6 +19,7 @@ import {
   RechargeSettlementService,
 } from './recharge-settlement.service';
 import { RechargeService } from './recharge.service';
+import type { BillOperator, BillService } from './plan.port';
 import type { ProviderRecharge, RechargeProvider } from './recharge.port';
 import { RechargeFault, RechargeRejection } from './recharge.port';
 
@@ -61,6 +62,21 @@ let userId: string;
 let accountId: string;
 let clock: number;
 
+const billCatalog: Pick<{ billOperators(service: BillService): Promise<BillOperator[]> }, 'billOperators'> = {
+  async billOperators(service) {
+    if (service === 'electricity') {
+      return [
+        { code: 'BESCOM', name: 'BESCOM', service },
+        { code: 'MSEDC', name: 'MSEDC Maharashtra', service },
+      ];
+    }
+    if (service === 'postpaid') {
+      return [{ code: 'PAT', name: 'Airtel Postpaid', service }];
+    }
+    return [{ code: 'ICF', name: 'ICICI Bank FASTag', service }];
+  },
+};
+
 beforeAll(() => {
   t = makeTestDb();
   accounts = new AccountService(t.db);
@@ -82,6 +98,7 @@ function build(p: RechargeProvider = provider) {
     posting,
     accounts,
     new AuditService(t.db),
+    billCatalog,
   );
   settlement = new RechargeSettlementService(t.db, p, posting, notifications);
 }
@@ -237,8 +254,8 @@ describe('what is refused before any money moves', () => {
   };
 
   it('refuses an operator this app does not sell', async () => {
-    // A real A1Topup electricity code. The vendor would take it.
-    await expect(buy({ operatorCode: 'BESCOM' })).rejects.toThrow(
+    // Neither a mobile/DTH code nor a row on the live biller list.
+    await expect(buy({ operatorCode: 'GASBOARD' })).rejects.toThrow(
       /not an operator this app supports/,
     );
     await unchanged();
@@ -629,6 +646,7 @@ describe('quoting an amount before the customer commits', () => {
       posting,
       accounts,
       new AuditService(t.db),
+      billCatalog,
     );
 
     await expect(withDeadFeed.quote(AMOUNT)).rejects.toBeInstanceOf(
@@ -822,6 +840,7 @@ describe('quoting does not move the rate deviation baseline', () => {
       posting,
       accounts,
       new AuditService(t.db),
+      billCatalog,
     );
 
     // A purchase sets the baseline to 100. Only a purchase may.
@@ -838,5 +857,100 @@ describe('quoting does not move the rate deviation baseline', () => {
     await expect(rates.quote('SELL')).rejects.toBeInstanceOf(
       ServiceUnavailableException,
     );
+  });
+});
+
+describe('electricity and FASTag payments', () => {
+  it('quotes paise only when the amount is a bill', async () => {
+    await expect(recharges.quote('99.50')).rejects.toThrow(
+      'A recharge is a whole number of rupees.',
+    );
+    const bill = await recharges.quote('99.50', 'ELECTRICITY');
+    expect(bill.amountInr).toBe('99.50');
+    const tag = await recharges.quote('150.25', 'FASTAG');
+    expect(tag.amountInr).toBe('150.25');
+  });
+
+  it('accepts a live biller code and refuses one that is not on the list', async () => {
+    const quoted = await recharges.quote('1247.60', 'ELECTRICITY');
+    const order = await buy({
+      operatorCode: 'BESCOM',
+      number: '1234567890',
+      amountInr: '1247.60',
+      shownUsdt: quoted.usdtAmount,
+      idempotencyKey: 'bill-ok',
+    });
+    expect(order.serviceType).toBe('ELECTRICITY');
+    expect(order.operatorName).toBe('BESCOM');
+    expect(order.amountInr).toBe('1247.60');
+
+    await expect(
+      buy({
+        operatorCode: 'NOPE',
+        number: '1234567890',
+        amountInr: '20',
+        shownUsdt: USDT_AMOUNT,
+        idempotencyKey: 'bill-bad',
+      }),
+    ).rejects.toThrow('is not an operator this app supports');
+  });
+
+  it('refuses MSEDC until the billing unit and cycle are filled', async () => {
+    const before = await bucket('AVAILABLE');
+    await expect(
+      buy({
+        operatorCode: 'MSEDC',
+        number: '1234567890',
+        amountInr: '200',
+        shownUsdt: USDT_AMOUNT,
+        idempotencyKey: 'msedc-missing',
+      }),
+    ).rejects.toThrow('needs Billing unit');
+    expect(await bucket('AVAILABLE')).toBe(before);
+
+    const quoted = await recharges.quote('200', 'ELECTRICITY');
+    const order = await buy({
+      operatorCode: 'MSEDC',
+      number: '1234567890',
+      amountInr: '200',
+      shownUsdt: quoted.usdtAmount,
+      value1: '4412',
+      value2: '07',
+      idempotencyKey: 'msedc-ok',
+    });
+    expect(order.operatorCode).toBe('MSEDC');
+
+    const [row] = await t.db
+      .select()
+      .from(schema.rechargeOrder)
+      .where(eq(schema.rechargeOrder.id, order.id));
+    expect(row.value1).toBe('4412');
+    expect(row.value2).toBe('07');
+  });
+
+  it('accepts a FASTag issuer and a vehicle number', async () => {
+    const quoted = await recharges.quote('200.50', 'FASTAG');
+    const order = await buy({
+      operatorCode: 'ICF',
+      number: 'KA01AB1234',
+      amountInr: '200.50',
+      shownUsdt: quoted.usdtAmount,
+      idempotencyKey: 'fastag-ok',
+    });
+    expect(order.serviceType).toBe('FASTAG');
+    expect(order.number).toBe('KA01AB1234');
+  });
+
+  it('accepts a postpaid operator and a bill amount in paise', async () => {
+    const quoted = await recharges.quote('470.46', 'POSTPAID');
+    const order = await buy({
+      operatorCode: 'PAT',
+      number: '9876543210',
+      amountInr: '470.46',
+      shownUsdt: quoted.usdtAmount,
+      idempotencyKey: 'postpaid-ok',
+    });
+    expect(order.serviceType).toBe('POSTPAID');
+    expect(order.amountInr).toBe('470.46');
   });
 });

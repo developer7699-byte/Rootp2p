@@ -17,6 +17,9 @@ vi.mock('@/features/recharge/recharge-adapter', async () => {
     detectOperator: vi.fn(),
     buyRecharge: vi.fn(),
     fetchRecharge: vi.fn(),
+    fetchPlanCircles: vi.fn(async () => []),
+    fetchRoffers: vi.fn(async () => []),
+    fetchDthPlans: vi.fn(async () => ({ operatorName: 'AIRTEL DTH', packs: [] })),
   }
 })
 
@@ -28,7 +31,6 @@ import {
   detectOperator,
   buyRecharge,
   fetchRecharge,
-  type ServiceType,
 } from '@/features/recharge/recharge-adapter'
 
 const mockFetchOperators = vi.mocked(fetchOperators)
@@ -121,7 +123,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-function mount(service: ServiceType = 'MOBILE') {
+function mount(service: 'MOBILE' | 'DTH' = 'MOBILE') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={qc}>
@@ -176,7 +178,10 @@ async function payFor(number: string) {
   // Mobile has no amount box any more: the plan is the amount.
   await user.click(await screen.findByRole('button', { name: /^\u20b9299/ }))
   await waitFor(() => expect(mockFetchQuote).toHaveBeenCalled())
-  await user.click(await screen.findByRole('button', { name: /^Pay$/i }))
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: /^Pay$/i })).toBeEnabled(),
+  )
+  await user.click(screen.getByRole('button', { name: /^Pay$/i }))
 }
 
 it('builds the operator picker from the server, not a hardcoded list', async () => {

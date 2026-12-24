@@ -93,6 +93,15 @@ export const rechargeOrder = pgTable(
     number: text('number').notNull(),
 
     /**
+     * Extra biller fields the vendor asks for on a few boards — MSEDC's
+     * billing unit, Reliance Energy's cycle number. Null for every other
+     * payment. Frozen here because settlement places the vendor call later
+     * and has nowhere else to read them from.
+     */
+    value1: text('value1'),
+    value2: text('value2'),
+
+    /**
      * What the customer asked to pay the biller, and exactly what they are
      * charged. There is no markup anywhere: the operator or board sets the
      * amount and the vendor pays us a commission out of it.

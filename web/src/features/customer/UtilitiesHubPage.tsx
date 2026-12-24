@@ -4,28 +4,37 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowRight,
   Car,
-  Flame,
   Receipt,
   Search,
   ShieldCheck,
+  Phone,
   Smartphone,
   Tv,
   X,
   Zap,
 } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
-import { DemoBadge } from '@/components/ui/DemoBadge'
 import { cn } from '@/lib/utils'
 import { useLanguage } from '@/lib/language'
 import { dp2, fetchOverview, grp2 } from './wallet-adapter'
-import { BillPaymentModal } from './components/BillPaymentModal'
+import { OperatorBrandMark, operatorMarkIsWide } from '@/features/recharge/OperatorBrandMark'
+
+const QUICK_OP_CODE: Record<string, string> = {
+  Jio: 'RC',
+  Airtel: 'A',
+  Vi: 'V',
+  BSNL: 'BT',
+  'Tata Play': 'TTV',
+  Dish: 'DTV',
+  Sun: 'STV',
+}
 
 type UtilityServiceId =
   | 'recharge'
   | 'dth'
   | 'electricity'
-  | 'gas'
   | 'fastag'
+  | 'postpaid'
 
 type ServiceGroup = 'Live Recharges' | 'Home Bills' | 'Travel & Finance'
 
@@ -70,32 +79,38 @@ const UTILITY_SERVICES: UtilityServiceCard[] = [
   {
     id: 'electricity',
     label: 'Electricity Bill',
-    operators: 'BESCOM, Adani, Tata Power',
+    operators: 'Boards from the live list',
     group: 'Home Bills',
     tint: '#f59e0b',
     iconBg: 'bg-amber-500/15 dark:bg-amber-500/20',
     iconColor: 'text-amber-600 dark:text-amber-300',
     icon: Zap,
+    liveRoute: '/customer/utilities/electricity',
+    tag: 'Bill fetch',
   },
   {
-    id: 'gas',
-    label: 'Piped Gas (PNG)',
-    operators: 'MGL, IGL, Gujarat Gas',
+    id: 'postpaid',
+    label: 'Mobile Postpaid',
+    operators: 'Operators from the live list',
     group: 'Home Bills',
-    tint: '#f43f5e',
-    iconBg: 'bg-rose-500/15 dark:bg-rose-500/20',
-    iconColor: 'text-rose-600 dark:text-rose-300',
-    icon: Flame,
+    tint: '#0ea5e9',
+    iconBg: 'bg-sky-500/15 dark:bg-sky-500/20',
+    iconColor: 'text-sky-600 dark:text-sky-300',
+    icon: Phone,
+    liveRoute: '/customer/utilities/postpaid',
+    tag: 'Bill fetch',
   },
   {
     id: 'fastag',
-    label: 'FASTag Toll',
-    operators: 'ICICI, SBI, HDFC, Paytm',
+    label: 'FASTag',
+    operators: 'Issuers from the live list',
     group: 'Travel & Finance',
     tint: '#14b8a6',
     iconBg: 'bg-teal-500/15 dark:bg-teal-500/20',
     iconColor: 'text-teal-600 dark:text-teal-300',
     icon: Car,
+    liveRoute: '/customer/utilities/fastag',
+    tag: 'Bill fetch',
   },
 ]
 
@@ -109,24 +124,16 @@ const CATEGORIES: Array<'ALL' | ServiceGroup> = [
 export function UtilitiesHub() {
   const { t } = useLanguage()
   const navigate = useNavigate()
-  const [searchParams, setSearchParams] = useSearchParams()
+  const [searchParams] = useSearchParams()
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<'ALL' | ServiceGroup>('ALL')
-  const [selectedCat, setSelectedCat] = useState<UtilityServiceId>('electricity')
-  const [isModalOpen, setIsModalOpen] = useState(false)
 
-  // Deep-link support: /customer/utilities?service=electricity opens the preview directly
+  // Deep-link support: /customer/utilities?service=electricity opens that screen.
   useEffect(() => {
     const param = searchParams.get('service') as UtilityServiceId | null
     if (!param) return
     const match = UTILITY_SERVICES.find((s) => s.id === param)
-    if (!match) return
-    if (match.liveRoute) {
-      navigate(match.liveRoute, { replace: true })
-      return
-    }
-    setSelectedCat(match.id)
-    setIsModalOpen(true)
+    if (match?.liveRoute) navigate(match.liveRoute, { replace: true })
   }, [searchParams, navigate])
 
   const overviewQuery = useQuery({
@@ -142,7 +149,7 @@ export function UtilitiesHub() {
     : null
 
   const liveServices = useMemo(
-    () => UTILITY_SERVICES.filter((s) => !!s.liveRoute),
+    () => UTILITY_SERVICES.filter((s) => s.id === 'recharge' || s.id === 'dth'),
     [],
   )
 
@@ -160,21 +167,7 @@ export function UtilitiesHub() {
   }, [searchQuery, selectedCategory])
 
   const openService = (service: UtilityServiceCard) => {
-    if (service.liveRoute) {
-      navigate(service.liveRoute)
-      return
-    }
-    setSelectedCat(service.id)
-    setIsModalOpen(true)
-  }
-
-  const closeModal = () => {
-    setIsModalOpen(false)
-    if (searchParams.has('service')) {
-      const next = new URLSearchParams(searchParams)
-      next.delete('service')
-      setSearchParams(next, { replace: true })
-    }
+    if (service.liveRoute) navigate(service.liveRoute)
   }
 
   return (
@@ -220,7 +213,7 @@ export function UtilitiesHub() {
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] font-semibold text-slate-200">
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                Mobile &amp; DTH Live
+                Mobile, DTH &amp; bill payments
               </span>
               {availableUsdt && (
                 <span className="px-2 py-0.5 rounded-lg bg-[#FFD23F]/15 text-[#FFD23F] border border-[#FFD23F]/30 tabular-nums font-bold">
@@ -303,8 +296,17 @@ export function UtilitiesHub() {
                       <Link
                         key={op}
                         to={`${srv.liveRoute}?op=${encodeURIComponent(op)}`}
-                        className="px-1.5 py-0.5 rounded-md bg-slate-100/90 dark:bg-[#1A243C] hover:bg-indigo-500 hover:text-white dark:hover:bg-indigo-500 text-[9.5px] font-bold text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-white/5 transition-colors"
+                        className="inline-flex items-center gap-1 pl-0.5 pr-1.5 py-0.5 rounded-md bg-slate-100/90 dark:bg-[#1A243C] hover:bg-indigo-500 dark:hover:bg-indigo-500 text-[9.5px] font-bold text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-white/5 transition-colors"
                       >
+                        <OperatorBrandMark
+                          code={QUICK_OP_CODE[op] ?? op}
+                          name={op}
+                          className={
+                            operatorMarkIsWide(QUICK_OP_CODE[op] ?? op)
+                              ? 'h-4 w-8 rounded-sm'
+                              : 'w-4 h-4 rounded-md'
+                          }
+                        />
                         {op}
                       </Link>
                     ))}
@@ -328,38 +330,6 @@ export function UtilitiesHub() {
             })}
           </div>
 
-          {/* One-Tap Popular Mobile Plans */}
-          <div className="rounded-[22px] border border-slate-200/80 dark:border-[#1E2D45] bg-white dark:bg-[#0E1626] p-3.5 space-y-2.5 shadow-sm">
-            <div className="flex items-center justify-between text-[11.5px]">
-              <span className="font-black text-slate-900 dark:text-white tracking-tight">
-                Popular Prepaid Packs
-              </span>
-              <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-300">
-                1-tap live USDT quote
-              </span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {[
-                { amt: '199', desc: '1.5GB/day · 28d' },
-                { amt: '299', desc: '2GB/day + 5G · 28d' },
-                { amt: '719', desc: '1.5GB/day · 84d' },
-                { amt: '999', desc: 'Unlim 5G · 84d' },
-              ].map((pack) => (
-                <Link
-                  key={pack.amt}
-                  to={`/customer/utilities/mobile-recharge?amount=${pack.amt}`}
-                  className="p-2.5 rounded-xl border border-slate-200/80 dark:border-[#1E2D45] bg-slate-50/80 dark:bg-[#0B0F1A] hover:border-indigo-500/70 hover:bg-indigo-50/70 dark:hover:bg-indigo-500/10 transition-all text-left block group"
-                >
-                  <span className="text-xs font-black tabular-nums text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-300 block">
-                    ₹{pack.amt}
-                  </span>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400 block truncate mt-0.5">
-                    {pack.desc}
-                  </span>
-                </Link>
-              ))}
-            </div>
-          </div>
         </div>
       )}
 
@@ -370,7 +340,7 @@ export function UtilitiesHub() {
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search Mobile Recharge, DTH, Electricity, FASTag, Gas..."
+          placeholder="Search Mobile, DTH, Postpaid, Electricity, FASTag..."
           className="w-full pl-10 pr-9 py-2.5 rounded-2xl bg-white dark:bg-[#0E1626] border border-slate-200/90 dark:border-[#1E2D45] text-xs font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/60 shadow-xs transition-all"
         />
         {searchQuery && (
@@ -386,14 +356,14 @@ export function UtilitiesHub() {
       </div>
 
       {/* Category Filter Chips */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         {CATEGORIES.map((cat) => (
           <button
             key={cat}
             type="button"
             onClick={() => setSelectedCategory(cat)}
             className={cn(
-              'px-3.5 py-1.5 rounded-full text-xs font-extrabold whitespace-nowrap shrink-0 transition-all cursor-pointer border',
+              'px-3.5 py-1.5 rounded-full text-xs font-extrabold transition-all cursor-pointer border',
               selectedCategory === cat
                 ? 'bg-gradient-to-r from-[#6366F1] to-[#4F46E5] text-white border-indigo-400/50 shadow-md shadow-indigo-500/25'
                 : 'bg-white dark:bg-[#0E1626] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-[#1E2D45] hover:border-indigo-500/50 hover:text-indigo-600 dark:hover:text-white',
@@ -412,7 +382,7 @@ export function UtilitiesHub() {
           </span>
           <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            {liveServices.length} Live
+            {UTILITY_SERVICES.length} Live
           </span>
         </div>
 
@@ -444,7 +414,6 @@ export function UtilitiesHub() {
           <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
             {filteredServices.map((srv) => {
               const Icon = srv.icon
-              const isLive = !!srv.liveRoute
               return (
                 <button
                   key={srv.id}
@@ -452,9 +421,7 @@ export function UtilitiesHub() {
                   onClick={() => openService(srv)}
                   className={cn(
                     'relative rounded-[22px] border bg-white dark:bg-[#0E1626] shadow-sm hover:shadow-xl cursor-pointer hover:-translate-y-0.5 active:scale-[0.98] text-left transition-all duration-200 overflow-hidden flex flex-col justify-between group',
-                    isLive
-                      ? 'border-indigo-500/35 dark:border-indigo-500/40 hover:border-indigo-400 hover:shadow-indigo-500/20'
-                      : 'border-slate-200/90 dark:border-[#1E2D45] hover:border-[#FFD23F]/60 hover:shadow-amber-500/10',
+                    'border-indigo-500/35 dark:border-indigo-500/40 hover:border-indigo-400 hover:shadow-indigo-500/20',
                   )}
                 >
                   {/* Top tinted header band with subtle ambient glow */}
@@ -479,14 +446,10 @@ export function UtilitiesHub() {
                     </div>
 
                     <div className="relative z-10 shrink-0">
-                      {isLive ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                          Live
-                        </span>
-                      ) : (
-                        <DemoBadge />
-                      )}
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                        Live
+                      </span>
                     </div>
                   </div>
 
@@ -503,17 +466,10 @@ export function UtilitiesHub() {
 
                     <div className="pt-2 border-t border-slate-100 dark:border-[#1E2D45]/90 flex items-center justify-between gap-1.5">
                       <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-400 truncate">
-                        {isLive ? 'Instant USDT' : 'BBPS Preview'}
+                        Instant USDT
                       </span>
-                      <span
-                        className={cn(
-                          'inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-[10px] font-black transition-all shrink-0',
-                          isLive
-                            ? 'bg-gradient-to-r from-[#6366F1] to-[#4F46E5] text-white shadow-sm shadow-indigo-500/25 group-hover:brightness-110'
-                            : 'bg-[#FFD23F]/15 text-[#b45309] dark:text-[#FFD23F] border border-[#FFD23F]/25 group-hover:bg-gradient-to-r group-hover:from-[#FFD23F] group-hover:to-[#FF9500] group-hover:text-slate-950 group-hover:border-transparent',
-                        )}
-                      >
-                        {isLive ? 'Pay' : 'Preview'}
+                      <span className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-[10px] font-black transition-all shrink-0 bg-gradient-to-r from-[#6366F1] to-[#4F46E5] text-white shadow-sm shadow-indigo-500/25 group-hover:brightness-110">
+                        Pay
                         <ArrowRight className="w-2.5 h-2.5" />
                       </span>
                     </div>
@@ -524,13 +480,6 @@ export function UtilitiesHub() {
           </div>
         )}
       </div>
-
-      {/* Out-of-v1 Bill Preview Modal (for Electricity, Gas and FASTag) */}
-      <BillPaymentModal
-        isOpen={isModalOpen}
-        onClose={closeModal}
-        initialCategory={selectedCat}
-      />
     </div>
   )
 }

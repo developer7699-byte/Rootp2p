@@ -19,13 +19,21 @@ import { Decimal, inr, inrString, usdt, usdtString } from '../money/money';
 import { usdtForInr } from '../store/catalogue.service';
 import { RateService } from '../rates/rate.service';
 import {
+  allowsPaise,
+  billExtraFields,
   findOperator,
   isKnownCircle,
   MIN_RECHARGE_INR,
   numberRule,
   usesCircle,
   type RechargeOperator,
+  type ServiceType,
 } from './operators';
+import {
+  PLAN_PROVIDER,
+  type BillOperator,
+  type PlanProvider,
+} from './plan.port';
 
 type Db = NodePgDatabase<typeof schema>;
 
@@ -115,6 +123,8 @@ export interface BuyRechargeInput {
   /** What the screen told the customer they would pay. */
   shownUsdt: string;
   idempotencyKey: string;
+  value1?: string;
+  value2?: string;
   now?: number;
 }
 
@@ -149,6 +159,8 @@ export class RechargeService {
     private readonly posting: PostingService,
     private readonly accounts: AccountService,
     private readonly audit: AuditService,
+    @Inject(PLAN_PROVIDER)
+    private readonly plans: Pick<PlanProvider, 'billOperators'>,
   ) {}
 
   /**
@@ -165,8 +177,8 @@ export class RechargeService {
    * is what handles a rate that ticked, so a quote is a calculation, not a
    * reservation.
    */
-  async quote(amountInr: string): Promise<RechargeQuote> {
-    const amount = this.resolveAmount(amountInr);
+  async quote(amountInr: string, service?: string): Promise<RechargeQuote> {
+    const amount = this.resolveAmount(amountInr, quoteService(service));
     const rate = await this.displayRate();
 
     return {
@@ -199,10 +211,11 @@ export class RechargeService {
       );
     }
 
-    const operator = this.resolveOperator(input.operatorCode);
+    const operator = await this.resolveOperator(input.operatorCode);
     const circleCode = this.resolveCircle(input.circleCode, operator);
     const number = this.resolveNumber(input.number, operator);
-    const amountInr = this.resolveAmount(input.amountInr);
+    const extras = this.resolveExtras(operator, input.value1, input.value2);
+    const amountInr = this.resolveAmount(input.amountInr, operator.service);
 
     const rate = await this.referenceRate();
     const usdtAmount = usdtForInr(amountInr, rate);
@@ -246,6 +259,8 @@ export class RechargeService {
             operatorName: operator.name,
             circleCode,
             number,
+            value1: extras.value1,
+            value2: extras.value2,
             amountInr: inrString(amountInr),
             // Unknown until the vendor answers. There is no catalogue to read
             // it from and no markup to derive it from.
@@ -346,14 +361,78 @@ export class RechargeService {
    * anyone can post, so this is checked here rather than trusted from
    * whatever list the caller rendered.
    */
-  private resolveOperator(code: string): RechargeOperator {
+  private async resolveOperator(code: string): Promise<RechargeOperator> {
     const operator = findOperator(code ?? '');
-    if (!operator) {
+    if (operator) return operator;
+
+    // Electricity and FASTag codes come from the vendor's live list, never
+    // from a table typed in here. A code that is not on that list is refused
+    // before any money moves, because a wrong code pays the wrong board.
+    const wanted = (code ?? '').trim().toUpperCase();
+    if (!wanted) {
       throw new BadRequestException(
-        `"${code}" is not an operator this app supports. Read GET /v1/recharge/operators for the current list.`,
+        'Pick an operator from GET /v1/recharge/operators or a biller from GET /v1/recharge/billers.',
       );
     }
-    return operator;
+    let billers: BillOperator[];
+    try {
+      const [electricity, fastag, postpaid] = await Promise.all([
+        this.plans.billOperators('electricity'),
+        this.plans.billOperators('fastag'),
+        this.plans.billOperators('postpaid'),
+      ]);
+      billers = [...electricity, ...fastag, ...postpaid];
+    } catch {
+      throw new ServiceUnavailableException(
+        'The biller list is unavailable right now. Nothing has been charged.',
+      );
+    }
+    const biller = billers.find((row) => row.code.toUpperCase() === wanted);
+    if (!biller) {
+      throw new BadRequestException(
+        `"${code}" is not an operator this app supports. Read GET /v1/recharge/operators or GET /v1/recharge/billers.`,
+      );
+    }
+    return {
+      code: biller.code,
+      name: biller.name,
+      service:
+        biller.service === 'fastag'
+          ? 'FASTAG'
+          : biller.service === 'postpaid'
+            ? 'POSTPAID'
+            : 'ELECTRICITY',
+      numberLabel:
+        biller.service === 'fastag'
+          ? 'Vehicle number'
+          : biller.service === 'postpaid'
+            ? 'Postpaid number'
+            : 'Consumer number',
+    };
+  }
+
+  private resolveExtras(
+    operator: RechargeOperator,
+    value1: string | undefined,
+    value2: string | undefined,
+  ): { value1: string | null; value2: string | null } {
+    const needed = billExtraFields(operator.code, operator.name);
+    const first = value1?.trim() || null;
+    const second = value2?.trim() || null;
+    if (needed.value1 && !first) {
+      throw new BadRequestException(
+        `${operator.name} needs ${needed.value1} before this bill can be paid.`,
+      );
+    }
+    if (needed.value2 && !second) {
+      throw new BadRequestException(
+        `${operator.name} needs ${needed.value2} before this bill can be paid.`,
+      );
+    }
+    return {
+      value1: needed.value1 ? first : null,
+      value2: needed.value2 ? second : null,
+    };
   }
 
   /**
@@ -402,7 +481,10 @@ export class RechargeService {
     return number;
   }
 
-  private resolveAmount(value: string): Decimal {
+  private resolveAmount(
+    value: string,
+    service: ServiceType = 'MOBILE',
+  ): Decimal {
     let amount: Decimal;
     try {
       amount = inr(value);
@@ -414,11 +496,10 @@ export class RechargeService {
         `"${value}" is not a rupee amount. Rupees carry at most 2 decimal places.`,
       );
     }
-    if (!amount.isInteger()) {
-      // True of both services in scope: no operator sells a mobile recharge
-      // or a DTH pack in paise, so a decimal here is a typo and catching it
-      // costs the customer nothing. **Revisit when a bill tile arrives** — an
-      // electricity bill is whatever the board billed, ₹1,247.60 and all.
+    if (!amount.isInteger() && !allowsPaise(service)) {
+      // No operator sells a mobile recharge or a DTH pack in paise, so a
+      // decimal here is a typo. An electricity bill is whatever the board
+      // billed, paise included.
       throw new BadRequestException('A recharge is a whole number of rupees.');
     }
     if (amount.lt(inr(MIN_RECHARGE_INR))) {
@@ -517,6 +598,19 @@ export class RechargeService {
     }
     return publicRechargeOrder(row);
   }
+}
+
+function quoteService(service: string | undefined): ServiceType {
+  const kind = service?.trim().toUpperCase();
+  if (
+    kind === 'ELECTRICITY' ||
+    kind === 'FASTAG' ||
+    kind === 'POSTPAID' ||
+    kind === 'DTH'
+  ) {
+    return kind;
+  }
+  return 'MOBILE';
 }
 
 class ReplayedJournal extends Error {}

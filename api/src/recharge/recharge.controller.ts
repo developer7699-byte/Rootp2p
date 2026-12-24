@@ -20,6 +20,7 @@ import { ok, pageOffset, pageSize } from '../common/http';
 import { IdempotencyKey } from '../common/idempotency.decorator';
 import { V1AuthGuard } from '../v1/v1-auth.guard';
 import {
+  billExtraFields,
   CIRCLES,
   MIN_RECHARGE_INR,
   OPERATORS,
@@ -30,6 +31,7 @@ import {
   PLAN_PROVIDER,
   PlanLookupNotFound,
   PlanLookupUnavailable,
+  type BillService,
   type DetectedDthOperator,
   type DetectedMobileOperator,
   type PlanProvider,
@@ -124,8 +126,11 @@ export class RechargeController {
    * check cannot drift apart.
    */
   @Get('v1/recharge/quote')
-  async quote(@Query('amountInr') amountInr: string) {
-    return ok(await this.recharges.quote(amountInr));
+  async quote(
+    @Query('amountInr') amountInr: string,
+    @Query('service') service?: string,
+  ) {
+    return ok(await this.recharges.quote(amountInr, service));
   }
 
   @Post('v1/recharge/orders')
@@ -144,6 +149,8 @@ export class RechargeController {
         number: dto.number,
         amountInr: dto.amountInr,
         shownUsdt: dto.shownUsdt,
+        value1: dto.value1,
+        value2: dto.value2,
         idempotencyKey,
       }),
     );
@@ -175,7 +182,10 @@ export class RechargeController {
   @Get('v1/recharge/orders/:id')
   @UseGuards(MoneyGateGuard)
   @RequiresMoneyGate()
-  async order(@CurrentUser() user: AuthUser, @Param('id', DisplayIdPipe) id: string) {
+  async order(
+    @CurrentUser() user: AuthUser,
+    @Param('id', DisplayIdPipe) id: string,
+  ) {
     const row = await this.recharges.one(user.sub, id);
     if (!row) throw new NotFoundException('That recharge does not exist.');
     return ok(row);
@@ -315,6 +325,140 @@ export class RechargeController {
   }
 
   /**
+   * Plan-host circles, so a customer can correct a detection before plans
+   * are fetched. Codes stay strings: `02` is not `2`.
+   */
+  @Get('v1/recharge/circles')
+  async circles() {
+    return ok({
+      circles: await this.lookup(
+        () => this.plansProvider.circles(),
+        'The circle list is unavailable right now.',
+      ),
+    });
+  }
+
+  /**
+   * Subscriber-specific offers. Asked only when the customer taps, because
+   * each check counts against the daily plan quota.
+   */
+  @Get('v1/recharge/roffers')
+  @Throttle(VENDOR_LOOKUP_LIMIT)
+  async roffers(
+    @Query('operatorCode') operatorCode?: string,
+    @Query('number') number?: string,
+  ) {
+    const operator = findOperator((operatorCode ?? '').trim());
+    if (!operator || operator.service !== 'MOBILE') {
+      throw new BadRequestException(
+        'Offers are available for mobile operators only.',
+      );
+    }
+    const mobile = (number ?? '').trim();
+    if (!numberRule('MOBILE').pattern.test(mobile)) {
+      throw new BadRequestException(numberRule('MOBILE').hint);
+    }
+    return ok({
+      offers: await this.lookup(
+        () => this.plansProvider.roffers(operator.code, mobile),
+        'Offers could not be checked right now.',
+      ),
+    });
+  }
+
+  /**
+   * DTH pack summary. The vendor returns languages and pack counts, not
+   * rupee prices, so this is information beside the amount box.
+   */
+  @Get('v1/recharge/dth-plans')
+  @Throttle(VENDOR_LOOKUP_LIMIT)
+  async dthPlans(@Query('operatorCode') operatorCode?: string) {
+    const operator = findOperator((operatorCode ?? '').trim());
+    if (!operator || operator.service !== 'DTH') {
+      throw new BadRequestException(
+        'DTH packs are available for DTH operators only.',
+      );
+    }
+    return ok(
+      await this.lookup(
+        () => this.plansProvider.dthPlans(operator.code),
+        'DTH packs could not be loaded right now.',
+      ),
+    );
+  }
+
+  /**
+   * Electricity boards and FASTag issuers, from the vendor's own list.
+   * Free on their side, and the only catalogue that can check a biller code.
+   */
+  @Get('v1/recharge/billers')
+  async billers(@Query('service') service?: string) {
+    const kind = billService(service);
+    const billers = await this.lookup(
+      () => this.plansProvider.billOperators(kind),
+      'The biller list is unavailable right now.',
+    );
+    return ok({
+      billers: billers.map((row) => {
+        const extras = billExtraFields(row.code, row.name);
+        return {
+          ...row,
+          value1Label: extras.value1,
+          value2Label: extras.value2,
+        };
+      }),
+    });
+  }
+
+  /**
+   * What a board says is due. The amount is the vendor's string, printed
+   * back untouched. This call is billed by the vendor, so the screen asks
+   * only when the customer taps Fetch.
+   */
+  @Get('v1/recharge/bill')
+  @Throttle(VENDOR_LOOKUP_LIMIT)
+  async bill(
+    @Query('service') service?: string,
+    @Query('operatorCode') operatorCode?: string,
+    @Query('consumerNumber') consumerNumber?: string,
+    @Query('optional1') optional1?: string,
+    @Query('optional2') optional2?: string,
+    @Query('optional3') optional3?: string,
+  ) {
+    const kind = billService(service);
+    const code = (operatorCode ?? '').trim();
+    const consumer = (consumerNumber ?? '').replace(/[\s-]/g, '');
+    if (!/^[A-Za-z0-9_-]{2,24}$/.test(code)) {
+      throw new BadRequestException('Pick a biller from the list.');
+    }
+    if (consumer.length < 4 || consumer.length > 30) {
+      throw new BadRequestException(
+        kind === 'fastag'
+          ? 'Enter the vehicle number linked to this FASTag.'
+          : kind === 'postpaid'
+            ? 'Enter the postpaid mobile or landline number.'
+            : 'Enter the consumer number printed on the bill.',
+      );
+    }
+
+    return ok(
+      await this.lookup(
+        () =>
+          this.plansProvider.fetchBill(
+            kind,
+            code,
+            consumer,
+            optional1,
+            optional2,
+            optional3,
+          ),
+        'The bill could not be fetched right now.',
+        'We could not find that bill. Check the number and the biller.',
+      ),
+    );
+  }
+
+  /**
    * The plan host's two failures, as HTTP.
    *
    * A lookup that cannot happen is a 503 and never an error the customer is
@@ -323,19 +467,22 @@ export class RechargeController {
    * the vendor does not recognise is a 404, because that one *is* the
    * customer's to fix.
    */
-  private async lookup<T>(call: () => Promise<T>): Promise<T> {
+  private async lookup<T>(
+    call: () => Promise<T>,
+    unavailable = 'Operator lookup is unavailable right now. Pick the operator yourself and carry on.',
+    missing = 'We could not identify that number. Pick the operator yourself and carry on.',
+  ): Promise<T> {
     try {
       return await call();
     } catch (err) {
       if (err instanceof PlanLookupNotFound) {
-        throw new NotFoundException(
-          'We could not identify that number. Pick the operator yourself and carry on.',
-        );
+        throw new NotFoundException(missing);
       }
       if (err instanceof PlanLookupUnavailable) {
-        throw new ServiceUnavailableException(
-          'Operator lookup is unavailable right now. Pick the operator yourself and carry on.',
-        );
+        if (err.reason === 'INVALID_OPERATOR') {
+          throw new BadRequestException('Pick a biller from the list.');
+        }
+        throw new ServiceUnavailableException(unavailable);
       }
       throw err;
     }
@@ -346,6 +493,16 @@ export class RechargeController {
  * A reason code for the admin panel, never a message — a vendor message may
  * carry our own credentials back at us, and this one is rendered on a screen.
  */
+function billService(value: string | undefined): BillService {
+  const kind = value?.trim().toLowerCase();
+  if (kind === 'electricity' || kind === 'fastag' || kind === 'postpaid') {
+    return kind;
+  }
+  throw new BadRequestException(
+    'service must be electricity, fastag or postpaid.',
+  );
+}
+
 function reasonOf(err: unknown): string {
   const reason = (err as { reason?: unknown })?.reason;
   return typeof reason === 'string' && reason !== '' ? reason : 'UNAVAILABLE';

@@ -161,6 +161,8 @@ export class RechargeSettlementService {
               circleCode: claim.row.circleCode,
               number: claim.row.number,
               amountInr: claim.row.amountInr,
+              value1: claim.row.value1,
+              value2: claim.row.value2,
               // Our row id is their `orderid`. It exists exactly once, which
               // is what makes their duplicate-orderid refusal a second
               // idempotency guard underneath our own.
@@ -445,8 +447,18 @@ export class RechargeSettlementService {
       {
         userId: row.userId,
         type: 'RECHARGE',
-        title: 'Recharge successful',
-        body: `₹${row.amountInr} has been recharged on ${row.number} (${row.operatorName}).`,
+        title:
+          row.serviceType === 'ELECTRICITY' ||
+          row.serviceType === 'FASTAG' ||
+          row.serviceType === 'POSTPAID'
+            ? 'Bill payment successful'
+            : 'Recharge successful',
+        body:
+          row.serviceType === 'ELECTRICITY' ||
+          row.serviceType === 'FASTAG' ||
+          row.serviceType === 'POSTPAID'
+            ? `₹${row.amountInr} has been paid to ${row.operatorName} for ${row.number}.`
+            : `₹${row.amountInr} has been recharged on ${row.number} (${row.operatorName}).`,
         email: true,
       },
       tx,
@@ -498,8 +510,18 @@ export class RechargeSettlementService {
       {
         userId: row.userId,
         type: 'RECHARGE',
-        title: 'Recharge failed',
-        body: `The ₹${row.amountInr} recharge on ${row.number} could not be completed. ${usdtString(total)} USDT has been returned to your available balance.`,
+        title:
+          row.serviceType === 'ELECTRICITY' ||
+          row.serviceType === 'FASTAG' ||
+          row.serviceType === 'POSTPAID'
+            ? 'Bill payment failed'
+            : 'Recharge failed',
+        body:
+          row.serviceType === 'ELECTRICITY' ||
+          row.serviceType === 'FASTAG' ||
+          row.serviceType === 'POSTPAID'
+            ? `The ₹${row.amountInr} payment to ${row.operatorName} for ${row.number} could not be completed. ${usdtString(total)} USDT has been returned to your available balance.`
+            : `The ₹${row.amountInr} recharge on ${row.number} could not be completed. ${usdtString(total)} USDT has been returned to your available balance.`,
         email: true,
       },
       tx,

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { parsePlanFacts, planFact } from './plan-facts'
+import {
+  formatPlanValidity,
+  parsePlanFacts,
+  planCardSummary,
+  planFact,
+  splitPlanBenefits,
+} from './plan-facts'
 
 describe('parsePlanFacts', () => {
   it('splits the vendor blob into the facts a card can column', () => {
@@ -50,5 +56,43 @@ describe('planFact', () => {
 
   it('answers null rather than guessing when the fact is absent', () => {
     expect(planFact(facts, 'calls')).toBeNull()
+  })
+})
+
+describe('planCardSummary', () => {
+  it('keeps a long vendor paragraph off the card', () => {
+    expect(
+      planCardSummary(
+        'Benefits: 1) Unlimited 5G data with active base plan validity, 2) 30GB 4G/5G data thereafter unlimited at 64Kbps. 3) 15 Premium OTTs',
+      ),
+    ).toBe('Unlimited 5G · 30GB')
+  })
+
+  it('uses the parsed data allowance when the vendor labelled it', () => {
+    expect(planCardSummary('DATA : 1.5 GB/day | CALLS : Unlimited')).toBe('1.5 GB/day')
+  })
+
+  it('keeps a short first benefit when the vendor gave no data figure', () => {
+    expect(
+      planCardSummary(
+        'Benefits: 1) Data: Unlimited 4G and 5G Data between 12AM - 5 AM only 2) Validity: 28 Days',
+      ),
+    ).toBe('Data: Unlimited 4G and 5G Data between 12AM…')
+  })
+})
+
+describe('splitPlanBenefits', () => {
+  it('breaks a numbered vendor paragraph into separate lines', () => {
+    expect(
+      splitPlanBenefits('Benefits: 1) Data: Unlimited 4G 2) Validity: 28 Days').map((f) => f.value),
+    ).toEqual(['Data: Unlimited 4G', 'Validity: 28 Days'])
+  })
+})
+
+describe('formatPlanValidity', () => {
+  it('puts the missing space back without changing the figure', () => {
+    expect(formatPlanValidity('22Days')).toBe('22 days')
+    expect(formatPlanValidity('28 days')).toBe('28 days')
+    expect(formatPlanValidity('CalendarMonth')).toBe('Calendar month')
   })
 })

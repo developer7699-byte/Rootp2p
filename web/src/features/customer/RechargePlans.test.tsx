@@ -28,22 +28,30 @@ vi.mock('@/features/recharge/recharge-adapter', async () => {
     fetchRecharge: vi.fn(),
     detectOperator: vi.fn(),
     fetchPlans: vi.fn(),
+    fetchPlanCircles: vi.fn(async () => []),
+    fetchRoffers: vi.fn(async () => []),
+    fetchDthPlans: vi.fn(async () => ({ operatorName: 'AIRTEL DTH', packs: [] })),
   }
 })
 
 import { RechargePage } from './RechargePage'
 import {
   detectOperator,
+  fetchDthPlans,
   fetchOperators,
+  fetchPlanCircles,
   fetchPlans,
   fetchQuote,
-  type ServiceType,
+  fetchRoffers,
 } from '@/features/recharge/recharge-adapter'
 
 const mockFetchOperators = vi.mocked(fetchOperators)
 const mockFetchQuote = vi.mocked(fetchQuote)
 const mockDetect = vi.mocked(detectOperator)
 const mockPlans = vi.mocked(fetchPlans)
+const mockCircles = vi.mocked(fetchPlanCircles)
+const mockOffers = vi.mocked(fetchRoffers)
+const mockDthPlans = vi.mocked(fetchDthPlans)
 
 const MOBILE_OPERATORS = [
   { code: 'RC', name: 'Jio', service: 'MOBILE' as const, numberLabel: 'Mobile number' },
@@ -101,6 +109,12 @@ beforeEach(() => {
   })
   mockDetect.mockResolvedValue(DETECTED_AIRTEL)
   mockPlans.mockResolvedValue(PLANS)
+  mockCircles.mockResolvedValue([{ code: '02', name: 'PUNJAB' }])
+  mockOffers.mockResolvedValue([{ priceInr: '29.00', text: '2GB data' }])
+  mockDthPlans.mockResolvedValue({
+    operatorName: 'AIRTEL DTH',
+    packs: [{ language: 'Hindi', packCount: '1' }],
+  })
 })
 
 afterEach(() => {
@@ -108,7 +122,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-function mount(service: ServiceType = 'MOBILE') {
+function mount(service: 'MOBILE' | 'DTH' = 'MOBILE') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={qc}>
@@ -121,8 +135,7 @@ function mount(service: ServiceType = 'MOBILE') {
 
 async function typeNumber(value: string, label = /Mobile number/i) {
   const user = userEvent.setup()
-  await screen.findByRole('button', { name: /select operator/i })
-  await user.type(screen.getByLabelText(label), value)
+  await user.type(await screen.findByLabelText(label), value)
   return user
 }
 
@@ -143,7 +156,7 @@ it('pre-selects the detected operator over the default', async () => {
   mount()
   // Nothing is pre-selected: the picker waits for the number to say which
   // operator it is.
-  await waitFor(() => expect(selectedOperator()).toMatch(/Choose your operator/i))
+  expect(screen.queryByRole('group', { name: /selected operator/i })).toBeNull()
 
   await typeNumber('9876543210')
 
@@ -151,7 +164,7 @@ it('pre-selects the detected operator over the default', async () => {
     timeout: 3000,
   })
   await waitFor(() => expect(selectedOperator()).toMatch(/Airtel/), { timeout: 3000 })
-  expect(await screen.findByText(/AIRTEL · Punjab/)).toBeTruthy()
+  expect(await screen.findByText(/Airtel · Punjab/)).toBeTruthy()
 }, 20_000)
 
 it('leaves a hand-picked operator alone when a detection arrives after it', async () => {
@@ -161,17 +174,25 @@ it('leaves a hand-picked operator alone when a detection arrives after it', asyn
    * means detection is occasionally wrong, and a wrong operator is a
    * recharge delivered to the wrong network with no error from anyone.
    */
+  let finishDetect: (value: typeof DETECTED_AIRTEL) => void = () => {}
+  mockDetect.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finishDetect = resolve
+      }),
+  )
   mount()
   const user = userEvent.setup()
 
+  await user.type(await screen.findByLabelText(/Mobile number/i), '9876543210')
   await user.click(await screen.findByRole('button', { name: /select operator/i }))
   await user.click(await screen.findByRole('button', { name: /^BSNL Top-up$/ }))
 
-  await user.type(screen.getByLabelText(/Mobile number/i), '9876543210')
   await waitFor(() => expect(mockDetect).toHaveBeenCalled(), { timeout: 3000 })
+  finishDetect(DETECTED_AIRTEL)
 
   // The detection still shows, as information. It does not move the picker.
-  expect(await screen.findByText(/AIRTEL · Punjab/)).toBeTruthy()
+  expect((await screen.findAllByText(/Punjab/)).length).toBeGreaterThan(0)
   expect(selectedOperator()).toMatch(/BSNL Top-up/)
 }, 20_000)
 
@@ -204,7 +225,9 @@ it('says nothing at all when the lookup is down', async () => {
   expect(screen.queryByText(/unavailable/i)).toBeNull()
 
   // And the screen still works: a plan list never arrives, the box is typed in.
-  await user.type(screen.getByLabelText(/Amount/i), '299')
+  await user.click(await screen.findByRole('button', { name: /select operator/i }))
+  await user.click(await screen.findByRole('button', { name: /^Airtel$/ }))
+  await user.type(await screen.findByLabelText(/Amount/i), '299')
   await waitFor(() => expect(mockFetchQuote).toHaveBeenCalledWith('299'))
 }, 20_000)
 
@@ -233,9 +256,8 @@ it('shows the plans the operator sells in that circle, and fills the amount', as
   // quick-amount presets, and the point of this test is the plan row.
   await user.click(screen.getByRole('tab', { name: 'Truly Unlimited' }))
   await user.click(await screen.findByRole('button', { name: /Unlimited 5G/ }))
-  await waitFor(() =>
-    expect((screen.getByLabelText(/Amount/i) as HTMLInputElement).value).toBe('349'),
-  )
+  expect(await screen.findByRole('heading', { name: /Confirm recharge/i })).toBeTruthy()
+  expect(screen.getAllByText('₹349').length).toBeGreaterThan(0)
   // Tapping a plan is a selection aid, not a second money path: the quote
   // route still prices it.
   await waitFor(() => expect(mockFetchQuote).toHaveBeenCalledWith('349'))
@@ -246,7 +268,7 @@ it('re-asks for the plans of an operator the customer overrules', async () => {
   const user = await typeNumber('9876543210')
   await waitFor(() => expect(mockPlans).toHaveBeenCalledWith('A', '02'), { timeout: 3000 })
 
-  await user.click(screen.getByRole('button', { name: /select operator/i }))
+  await user.click(await screen.findByRole('button', { name: /^Change$/ }))
   await user.click(await screen.findByRole('button', { name: /^Vi \(Vodafone\)$/ }))
 
   await waitFor(() => expect(mockPlans).toHaveBeenCalledWith('V', '02'), { timeout: 3000 })
@@ -259,8 +281,9 @@ it('shows no plan list when the vendor will not serve one', async () => {
 
   await waitFor(() => expect(mockPlans).toHaveBeenCalled(), { timeout: 3000 })
   expect(screen.queryByText('Recommended Packs')).toBeNull()
-  // The amount box is untouched by any of it.
-  expect(screen.getByLabelText(/Amount/i)).toBeTruthy()
+  // The amount box comes back when the list does not, so the recharge can
+  // still be paid.
+  expect(await screen.findByLabelText(/Amount/i)).toBeTruthy()
 }, 20_000)
 
 it('shows the DTH subscriber and their standing balance above the amount box', async () => {
@@ -276,7 +299,7 @@ it('shows the DTH subscriber and their standing balance above the amount box', a
   expect(screen.getByText(/With operator/i)).toBeTruthy()
 }, 20_000)
 
-it('asks for no DTH plans, because the vendor prices none', async () => {
+it('asks for no prepaid plans on DTH, because the vendor prices none', async () => {
   // `dthPlanFetch` answers a language-and-pack-count summary with no rupee
   // figure in it, so DTH keeps the amount box (round Q3).
   mockDetect.mockResolvedValue(DETECTED_DTH)
@@ -284,8 +307,25 @@ it('asks for no DTH plans, because the vendor prices none', async () => {
   await typeNumber('3012763522', /Viewing card number|Subscriber ID/i)
 
   await waitFor(() => expect(mockDetect).toHaveBeenCalled(), { timeout: 3000 })
-  await new Promise((r) => setTimeout(r, 300))
+  expect(await screen.findByText('Hindi')).toBeTruthy()
+  expect(screen.getByText('1 packs')).toBeTruthy()
+  expect(screen.getByLabelText(/Recharge Amount/i)).toBeTruthy()
   expect(mockPlans).not.toHaveBeenCalled()
+  expect(mockDthPlans).toHaveBeenCalledWith('ATV')
+}, 20_000)
+
+it('checks special offers only when the customer asks', async () => {
+  mount()
+  const user = await typeNumber('9876543210')
+  await waitFor(() => expect(selectedOperator()).toMatch(/Airtel/), { timeout: 3000 })
+
+  expect(mockOffers).not.toHaveBeenCalled()
+  expect(await screen.findByLabelText(/Circle for plans/i)).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: /Check special offers/i }))
+
+  await waitFor(() => expect(mockOffers).toHaveBeenCalledWith('A', '9876543210'))
+  expect(await screen.findByText('2GB data')).toBeTruthy()
+  expect(mockOffers).toHaveBeenCalledTimes(1)
 }, 20_000)
 
 it('shows no operator until the number says which one it is', async () => {
@@ -301,12 +341,8 @@ it('shows no operator until the number says which one it is', async () => {
   // Wait for the operator table to actually arrive before judging the picker.
   // Asserting straight after mount passes on the pre-load render, when nothing
   // is selected yet for an entirely different reason.
-  await user.click(screen.getByRole('button', { name: /select operator/i }))
-  expect(await screen.findByRole('button', { name: /^Jio$/ })).toBeTruthy()
-  await user.keyboard('{Escape}')
-
-  expect(selectedOperator()).toMatch(/Choose your operator/i)
-  expect(selectedOperator()).not.toMatch(/Jio/)
+  expect(screen.queryByRole('button', { name: /select operator/i })).toBeNull()
+  expect(screen.queryByRole('group', { name: /selected operator/i })).toBeNull()
 
   await typeNumber('9876543210')
   await waitFor(() => expect(selectedOperator()).toMatch(/Airtel/), { timeout: 3000 })

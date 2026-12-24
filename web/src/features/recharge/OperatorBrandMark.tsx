@@ -1,46 +1,41 @@
 import { cn } from '@/lib/utils'
 
-interface Brand {
-  /** Brand colour, used as the tile background. */
-  bg: string
-  /** One to three letters drawn on the tile. */
-  mark: string
+/**
+ * Local copies of the operators' own marks, fetched once from Wikimedia
+ * Commons and served from `/operators/`. The page never hotlinks a logo.
+ *
+ * Keyed by operator code. BSNL's two products and Vi's two networks share a
+ * brand mark; the operator name beside the tile is what tells the products
+ * apart.
+ */
+const LOGOS: Record<string, string> = {
+  RC: '/operators/jio.svg',
+  A: '/operators/airtel-mark.svg',
+  V: '/operators/vi.svg',
+  I: '/operators/vi.svg',
+  BT: '/operators/bsnl.png',
+  BR: '/operators/bsnl.png',
+  ATV: '/operators/airtel-mark.svg',
+  STV: '/operators/sun-direct.svg',
+  TTV: '/operators/tata-play.svg',
+  VTV: '/operators/d2h.png',
+  DTV: '/operators/dish-tv.svg',
 }
 
-/**
- * Keyed by operator code, never by name. The codes are the vendor's stable
- * vocabulary (`api/src/recharge/operators.ts`); the names are display text and
- * can be reworded without anyone thinking to update a colour table.
- *
- * Two brands carry two codes each, and they are handled differently on purpose:
- *
- * **BSNL** sells a talk-time top-up (`BT`) and a special tariff voucher (`BR`).
- * One brand, two products — so they share a mark and colour, and the operator's
- * name carries the difference.
- *
- * **Vi** is still two networks, Vodafone (`V`) and Idea (`I`). These get the two
- * predecessor brands' colours rather than one Vi red, because only the customer
- * knows which network their number sits on and a colour difference is the
- * fastest way to tell the two rows apart at a glance.
- *
- * These are flat colour tiles with a letterform, not the operators' logos: the
- * artwork is trademarked, and the page's CSP forbids fetching it anyway.
- */
-const BRANDS: Record<string, Brand> = {
-  // Mobile
-  RC: { bg: '#0A2885', mark: 'Jio' },
-  A: { bg: '#E40000', mark: 'A' },
-  V: { bg: '#E60000', mark: 'Vi' },
-  I: { bg: '#F2A900', mark: 'Vi' },
-  BT: { bg: '#004B93', mark: 'B' },
-  BR: { bg: '#004B93', mark: 'B' },
+/** Wordmarks, which disappear if they are squeezed into a square icon tile. */
+const WORDMARK = new Set(['STV', 'TTV', 'DTV'])
 
-  // DTH
-  ATV: { bg: '#E40000', mark: 'A' },
-  STV: { bg: '#D81F26', mark: 'S' },
-  TTV: { bg: '#5A2D82', mark: 'T' },
-  VTV: { bg: '#E5006D', mark: 'd2h' },
-  DTV: { bg: '#EE7623', mark: 'D' },
+export function operatorMarkIsWide(code: string): boolean {
+  return WORDMARK.has(code)
+}
+
+const FALLBACK_BG: Record<string, string> = {
+  RC: '#0A2885',
+  A: '#E40000',
+  V: '#E60000',
+  I: '#F2A900',
+  BT: '#004B93',
+  BR: '#004B93',
 }
 
 /**
@@ -59,19 +54,37 @@ export function OperatorBrandMark({
   name: string
   className?: string
 }) {
-  const brand = BRANDS[code]
+  const logo = LOGOS[code]
+  if (logo) {
+    const wide = WORDMARK.has(code)
+    return (
+      <span
+        aria-hidden="true"
+        className={cn(
+          'shrink-0 bg-white grid place-items-center overflow-hidden ring-1 ring-black/5',
+          wide ? 'h-7 w-[3.25rem] rounded-md' : 'w-7 h-7 rounded-lg',
+          className,
+        )}
+      >
+        <img
+          src={logo}
+          alt=""
+          className={cn('w-full h-full object-contain', wide ? 'px-1 py-0.5' : 'p-[2px]')}
+        />
+      </span>
+    )
+  }
+
   return (
     <span
       aria-hidden="true"
-      style={{ backgroundColor: brand?.bg ?? '#64748B' }}
+      style={{ backgroundColor: FALLBACK_BG[code] ?? '#64748B' }}
       className={cn(
-        'shrink-0 w-7 h-7 rounded-lg grid place-items-center text-white font-black',
-        // Three characters ("Jio", "d2h") need to be smaller than one.
-        (brand?.mark ?? '').length > 2 ? 'text-[8px]' : 'text-[11px]',
+        'shrink-0 w-7 h-7 rounded-lg grid place-items-center text-white font-black text-[11px]',
         className,
       )}
     >
-      {brand?.mark ?? name.slice(0, 1).toUpperCase()}
+      {name.slice(0, 1).toUpperCase()}
     </span>
   )
 }

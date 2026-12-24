@@ -1,14 +1,23 @@
-import { inrFromProvider, inrFromProviderString } from '../store/provider-money';
+import {
+  inrFromProvider,
+  inrFromProviderString,
+} from '../store/provider-money';
 import { findOperator } from './operators';
 import {
   PlanLookupNotFound,
   PlanLookupUnavailable,
   type DetectedDthOperator,
   type DetectedMobileOperator,
+  type BillOperator,
+  type BillService,
+  type DthPlanSummary,
+  type FetchedBill,
   type PlanApiUsage,
   type PlanCategory,
+  type PlanCircle,
   type PlanProvider,
   type RechargePlan,
+  type ROffer,
 } from './plan.port';
 
 /**
@@ -92,6 +101,7 @@ const UNAVAILABLE_MESSAGES: ReadonlyArray<{ match: string; reason: string }> = [
   // Asking the sandbox for a live-only endpoint (`circleList`, bill fetch).
   { match: 'unknown sandbox endpoint', reason: 'NOT_IN_SANDBOX' },
   { match: 'no active subscription', reason: 'NO_SUBSCRIPTION' },
+  { match: 'not whitelisted', reason: 'IP_NOT_WHITELISTED' },
 ];
 
 /** The customer mistyped. The only message on this host that is theirs. */
@@ -122,6 +132,14 @@ export class A1PlanAdapter implements PlanProvider {
   private readonly plans = new Map<
     string,
     { value: PlanCategory[]; at: number }
+  >();
+
+  /** Free vendor call. Cached so opening the bill screen does not refetch. */
+  private billers: { value: BillOperator[]; at: number } | null = null;
+  private circleCache: { value: PlanCircle[]; at: number } | null = null;
+  private readonly dthPlanCache = new Map<
+    string,
+    { value: DthPlanSummary; at: number }
   >();
 
   constructor(opts: A1PlanAdapterOptions = {}) {
@@ -192,29 +210,77 @@ export class A1PlanAdapter implements PlanProvider {
   private async dthAccount(
     number: string,
     operatorCode: string | null,
-  ): Promise<{ subscriberName: string | null; balanceInr: string | null }> {
-    if (!operatorCode) return { subscriberName: null, balanceInr: null };
+  ): Promise<{
+    subscriberName: string | null;
+    balanceInr: string | null;
+    registeredMobile: string | null;
+    address: string | null;
+    lastRechargeDate: string | null;
+  }> {
+    const empty = {
+      subscriberName: null,
+      balanceInr: null,
+      registeredMobile: null,
+      address: null,
+      lastRechargeDate: null,
+    };
+    if (!operatorCode) return empty;
+
+    let subscriberName: string | null = null;
+    let balanceInr: string | null = null;
+    let lastRechargeDate: string | null = null;
+    let registeredMobile: string | null = null;
+    let address: string | null = null;
 
     try {
-      const json = await this.get('dthInfoCheck', {
+      // Live-only. The sandbox answers `Unknown sandbox endpoint`, and a
+      // failed extra call must not hide the brand we already know.
+      const json = await this.get('dthInfoWithLastRecharge', {
         mobileno: number,
         operatorcode: operatorCode,
       });
       const data = (json.DATA ?? {}) as Record<string, unknown>;
-      const balance = data.Balance;
-      return {
-        subscriberName: str(data.Name) || null,
-        balanceInr:
-          typeof balance === 'string' && balance.trim() !== ''
-            ? inrFromProviderString(balance, 'A1Topup')
-            : null,
-      };
+      subscriberName = named(data.Name);
+      balanceInr = balanceText(data.Balance);
+      lastRechargeDate =
+        dated(data.LastRechargeDate) ||
+        dated(data['Last Recharge']) ||
+        dated(data.LastRecharge) ||
+        null;
     } catch {
-      // Quota exhausted, the account not enabled for this call, a mistyped
-      // card the brand lookup happened to accept — none of it changes what we
-      // already know, and none of it is worth failing a detection over.
-      return { subscriberName: null, balanceInr: null };
+      try {
+        const json = await this.get('dthInfoCheck', {
+          mobileno: number,
+          operatorcode: operatorCode,
+        });
+        const data = (json.DATA ?? {}) as Record<string, unknown>;
+        subscriberName = named(data.Name);
+        balanceInr = balanceText(data.Balance);
+      } catch {
+        // Quota exhausted or the card was refused. The brand still stands.
+      }
     }
+
+    try {
+      const json = await this.get('dthBasicInfo', {
+        mobileno: number,
+        operatorcode: operatorCode,
+      });
+      const data = (json.DATA ?? {}) as Record<string, unknown>;
+      subscriberName = subscriberName ?? named(data.Name);
+      registeredMobile = named(data.Rmn);
+      address = named(data.Address);
+    } catch {
+      // Same rule: basic info is extra, not the detection.
+    }
+
+    return {
+      subscriberName,
+      balanceInr,
+      registeredMobile,
+      address,
+      lastRechargeDate,
+    };
   }
 
   async mobilePlans(
@@ -232,6 +298,176 @@ export class A1PlanAdapter implements PlanProvider {
 
     const value = toCategories(json.RDATA);
     this.plans.set(key, { value, at: this.now() });
+    return value;
+  }
+
+  async billOperators(service: BillService): Promise<BillOperator[]> {
+    const all = await this.allBillOperators();
+    return all.filter((row) => row.service === service);
+  }
+
+  async fetchBill(
+    service: BillService,
+    operatorCode: string,
+    consumerNumber: string,
+    optional1?: string,
+    optional2?: string,
+    optional3?: string,
+  ): Promise<FetchedBill> {
+    const billers = await this.billOperators(service);
+    if (!billers.some((row) => row.code === operatorCode)) {
+      throw new PlanLookupUnavailable(
+        'That biller is not on the vendor list.',
+        'INVALID_OPERATOR',
+      );
+    }
+
+    const endpoint =
+      service === 'electricity'
+        ? 'electricityBillFetch'
+        : service === 'postpaid'
+          ? 'postpaidBillFetch'
+          : 'fastagBillFetch';
+    const params: Record<string, string> =
+      service === 'electricity'
+        ? { operatorcode: operatorCode, billnumber: consumerNumber }
+        : service === 'postpaid'
+          ? { operatorcode: operatorCode, mobileno: consumerNumber }
+          : { operatorcode: operatorCode, vehicleno: consumerNumber };
+    if (service === 'electricity') {
+      if (optional1?.trim()) params.optional1 = optional1.trim();
+      if (optional2?.trim()) params.optional2 = optional2.trim();
+      if (optional3?.trim()) params.optional3 = optional3.trim();
+    }
+
+    const json = await this.get(endpoint, params);
+    const details = (json.BILLDEATILS ?? json.BILLDETAILS ?? {}) as Record<
+      string,
+      unknown
+    >;
+
+    return {
+      operatorCode,
+      consumerNumber,
+      customerName: named(details.Name),
+      dueAmountInr: moneyText(details.DueAmount),
+      dueDate: dated(details.DueDate),
+      billDate: dated(details.BillDate),
+      balanceInr: moneyText(details.Balance),
+      billNumber: named(details.BillNumber),
+      billPeriod: named(details.BillPeriod),
+    };
+  }
+
+  async circles(): Promise<PlanCircle[]> {
+    if (
+      this.circleCache &&
+      this.now() - this.circleCache.at < this.cacheTtlMs
+    ) {
+      return this.circleCache.value;
+    }
+    const json = await this.get('circleList', {});
+    const rows = Array.isArray(json.RDATA) ? json.RDATA : [];
+    const value: PlanCircle[] = [];
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const record = row as Record<string, unknown>;
+      // Text only. A JSON number would already have dropped the leading zero
+      // that makes `02` Punjab rather than a different circle.
+      const code =
+        typeof record.CircleCode === 'string' ? record.CircleCode.trim() : '';
+      const name = str(record.Circle);
+      if (!code || !name) continue;
+      value.push({ code, name });
+    }
+    this.circleCache = { value, at: this.now() };
+    return value;
+  }
+
+  async roffers(operatorCode: string, mobile: string): Promise<ROffer[]> {
+    const json = await this.get('rofferCheck', {
+      operatorcode: operatorCode,
+      mobileno: mobile,
+    });
+    const rows = Array.isArray(json.RDATA) ? json.RDATA : [];
+    const offers: ROffer[] = [];
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const record = row as Record<string, unknown>;
+      const price = record.price;
+      const text = str(record.ofrtext);
+      if (typeof price !== 'string' || !text) continue;
+      try {
+        offers.push({
+          priceInr: inrFromProviderString(price, 'A1Topup'),
+          text,
+        });
+      } catch {
+        // A price that is not money cannot be offered as a recharge amount.
+      }
+    }
+    return offers;
+  }
+
+  async dthPlans(operatorCode: string): Promise<DthPlanSummary> {
+    const hit = this.dthPlanCache.get(operatorCode);
+    if (hit && this.now() - hit.at < this.cacheTtlMs) return hit.value;
+
+    const json = await this.get('dthPlanFetch', { operatorcode: operatorCode });
+    const rdata = json.RDATA;
+    const packs: DthPlanSummary['packs'] = [];
+    if (rdata && typeof rdata === 'object' && !Array.isArray(rdata)) {
+      for (const rows of Object.values(rdata as Record<string, unknown>)) {
+        if (!Array.isArray(rows)) continue;
+        for (const row of rows) {
+          if (!row || typeof row !== 'object') continue;
+          const record = row as Record<string, unknown>;
+          const language = str(record.Language);
+          const packCount =
+            str(record.PackCount) ||
+            (typeof record.PackCount === 'number' &&
+            Number.isFinite(record.PackCount)
+              ? String(record.PackCount)
+              : '');
+          if (!language || !packCount) continue;
+          packs.push({ language, packCount });
+        }
+      }
+    }
+    const value = {
+      operatorName: str(json.Operator) || operatorCode,
+      packs,
+    };
+    this.dthPlanCache.set(operatorCode, { value, at: this.now() });
+    return value;
+  }
+
+  private async allBillOperators(): Promise<BillOperator[]> {
+    if (this.billers && this.now() - this.billers.at < this.cacheTtlMs) {
+      return this.billers.value;
+    }
+
+    const json = await this.get('operatorList', {});
+    const rows = Array.isArray(json.RDATA) ? json.RDATA : [];
+    const value: BillOperator[] = [];
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const record = row as Record<string, unknown>;
+      const service = str(record.Service).toLowerCase();
+      if (
+        service !== 'electricity' &&
+        service !== 'fastag' &&
+        service !== 'postpaid'
+      ) {
+        continue;
+      }
+      const code = str(record.OpCode);
+      const name = str(record.Name);
+      if (!code || !name) continue;
+      value.push({ code, name, service });
+    }
+
+    this.billers = { value, at: this.now() };
     return value;
   }
 
@@ -395,7 +631,9 @@ function toPlan(row: unknown): RechargePlan | null {
     // all, which is why `dthPlanFetch` is not wired to a screen — see the
     // vendor file.
     amountInr =
-      typeof rs === 'string' ? inrFromProviderString(rs, 'A1Topup') : inrFromProvider(rs);
+      typeof rs === 'string'
+        ? inrFromProviderString(rs, 'A1Topup')
+        : inrFromProvider(rs);
   } catch {
     return null;
   }
@@ -409,6 +647,34 @@ function toPlan(row: unknown): RechargePlan | null {
 
 function str(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+/** Vendor blanks and the literal `NA` are absence, not a name or a date. */
+function named(value: unknown): string | null {
+  const text = str(value);
+  if (!text || /^na$/i.test(text)) return null;
+  return text;
+}
+
+function dated(value: unknown): string | null {
+  return named(value);
+}
+
+function balanceText(value: unknown): string | null {
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  try {
+    return inrFromProviderString(value, 'A1Topup');
+  } catch {
+    return null;
+  }
+}
+
+/** The vendor's due amount, kept as the digits it sent. */
+function moneyText(value: unknown): string | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return /^\d+(?:\.\d{1,2})?$/.test(trimmed) ? trimmed : null;
 }
 
 /** A count, not money — `DaysLeft` and the hit figures are plain integers. */

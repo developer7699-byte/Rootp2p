@@ -46,6 +46,7 @@ import { GiftCardsPage } from '@/features/customer/GiftCardsPage'
 import { GameTopupPage } from '@/features/customer/GameTopupPage'
 import { RechargePage } from '@/features/customer/RechargePage'
 import { RechargeHistoryPage } from '@/features/customer/RechargeHistoryPage'
+import { BillPage } from '@/features/customer/BillPage'
 import {
   AccountLive,
   GiftHistory,
@@ -56,7 +57,6 @@ import {
   PayScanLive,
   SupportDesk,
   TicketDetail,
-  UtilityFlow,
 } from '@/features/customer/ops-pages'
 import {
   MerchantAvailable,
@@ -191,18 +191,13 @@ export function AppRoutes() {
           <Route path="game-topup" element={<GameTopupPage />} />
           <Route path="game-topup/orders" element={<GiftHistory scope="gaming" />} />
           <Route path="utilities" element={<UtilitiesHub />} />
-          {/* Mobile prepaid and DTH are live against A1Topup. The two below
-              them stay client-side demo mock under the 2026-11-28 UI
-              exception: PRD §3 keeps utilities out of v1, and A1Topup's
-              remaining ~120 codes (88 of them electricity boards) are
-              deliberately untranscribed — there is no catalogue endpoint to
-              check one against, and a wrong code pays the wrong board with no
-              error from the vendor. */}
           <Route path="utilities/mobile-recharge" element={<RechargePage service="MOBILE" />} />
           <Route path="utilities/dth" element={<RechargePage service="DTH" />} />
           <Route path="utilities/recharges" element={<RechargeHistoryPage />} />
-          <Route path="utilities/electricity" element={<UtilityFlow service="ELECTRICITY" />} />
-          <Route path="utilities/bill-payment" element={<UtilityFlow service="BILL" />} />
+          <Route path="utilities/electricity" element={<BillPage service="electricity" />} />
+          <Route path="utilities/fastag" element={<BillPage service="fastag" />} />
+          <Route path="utilities/postpaid" element={<BillPage service="postpaid" />} />
+          <Route path="utilities/bill-payment" element={<Navigate to="/customer/utilities" replace />} />
           <Route path="notifications" element={<NoticeCenter />} />
           <Route path="support" element={<SupportDesk />} />
           <Route path="support/:ticketId" element={<TicketDetail />} />

@@ -6,38 +6,29 @@ afterEach(cleanup)
 
 /**
  * Every operator code `GET /v1/recharge/operators` can serve, taken from
- * `api/src/recharge/operators.ts`, against the letterform expected for it.
- *
- * Pinned here because the failure is silent: an operator added to the backend
- * table with no brand entry still renders, as an unlabelled grey tile, and
- * nothing else in the suite would notice.
+ * `api/src/recharge/operators.ts`, against the logo file expected for it.
  */
-const EXPECTED: ReadonlyArray<[code: string, name: string, mark: string]> = [
-  ['RC', 'Jio', 'Jio'],
-  ['A', 'Airtel', 'A'],
-  ['V', 'Vi (Vodafone)', 'Vi'],
-  ['I', 'Vi (Idea)', 'Vi'],
-  ['BT', 'BSNL Top-up', 'B'],
-  ['BR', 'BSNL Special Tariff', 'B'],
-  ['ATV', 'Airtel Digital TV', 'A'],
-  ['STV', 'Sun Direct', 'S'],
-  ['TTV', 'Tata Play', 'T'],
-  ['VTV', 'Videocon d2h', 'd2h'],
-  ['DTV', 'Dish TV', 'D'],
+const EXPECTED: ReadonlyArray<[code: string, name: string, logo: string]> = [
+  ['RC', 'Jio', '/operators/jio.svg'],
+  ['A', 'Airtel', '/operators/airtel-mark.svg'],
+  ['V', 'Vi (Vodafone)', '/operators/vi.svg'],
+  ['I', 'Vi (Idea)', '/operators/vi.svg'],
+  ['BT', 'BSNL Top-up', '/operators/bsnl.png'],
+  ['BR', 'BSNL Special Tariff', '/operators/bsnl.png'],
+  ['ATV', 'Airtel Digital TV', '/operators/airtel-mark.svg'],
+  ['STV', 'Sun Direct', '/operators/sun-direct.svg'],
+  ['TTV', 'Tata Play', '/operators/tata-play.svg'],
+  ['VTV', 'Videocon d2h', '/operators/d2h.png'],
+  ['DTV', 'Dish TV', '/operators/dish-tv.svg'],
 ]
 
-it.each(EXPECTED)('gives %s (%s) its own brand mark', (code, name, mark) => {
+it.each(EXPECTED)('gives %s (%s) its own logo', (code, name, logo) => {
   const { container } = render(<OperatorBrandMark code={code} name={name} />)
-  const tile = container.querySelector('span')
-  expect(tile).toHaveTextContent(mark)
-  // A brand entry, not the grey fallback.
-  expect(tile).not.toHaveStyle({ backgroundColor: '#64748B' })
+  const img = container.querySelector('img')
+  expect(img).toHaveAttribute('src', logo)
 })
 
 it('never contributes to the accessible name of the control around it', () => {
-  // The operator picker's buttons are matched by exact name — `/^Jio$/` in
-  // RechargePage.test.tsx. A tile that joined the accessible name would read
-  // as "Jio Jio" to a screen reader and break every one of those assertions.
   render(
     <button type="button">
       <OperatorBrandMark code="RC" name="Jio" />

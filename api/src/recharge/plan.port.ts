@@ -38,6 +38,12 @@ export interface DetectedMobileOperator {
   /** For `mobilePlans` and nothing else. Never a recharge parameter. */
   planCircleCode: string;
   circleName: string;
+  /**
+   * True when this answer came from the vendor sandbox because the live
+   * plan host refused this machine's IP. Sample data, not the number's
+   * real operator.
+   */
+  sample?: boolean;
 }
 
 /**
@@ -54,6 +60,13 @@ export interface DetectedDthOperator {
   subscriberName: string | null;
   /** The subscriber's balance *with their DTH operator*, not with us. */
   balanceInr: string | null;
+  /** From `dthBasicInfo`, when the vendor returns it. */
+  registeredMobile?: string | null;
+  address?: string | null;
+  /** From `dthInfoWithLastRecharge`, when that live-only call answers. */
+  lastRechargeDate?: string | null;
+  /** See `DetectedMobileOperator.sample`. */
+  sample?: boolean;
 }
 
 /**
@@ -91,6 +104,49 @@ export interface PlanApiUsage {
   hitsLeftToday: number | null;
 }
 
+export type BillService = 'electricity' | 'fastag' | 'postpaid';
+
+export interface BillOperator {
+  code: string;
+  name: string;
+  service: BillService;
+}
+
+export interface FetchedBill {
+  operatorCode: string;
+  consumerNumber: string;
+  customerName: string | null;
+  dueAmountInr: string | null;
+  dueDate: string | null;
+  billDate: string | null;
+  /** FASTag and some boards also return a standing balance. */
+  balanceInr: string | null;
+  billNumber: string | null;
+  billPeriod: string | null;
+}
+
+/** Plan-host circle. `code` stays a string so `02` is not turned into `2`. */
+export interface PlanCircle {
+  code: string;
+  name: string;
+}
+
+export interface ROffer {
+  /** Vendor sends this as a string. Kept as sent after the money check. */
+  priceInr: string;
+  text: string;
+}
+
+export interface DthPackSummary {
+  language: string;
+  packCount: string;
+}
+
+export interface DthPlanSummary {
+  operatorName: string;
+  packs: DthPackSummary[];
+}
+
 export interface PlanProvider {
   /** `operatorCircleFetch`. */
   detectMobile(number: string): Promise<DetectedMobileOperator>;
@@ -103,6 +159,23 @@ export interface PlanProvider {
   ): Promise<PlanCategory[]>;
   /** `usageStatus`. Free on the vendor's side, quota included. */
   usage(): Promise<PlanApiUsage>;
+  /** `operatorList`. Free, and the authority for bill and postpaid codes. */
+  billOperators(service: BillService): Promise<BillOperator[]>;
+  /** `circleList`. Free. Not in the sandbox. */
+  circles(): Promise<PlanCircle[]>;
+  /** `rofferCheck`. Counts against the daily quota; not wallet-charged. */
+  roffers(operatorCode: string, mobile: string): Promise<ROffer[]>;
+  /** `dthPlanFetch`. Language and pack counts, no rupee prices. */
+  dthPlans(operatorCode: string): Promise<DthPlanSummary>;
+  /** Live-only bill fetch. A successful lookup is billed by the vendor. */
+  fetchBill(
+    service: BillService,
+    operatorCode: string,
+    consumerNumber: string,
+    optional1?: string,
+    optional2?: string,
+    optional3?: string,
+  ): Promise<FetchedBill>;
 }
 
 /**

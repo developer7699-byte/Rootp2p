@@ -139,6 +139,8 @@ export class A1TopupAdapter implements RechargeProvider {
       number: req.number,
       amount: req.amountInr,
       orderid: req.externalOrderId,
+      ...(req.value1?.trim() ? { value1: req.value1.trim() } : {}),
+      ...(req.value2?.trim() ? { value2: req.value2.trim() } : {}),
       format: 'json',
       // The only way to learn our own cost. Without it `debited` never
       // arrives and the COMPLETED journal has nothing to split on.

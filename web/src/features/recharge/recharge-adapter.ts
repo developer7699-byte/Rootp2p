@@ -12,7 +12,7 @@ import { api } from '@/lib/api'
  * `shownUsdt` against, which is the point of having it.
  */
 
-export type ServiceType = 'MOBILE' | 'DTH'
+export type ServiceType = 'MOBILE' | 'DTH' | 'ELECTRICITY' | 'FASTAG' | 'POSTPAID'
 
 /** Mirrors `RechargeOperator` (api/src/recharge/operators.ts). */
 export type RechargeOperator = {
@@ -110,6 +110,8 @@ export type BuyRechargeInput = {
    * quote and the tap does not bounce the purchase.
    */
   shownUsdt: string
+  value1?: string
+  value2?: string
 }
 
 /**
@@ -133,10 +135,15 @@ export type DetectedOperator = {
    */
   planCircleCode?: string
   circleName?: string
+  /** True when the live plan host refused this machine and the answer is sandbox sample data. */
+  sample?: boolean
   /** DTH only. What the vendor knows about the card. */
   subscriberName?: string | null
   /** DTH only. The subscriber's balance with their DTH operator, not with us. */
   balanceInr?: string | null
+  registeredMobile?: string | null
+  address?: string | null
+  lastRechargeDate?: string | null
 }
 
 /** Mirrors `RechargePlan`. `amountInr` is a string the server converted. */
@@ -160,8 +167,12 @@ export async function fetchOperators(): Promise<OperatorTables> {
   return api<OperatorTables>('/recharge/operators')
 }
 
-export async function fetchQuote(amountInr: string): Promise<RechargeQuote> {
+export async function fetchQuote(
+  amountInr: string,
+  service?: ServiceType,
+): Promise<RechargeQuote> {
   const query = new URLSearchParams({ amountInr })
+  if (service) query.set('service', service)
   return api<RechargeQuote>(`/recharge/quote?${query}`)
 }
 
@@ -192,6 +203,84 @@ export async function detectOperator(
  *
  * `planCircleCode` comes from `detectOperator` and from nowhere else.
  */
+export type BillService = 'electricity' | 'fastag' | 'postpaid'
+
+export type BillOperator = {
+  code: string
+  name: string
+  service: BillService
+  /** Present when this board will not take a payment without the field. */
+  value1Label?: string | null
+  value2Label?: string | null
+}
+
+export type FetchedBill = {
+  operatorCode: string
+  consumerNumber: string
+  customerName: string | null
+  dueAmountInr: string | null
+  dueDate: string | null
+  billDate: string | null
+  balanceInr: string | null
+  billNumber: string | null
+  billPeriod: string | null
+}
+
+export type PlanCircle = {
+  code: string
+  name: string
+}
+
+export type ROffer = {
+  priceInr: string
+  text: string
+}
+
+export type DthPlanSummary = {
+  operatorName: string
+  packs: Array<{ language: string; packCount: string }>
+}
+
+export async function fetchBillers(service: BillService): Promise<BillOperator[]> {
+  const query = new URLSearchParams({ service })
+  const res = await api<{ billers: BillOperator[] }>(`/recharge/billers?${query}`)
+  return res.billers
+}
+
+export async function fetchBill(
+  service: BillService,
+  operatorCode: string,
+  consumerNumber: string,
+  optional1?: string,
+  optional2?: string,
+  optional3?: string,
+): Promise<FetchedBill> {
+  const query = new URLSearchParams({ service, operatorCode, consumerNumber })
+  if (optional1?.trim()) query.set('optional1', optional1.trim())
+  if (optional2?.trim()) query.set('optional2', optional2.trim())
+  if (optional3?.trim()) query.set('optional3', optional3.trim())
+  return api<FetchedBill>(`/recharge/bill?${query}`)
+}
+
+export async function fetchPlanCircles(): Promise<PlanCircle[]> {
+  const res = await api<{ circles: PlanCircle[] }>('/recharge/circles')
+  return res.circles
+}
+
+export async function fetchRoffers(
+  operatorCode: string,
+  number: string,
+): Promise<ROffer[]> {
+  const query = new URLSearchParams({ operatorCode, number })
+  const res = await api<{ offers: ROffer[] }>(`/recharge/roffers?${query}`)
+  return res.offers
+}
+
+export async function fetchDthPlans(operatorCode: string): Promise<DthPlanSummary> {
+  const query = new URLSearchParams({ operatorCode })
+  return api<DthPlanSummary>(`/recharge/dth-plans?${query}`)
+}
+
 export async function fetchPlans(
   operatorCode: string,
   planCircleCode: string,
@@ -226,6 +315,8 @@ export async function buyRecharge(
       number: input.number,
       amountInr: input.amountInr,
       shownUsdt: input.shownUsdt,
+      ...(input.value1?.trim() ? { value1: input.value1.trim() } : {}),
+      ...(input.value2?.trim() ? { value2: input.value2.trim() } : {}),
     }),
   })
 }

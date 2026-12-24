@@ -14,8 +14,10 @@ import { RateService } from '../rates/rate.service';
 import {
   A1PlanAdapter,
   PLAN_SANDBOX_BASE_URL,
+  PLAN_SANDBOX_PWD,
   PLAN_SANDBOX_USERNAME,
 } from './a1plan.adapter';
+import { WhitelistFallbackPlanProvider } from './plan-fallback';
 import { A1TopupAdapter, SANDBOX_BASE_URL } from './a1topup.adapter';
 import { MockRechargeAdapter } from './mock-recharge.adapter';
 import { RechargeController } from './recharge.controller';
@@ -112,12 +114,38 @@ function makePlanProvider(): PlanProvider {
     );
   }
 
-  return new A1PlanAdapter({
+  const live = new A1PlanAdapter({
     baseUrl,
     username,
     pwd,
     cacheTtlMs: cacheWindowMs(),
   });
+
+  // Local machines are usually not on the vendor whitelist. The sandbox is
+  // sample data, so this fallback is refused in production: a deploy must
+  // not pre-select an operator the live host never confirmed.
+  const liveHost = baseUrl !== PLAN_SANDBOX_BASE_URL;
+  const fallbackAllowed =
+    process.env.NODE_ENV !== 'production' &&
+    process.env.A1PLAN_SANDBOX_FALLBACK?.trim() !== '0';
+  if (liveHost && username && pwd && fallbackAllowed) {
+    log.warn(
+      'If the live plan API refuses this IP, operator detection and plans ' +
+        'fall back to the vendor sandbox and are marked as sample data.',
+    );
+    return new WhitelistFallbackPlanProvider(
+      live,
+      new A1PlanAdapter({
+        baseUrl: PLAN_SANDBOX_BASE_URL,
+        username: PLAN_SANDBOX_USERNAME,
+        pwd: PLAN_SANDBOX_PWD,
+        cacheTtlMs: cacheWindowMs(),
+      }),
+      log,
+    );
+  }
+
+  return live;
 }
 
 /** `A1PLAN_CACHE_HOURS`, in hours because that is the unit it was asked for. */
@@ -172,6 +200,7 @@ function cacheWindowMs(): number | undefined {
         posting: PostingService,
         accounts: AccountService,
         audit: AuditService,
+        plans: PlanProvider,
       ) =>
         new RechargeService(
           db.db,
@@ -180,6 +209,7 @@ function cacheWindowMs(): number | undefined {
           posting,
           accounts,
           audit,
+          plans,
         ),
       inject: [
         DbService,
@@ -188,6 +218,7 @@ function cacheWindowMs(): number | undefined {
         PostingService,
         AccountService,
         AuditService,
+        PLAN_PROVIDER,
       ],
     },
     {

@@ -24,7 +24,8 @@
  * nor the plumbing exist — see the design doc.
  */
 
-export type ServiceType = 'MOBILE' | 'DTH';
+export type ServiceType =
+  'MOBILE' | 'DTH' | 'ELECTRICITY' | 'FASTAG' | 'POSTPAID';
 
 export interface RechargeOperator {
   /** The vendor's code. What travels on the wire. */
@@ -134,7 +135,47 @@ const NUMBER_RULES: Record<ServiceType, { pattern: RegExp; hint: string }> = {
     pattern: /^[0-9]{8,16}$/,
     hint: 'the 8 to 16 digit number printed on your card or shown in your account',
   },
+  ELECTRICITY: {
+    pattern: /^[A-Za-z0-9]{4,30}$/,
+    hint: 'the consumer number printed on the bill',
+  },
+  FASTAG: {
+    pattern: /^[A-Za-z0-9]{4,15}$/,
+    hint: 'the vehicle number linked to this FASTag',
+  },
+  POSTPAID: {
+    pattern: /^[0-9]{6,15}$/,
+    hint: 'the postpaid mobile or landline number on the bill',
+  },
 };
+
+/**
+ * Boards the vendor will not pay without an extra field.
+ *
+ * Matched on the live list's code and name, because the payment call uses
+ * the same operator codes the biller list returns. A board that is not in
+ * this table needs only the consumer number.
+ */
+export function billExtraFields(
+  code: string,
+  name: string,
+): { value1: string | null; value2: string | null } {
+  const key = `${code} ${name}`.toUpperCase();
+  if (key.includes('MSEDC')) {
+    return { value1: 'Billing unit', value2: 'Processing cycle' };
+  }
+  if (key.includes('RELIANCE')) {
+    return { value1: 'Cycle number', value2: null };
+  }
+  return { value1: null, value2: null };
+}
+
+/** Bill amounts may carry paise. Mobile and DTH stay whole rupees. */
+export function allowsPaise(service: ServiceType): boolean {
+  return (
+    service === 'ELECTRICITY' || service === 'FASTAG' || service === 'POSTPAID'
+  );
+}
 
 const BY_CODE = new Map(OPERATORS.map((o) => [o.code, o]));
 const CIRCLE_CODES = new Set(CIRCLES.map((c) => c.code));

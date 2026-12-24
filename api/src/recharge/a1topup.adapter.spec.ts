@@ -72,6 +72,20 @@ describe('A1TopupAdapter wiring', () => {
     expect(url.searchParams.get('token')).toBe(TOKEN);
     expect(url.searchParams.get('orderid')).toBe(PLACE.externalOrderId);
   });
+
+  it('sends biller extras only when the order has them', async () => {
+    const fn = stubFetch(JSON.stringify({ txid: '1', status: 'Pending' }));
+    await adapter().place({ ...PLACE, value1: '4412', value2: '07' });
+    const url = new URL(String((fn.mock.calls[0] as [URL])[0]));
+    expect(url.searchParams.get('value1')).toBe('4412');
+    expect(url.searchParams.get('value2')).toBe('07');
+
+    const plain = stubFetch(JSON.stringify({ txid: '1', status: 'Pending' }));
+    await adapter().place(PLACE);
+    const plainUrl = new URL(String((plain.mock.calls[0] as [URL])[0]));
+    expect(plainUrl.searchParams.has('value1')).toBe(false);
+    expect(plainUrl.searchParams.has('value2')).toBe(false);
+  });
 });
 
 describe('errors that arrive as HTTP 200', () => {

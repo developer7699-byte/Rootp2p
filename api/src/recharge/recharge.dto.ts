@@ -29,7 +29,7 @@ export class BuyRechargeDto {
   })
   @IsString()
   @MinLength(1)
-  @MaxLength(12)
+  @MaxLength(24)
   operatorCode!: string;
 
   /**
@@ -54,13 +54,31 @@ export class BuyRechargeDto {
       'The mobile number, or the DTH viewing card / subscriber ID. What it is called depends on the operator — read numberLabel from GET /v1/recharge/operators.',
   })
   @IsString()
-  @MinLength(8)
-  @MaxLength(20)
+  @MinLength(4)
+  @MaxLength(30)
   number!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Biller extra required by a few boards, such as MSEDC billing unit. Omit when the board does not ask.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  value1?: string;
+
+  @ApiPropertyOptional({
+    description: 'Second biller extra, when the board asks for one.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  value2?: string;
 
   @ApiProperty({
     example: '299',
-    description: 'Rupees. Whole numbers only, and at least ₹10.',
+    description:
+      'Rupees, at least ₹10. Mobile and DTH are whole rupees. An electricity or FASTag amount may carry paise.',
   })
   @IsNumberString({ no_symbols: false })
   amountInr!: string;

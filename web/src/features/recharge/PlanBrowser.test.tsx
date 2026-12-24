@@ -85,7 +85,10 @@ describe('PlanBrowser', () => {
 
     await user.click(screen.getByRole('button', { name: /^₹348/ }))
 
-    expect(onPick).toHaveBeenCalledWith('348')
+    expect(onPick).toHaveBeenCalledWith(
+      '348',
+      expect.objectContaining({ amountInr: '348.00' }),
+    )
   })
 
   it('shows the full benefits on demand without choosing the plan', async () => {
@@ -111,6 +114,9 @@ describe('PlanBrowser', () => {
     await user.click(screen.getAllByRole('button', { name: /details/i })[0])
     await user.click(await screen.findByRole('button', { name: /use this plan/i }))
 
-    expect(onPick).toHaveBeenCalledWith('348')
+    expect(onPick).toHaveBeenCalledWith(
+      '348',
+      expect.objectContaining({ amountInr: '348.00' }),
+    )
   })
 })

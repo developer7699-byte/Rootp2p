@@ -34,6 +34,13 @@ vi.mock('@/features/recharge/recharge-adapter', async () => {
     buyRecharge: vi.fn(),
     fetchRecharge: vi.fn(),
     fetchMyRecharges: vi.fn(async () => []),
+    fetchBillers: vi.fn(async (service: 'electricity' | 'fastag' | 'postpaid') =>
+      service === 'electricity'
+        ? [{ code: 'BESCOM', name: 'BESCOM (Karnataka)', service: 'electricity' as const }]
+        : service === 'postpaid'
+          ? [{ code: 'PAT', name: 'Airtel Postpaid', service: 'postpaid' as const }]
+          : [{ code: 'ICF', name: 'ICICI Bank FASTag', service: 'fastag' as const }],
+    ),
   }
 })
 
@@ -86,15 +93,16 @@ function mountAt(path: string) {
   )
 }
 
-/** The operator picker is a dropdown; its contents need it opened. */
-async function openOperators() {
+/** The picker appears only after a number the operator can be detected from. */
+async function openOperators(number: string) {
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: /select operator/i }))
+  await user.type(await screen.findByLabelText(/mobile number|subscriber id|viewing card/i), number)
+  await user.click(await screen.findByRole('button', { name: /select operator|change operator/i }))
 }
 
 it('serves the real recharge screen at /customer/utilities/mobile-recharge', async () => {
   mountAt('/customer/utilities/mobile-recharge')
-  await openOperators()
+  await openOperators('7011605451')
 
   // Served by GET /v1/recharge/operators. `BSNL Top-up` is the giveaway: the
   // mock's four buttons said plain "BSNL", which cannot say which of the two
@@ -105,7 +113,7 @@ it('serves the real recharge screen at /customer/utilities/mobile-recharge', asy
 
 it('serves the real DTH screen at /customer/utilities/dth', async () => {
   mountAt('/customer/utilities/dth')
-  await openOperators()
+  await openOperators('3012763522')
 
   expect(await screen.findByRole('button', { name: /Tata Play/ })).toBeInTheDocument()
   // The DTH identifier is labelled by the operator, not by one word for all five.
@@ -118,19 +126,31 @@ it('serves the recharge history at /customer/utilities/recharges', async () => {
   expect(await screen.findByText(/my recharges/i)).toBeInTheDocument()
 })
 
-it('keeps electricity on the client-side demo mock', async () => {
-  // PRD §3 keeps utilities out of v1; the 2026-11-28 exception permits these
-  // screens only as a client-side mock with no backend route or table. If this
-  // ever starts rendering a server-driven operator list, something has built
-  // out of scope.
+it('serves the live electricity biller list at /customer/utilities/electricity', async () => {
   mountAt('/customer/utilities/electricity')
 
-  expect(await screen.findByText(/demo/i)).toBeInTheDocument()
-  expect(screen.getByText(/BBPS/i)).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: /BESCOM \(Karnataka\)/ })).toBeInTheDocument()
+  expect(screen.queryByText(/demo/i)).not.toBeInTheDocument()
+  expect(screen.queryByText(/BBPS/i)).not.toBeInTheDocument()
 })
 
-it('keeps bill payment on the client-side demo mock', async () => {
+it('serves the live postpaid operator list at /customer/utilities/postpaid', async () => {
+  mountAt('/customer/utilities/postpaid')
+
+  expect(await screen.findByRole('button', { name: /Airtel Postpaid/ })).toBeInTheDocument()
+  expect(screen.queryByText(/demo/i)).not.toBeInTheDocument()
+})
+
+it('serves the live FASTag issuer list at /customer/utilities/fastag', async () => {
+  mountAt('/customer/utilities/fastag')
+
+  expect(await screen.findByRole('button', { name: /ICICI Bank FASTag/ })).toBeInTheDocument()
+  expect(screen.queryByText(/demo/i)).not.toBeInTheDocument()
+})
+
+it('sends the old bill-payment route back to the utilities hub', async () => {
   mountAt('/customer/utilities/bill-payment')
 
-  expect(await screen.findByText(/demo/i)).toBeInTheDocument()
+  expect(await screen.findByText(/electricity bill/i)).toBeInTheDocument()
+  expect(screen.queryByText(/demo/i)).not.toBeInTheDocument()
 })

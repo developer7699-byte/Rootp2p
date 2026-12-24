@@ -58,7 +58,8 @@ describe('the operator table', () => {
 
   it('matches a code case-insensitively but refuses one it does not sell', () => {
     expect(findOperator('rc')?.code).toBe('RC');
-    // A real A1Topup electricity code. The vendor would accept it; we do not.
+    // Electricity codes are not in this table. `RechargeService` accepts one
+    // only when it is on the vendor's live biller list.
     expect(findOperator('BESCOM')).toBeNull();
     expect(findOperator('')).toBeNull();
   });

@@ -28,7 +28,8 @@ function stubFetch(
       status: init.status ?? 200,
       // One body for every call, or a queue consumed in order for the calls
       // that chain — DTH detection is two requests, not one.
-      text: () => Promise.resolve(bodies.length > 1 ? bodies.shift()! : bodies[0]),
+      text: () =>
+        Promise.resolve(bodies.length > 1 ? bodies.shift()! : bodies[0]),
     }),
   );
   global.fetch = fn;
@@ -75,7 +76,12 @@ const DTH_OPERATOR = JSON.stringify({
 
 const DTH_INFO = JSON.stringify({
   error: '0',
-  DATA: { VC: '3012763522', Name: 'MR Milind .', Balance: '278.25', 'PIN Code': '422009' },
+  DATA: {
+    VC: '3012763522',
+    Name: 'MR Milind .',
+    Balance: '278.25',
+    'PIN Code': '422009',
+  },
   Message: 'Offer Successfully Checked',
 });
 
@@ -206,15 +212,28 @@ describe('detectMobile', () => {
 
   it('reads the customer’s mistake apart from everything else', async () => {
     stubFetch(refused('Invalid mobile number'));
-    await expect(
-      new A1PlanAdapter().detectMobile('1'),
-    ).rejects.toBeInstanceOf(PlanLookupNotFound);
+    await expect(new A1PlanAdapter().detectMobile('1')).rejects.toBeInstanceOf(
+      PlanLookupNotFound,
+    );
   });
 });
 
 describe('detectDth', () => {
   it('detects the brand and the subscriber’s standing balance', async () => {
-    const fn = stubFetch([DTH_OPERATOR, DTH_INFO]);
+    const fn = stubFetch([
+      DTH_OPERATOR,
+      refused('Unknown sandbox endpoint'),
+      DTH_INFO,
+      JSON.stringify({
+        error: '0',
+        DATA: {
+          VC: '3012763522',
+          Name: 'MR Milind .',
+          Rmn: '98XXXXXX10',
+          Address: 'Sample address',
+        },
+      }),
+    ]);
     const detected = await new A1PlanAdapter().detectDth('3012763522');
 
     expect(detected).toEqual({
@@ -223,16 +242,26 @@ describe('detectDth', () => {
       subscriberName: 'MR Milind .',
       // Their balance with their DTH operator, not with us.
       balanceInr: '278.25',
+      registeredMobile: '98XXXXXX10',
+      address: 'Sample address',
+      lastRechargeDate: null,
     });
     expect(urlOf(fn, 0).pathname).toContain('dthOperatorCheck');
-    expect(urlOf(fn, 1).pathname).toContain('dthInfoCheck');
+    expect(urlOf(fn, 1).pathname).toContain('dthInfoWithLastRecharge');
+    expect(urlOf(fn, 2).pathname).toContain('dthInfoCheck');
+    expect(urlOf(fn, 3).pathname).toContain('dthBasicInfo');
   });
 
   it('keeps the brand when the account lookup fails', async () => {
     // The brand is what the recharge needs; the balance is what the panel
     // would merely like. A quota error on the second call must not cost the
     // customer the first.
-    stubFetch([DTH_OPERATOR, refused('Daily limit reached')]);
+    stubFetch([
+      DTH_OPERATOR,
+      refused('Daily limit reached'),
+      refused('Daily limit reached'),
+      refused('Daily limit reached'),
+    ]);
     const detected = await new A1PlanAdapter().detectDth('3012763522');
 
     expect(detected.operatorCode).toBe('ATV');
@@ -242,7 +271,12 @@ describe('detectDth', () => {
 
   it('does not call the account lookup for a brand we cannot sell', async () => {
     const fn = stubFetch(
-      JSON.stringify({ ERROR: '0', STATUS: '1', DthName: 'NEW TV', DthOpCode: 'NTV' }),
+      JSON.stringify({
+        ERROR: '0',
+        STATUS: '1',
+        DthName: 'NEW TV',
+        DthOpCode: 'NTV',
+      }),
     );
     const detected = await new A1PlanAdapter().detectDth('3012763522');
 
@@ -253,9 +287,9 @@ describe('detectDth', () => {
 
   it('tells the customer a card the vendor does not recognise', async () => {
     stubFetch(refused('Invalid DTH number'));
-    await expect(
-      new A1PlanAdapter().detectDth('1'),
-    ).rejects.toBeInstanceOf(PlanLookupNotFound);
+    await expect(new A1PlanAdapter().detectDth('1')).rejects.toBeInstanceOf(
+      PlanLookupNotFound,
+    );
   });
 });
 
@@ -367,15 +401,33 @@ describe('failures', () => {
   it.each([
     ['Authentication fail', 'INVALID_CREDENTIALS'],
     ['Paramenter is missing: username', 'MISSING_PARAMETER'],
-    ['Daily limit reached (2000/2000 hits on Starter). Resets at midnight.', 'DAILY_LIMIT'],
+    [
+      'Daily limit reached (2000/2000 hits on Starter). Resets at midnight.',
+      'DAILY_LIMIT',
+    ],
     ['Insufficient balance', 'LOW_BALANCE'],
-    ['Invalid circle code. Use /sandbox_api/... with a code from the Circle Code List.', 'INVALID_CIRCLE'],
-    ['This operator is not enabled on the Plan API yet. Contact admin.', 'OPERATOR_NOT_ENABLED'],
-    ['Unknown sandbox endpoint. Available: operatorCircleFetch, planFetch', 'NOT_IN_SANDBOX'],
+    [
+      'Invalid circle code. Use /sandbox_api/... with a code from the Circle Code List.',
+      'INVALID_CIRCLE',
+    ],
+    [
+      'This operator is not enabled on the Plan API yet. Contact admin.',
+      'OPERATOR_NOT_ENABLED',
+    ],
+    [
+      'Unknown sandbox endpoint. Available: operatorCircleFetch, planFetch',
+      'NOT_IN_SANDBOX',
+    ],
     ['No active subscription. Please subscribe to a plan.', 'NO_SUBSCRIPTION'],
+    [
+      'This IP address is not whitelisted for your account.',
+      'IP_NOT_WHITELISTED',
+    ],
   ])('reads %s as %s', async (message, reason) => {
     stubFetch(refused(message));
-    await expect(new A1PlanAdapter().mobilePlans('A', '49')).rejects.toMatchObject({
+    await expect(
+      new A1PlanAdapter().mobilePlans('A', '49'),
+    ).rejects.toMatchObject({
       name: 'PlanLookupUnavailable',
       reason,
     });
@@ -411,11 +463,122 @@ describe('failures', () => {
     });
   });
 
-  it('reads an unreachable host as unavailable, never as an answer', async () => {
-    global.fetch = jest.fn().mockRejectedValue(
-      Object.assign(new Error('timed out'), { name: 'TimeoutError' }),
+  it('keeps electricity, FASTag and postpaid rows from the operator list', async () => {
+    stubFetch(
+      JSON.stringify({
+        ERROR: '0',
+        STATUS: '1',
+        RDATA: [
+          { Service: 'mobile', OpCode: 'A', Name: 'Airtel' },
+          {
+            Service: 'electricity',
+            OpCode: 'BESCOM',
+            Name: 'BESCOM (Karnataka)',
+          },
+          { Service: 'fastag', OpCode: 'ICF', Name: 'ICICI Bank FASTag' },
+          { Service: 'postpaid', OpCode: 'PAT', Name: 'Airtel Postpaid' },
+          { Service: 'gas', OpCode: 'MGL', Name: 'Mahanagar Gas' },
+        ],
+      }),
     );
-    await expect(new A1PlanAdapter().detectMobile('9876543210')).rejects.toMatchObject({
+    const adapter = new A1PlanAdapter();
+
+    await expect(adapter.billOperators('electricity')).resolves.toEqual([
+      { code: 'BESCOM', name: 'BESCOM (Karnataka)', service: 'electricity' },
+    ]);
+    await expect(adapter.billOperators('fastag')).resolves.toEqual([
+      { code: 'ICF', name: 'ICICI Bank FASTag', service: 'fastag' },
+    ]);
+    await expect(adapter.billOperators('postpaid')).resolves.toEqual([
+      { code: 'PAT', name: 'Airtel Postpaid', service: 'postpaid' },
+    ]);
+  });
+
+  it('keeps circle codes as strings, including a leading zero', async () => {
+    stubFetch(
+      JSON.stringify({
+        ERROR: '0',
+        RDATA: [
+          { Circle: 'PUNJAB', CircleCode: '02' },
+          { Circle: 'DELHI', CircleCode: '10' },
+        ],
+      }),
+    );
+    await expect(new A1PlanAdapter().circles()).resolves.toEqual([
+      { code: '02', name: 'PUNJAB' },
+      { code: '10', name: 'DELHI' },
+    ]);
+  });
+
+  it('reads R-offer prices as strings', async () => {
+    stubFetch(
+      JSON.stringify({
+        ERROR: '0',
+        RDATA: [{ price: '29', ofrtext: '2GB data' }],
+      }),
+    );
+    await expect(
+      new A1PlanAdapter().roffers('A', '9876543210'),
+    ).resolves.toEqual([{ priceInr: '29.00', text: '2GB data' }]);
+  });
+
+  it('prints the vendor bill figures and drops NA blanks', async () => {
+    stubFetch([
+      JSON.stringify({
+        ERROR: '0',
+        RDATA: [
+          { Service: 'fastag', OpCode: 'ICF', Name: 'ICICI Bank FASTag' },
+        ],
+      }),
+      JSON.stringify({
+        ERROR: '0',
+        BILLDEATILS: {
+          Name: 'NA',
+          DueAmount: '100.00',
+          DueDate: '2026-08-08',
+          BillDate: 'NA',
+          Balance: '115',
+        },
+      }),
+    ]);
+
+    await expect(
+      new A1PlanAdapter().fetchBill('fastag', 'ICF', 'KA01AB1234'),
+    ).resolves.toEqual({
+      operatorCode: 'ICF',
+      consumerNumber: 'KA01AB1234',
+      customerName: null,
+      dueAmountInr: '100.00',
+      dueDate: '2026-08-08',
+      billDate: null,
+      balanceInr: '115',
+      billNumber: null,
+      billPeriod: null,
+    });
+  });
+
+  it('refuses a biller code the vendor list does not contain', async () => {
+    stubFetch(
+      JSON.stringify({
+        ERROR: '0',
+        RDATA: [{ Service: 'electricity', OpCode: 'BESCOM', Name: 'BESCOM' }],
+      }),
+    );
+
+    await expect(
+      new A1PlanAdapter().fetchBill('electricity', 'NOPE', '123456'),
+    ).rejects.toMatchObject({ reason: 'INVALID_OPERATOR' });
+  });
+
+  it('reads an unreachable host as unavailable, never as an answer', async () => {
+    global.fetch = jest
+      .fn()
+      .mockRejectedValue(
+        Object.assign(new Error('timed out'), { name: 'TimeoutError' }),
+      );
+    await expect(
+      new A1PlanAdapter().detectMobile('9876543210'),
+    ).rejects.toMatchObject({
       reason: 'UNREACHABLE',
     });
   });

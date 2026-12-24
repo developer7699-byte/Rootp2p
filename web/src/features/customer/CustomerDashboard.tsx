@@ -133,6 +133,14 @@ export function CustomerDashboard() {
       navigate('/customer/game-topup')
       return
     }
+    if (cat === 'electricity') {
+      navigate('/customer/utilities/electricity')
+      return
+    }
+    if (cat === 'fastag') {
+      navigate('/customer/utilities/fastag')
+      return
+    }
     navigate(cat ? `/customer/utilities?service=${encodeURIComponent(cat)}` : '/customer/utilities')
   }
 

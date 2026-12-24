@@ -924,8 +924,16 @@ export async function rejectWithdrawal(id: string, reason: string): Promise<Admi
 }
 
 /** Live A1Topup float (`AdminGuard` — SUPER_ADMIN only). */
-export async function fetchAdminRechargeBalance(): Promise<{ balanceInr: string }> {
-  return api<{ balanceInr: string }>('/admin/recharge/balance')
+export async function fetchAdminRechargeBalance(): Promise<{
+  balanceInr: string | null
+  plan?: {
+    planName: string
+    daysLeft: number | null
+    hitsLeftToday: number | null
+    dailyHitLimit: number | null
+  } | null
+}> {
+  return api('/admin/recharge/balance')
 }
 
 /**

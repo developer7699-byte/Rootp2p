@@ -68,7 +68,7 @@ export function QuickUtilitiesSection({ onOpenBills }: QuickUtilitiesSectionProp
       color: 'text-amber-600 dark:text-amber-400',
       bg: 'bg-yellow-500/15',
       cat: 'electricity' as const,
-      live: false,
+      live: true,
     },
     {
       id: 'dth',

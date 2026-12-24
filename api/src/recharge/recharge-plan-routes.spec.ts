@@ -70,13 +70,43 @@ class StubPlans implements PlanProvider {
     this.calls.push(`detectDth:${number}`);
     return this.answer(DETECTED_DTH);
   }
-  mobilePlans(operatorCode: string, planCircleCode: string): Promise<PlanCategory[]> {
+  mobilePlans(
+    operatorCode: string,
+    planCircleCode: string,
+  ): Promise<PlanCategory[]> {
     this.calls.push(`mobilePlans:${operatorCode}:${planCircleCode}`);
     return this.answer(CATEGORIES);
   }
   usage(): Promise<PlanApiUsage> {
     this.calls.push('usage');
     return this.answer(USAGE);
+  }
+  billOperators(): Promise<never[]> {
+    return Promise.resolve([]);
+  }
+  circles(): Promise<Array<{ code: string; name: string }>> {
+    this.calls.push('circles');
+    return this.answer([{ code: '02', name: 'PUNJAB' }]);
+  }
+  roffers(
+    operatorCode: string,
+    mobile: string,
+  ): Promise<Array<{ priceInr: string; text: string }>> {
+    this.calls.push(`roffers:${operatorCode}:${mobile}`);
+    return this.answer([{ priceInr: '29.00', text: '2GB data' }]);
+  }
+  dthPlans(operatorCode: string): Promise<{
+    operatorName: string;
+    packs: Array<{ language: string; packCount: string }>;
+  }> {
+    this.calls.push(`dthPlans:${operatorCode}`);
+    return this.answer({
+      operatorName: 'AIRTEL DTH',
+      packs: [{ language: 'Hindi', packCount: '1' }],
+    });
+  }
+  fetchBill(): Promise<never> {
+    return Promise.reject(new Error('not used'));
   }
 
   private answer<T>(value: T): Promise<T> {
@@ -268,5 +298,53 @@ describe('GET /v1/admin/recharge/balance', () => {
       plan: null,
       problems: { float: 'UNAVAILABLE', plan: 'DAILY_LIMIT' },
     });
+  });
+});
+
+describe('GET /v1/recharge/circles', () => {
+  it('keeps a leading-zero circle code as the vendor sent it', async () => {
+    const res = await controller.circles();
+
+    expect(data<{ circles: Array<{ code: string }> }>(res).circles).toEqual([
+      { code: '02', name: 'PUNJAB' },
+    ]);
+    expect(plans.calls).toEqual(['circles']);
+  });
+});
+
+describe('GET /v1/recharge/roffers', () => {
+  it('asks only for a mobile operator and a valid number', async () => {
+    const res = await controller.roffers('A', '9876543210');
+
+    expect(data<{ offers: Array<{ priceInr: string }> }>(res).offers).toEqual([
+      { priceInr: '29.00', text: '2GB data' },
+    ]);
+    expect(plans.calls).toEqual(['roffers:A:9876543210']);
+  });
+
+  it('refuses a DTH operator before spending a vendor hit', async () => {
+    await expect(
+      controller.roffers('ATV', '9876543210'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(plans.calls).toEqual([]);
+  });
+});
+
+describe('GET /v1/recharge/dth-plans', () => {
+  it('serves the language and pack-count summary', async () => {
+    const res = await controller.dthPlans('ATV');
+
+    expect(data(res)).toEqual({
+      operatorName: 'AIRTEL DTH',
+      packs: [{ language: 'Hindi', packCount: '1' }],
+    });
+    expect(plans.calls).toEqual(['dthPlans:ATV']);
+  });
+
+  it('refuses a mobile operator before spending a vendor hit', async () => {
+    await expect(controller.dthPlans('A')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(plans.calls).toEqual([]);
   });
 });

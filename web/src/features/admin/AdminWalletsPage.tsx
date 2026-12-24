@@ -220,9 +220,19 @@ export function AdminWallets() {
                   {rechargeFloat.isPending
                     ? '…'
                     : rechargeFloat.isSuccess
-                      ? `₹${grp2(rechargeFloat.data.balanceInr)}`
+                      ? rechargeFloat.data.balanceInr
+                        ? `₹${grp2(rechargeFloat.data.balanceInr)}`
+                        : 'Unavailable'
                       : 'Unavailable'}
                 </span>
+                {rechargeFloat.data?.plan && (
+                  <span className="text-nx-muted">
+                    · {rechargeFloat.data.plan.planName}
+                    {rechargeFloat.data.plan.hitsLeftToday != null
+                      ? ` · ${rechargeFloat.data.plan.hitsLeftToday} hits left`
+                      : ''}
+                  </span>
+                )}
               </span>
             )}
             <button

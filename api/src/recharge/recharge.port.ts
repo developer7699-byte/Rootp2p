@@ -31,6 +31,9 @@ export interface PlaceRechargeRequest {
   number: string;
   /** Rupees, as a string. The vendor refuses anything under ₹10. */
   amountInr: string;
+  /** Biller-specific extras. Omitted when the board does not ask for them. */
+  value1?: string | null;
+  value2?: string | null;
   /**
    * Our order id, sent as their `orderid`. Theirs to refuse if repeated,
    * which is a second idempotency guard underneath our own.
