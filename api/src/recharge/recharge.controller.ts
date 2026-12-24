@@ -12,17 +12,44 @@ import {
   Inject,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { CurrentUser, type AuthUser } from '../auth/current-user';
 import { AdminGuard, RequiresAdmin } from '../auth/v1/admin.guard';
 import { MoneyGateGuard, RequiresMoneyGate } from '../auth/v1/money-gate.guard';
 import { ok, pageOffset, pageSize } from '../common/http';
 import { IdempotencyKey } from '../common/idempotency.decorator';
 import { V1AuthGuard } from '../v1/v1-auth.guard';
-import { CIRCLES, MIN_RECHARGE_INR, OPERATORS } from './operators';
+import {
+  CIRCLES,
+  MIN_RECHARGE_INR,
+  OPERATORS,
+  findOperator,
+  numberRule,
+} from './operators';
+import {
+  PLAN_PROVIDER,
+  PlanLookupNotFound,
+  PlanLookupUnavailable,
+  type DetectedDthOperator,
+  type DetectedMobileOperator,
+  type PlanProvider,
+} from './plan.port';
 import { BuyRechargeDto } from './recharge.dto';
 import { RECHARGE_PROVIDER, type RechargeProvider } from './recharge.port';
 import { RechargeService } from './recharge.service';
 import { DisplayIdPipe } from '../common/display-id.pipe';
+
+/**
+ * Every route below that reaches the plan host costs a vendor hit, and the
+ * vendor bills per hit against a daily quota. The global budget is 120 a
+ * minute, which one script could turn into a spent quota before lunch; a
+ * person typing a phone number needs nothing like it.
+ *
+ * Plan lists are cached for two hours per operator-and-circle, so the limit
+ * bites on detection, which is the call that cannot be cached — every number
+ * is a different answer.
+ */
+const VENDOR_LOOKUP_LIMIT = { default: { ttl: 60_000, limit: 20 } };
 
 /**
  * Mobile and DTH recharge (docs/superpowers/specs/2026-12-15-mobile-recharge-
@@ -41,6 +68,7 @@ export class RechargeController {
   constructor(
     private readonly recharges: RechargeService,
     @Inject(RECHARGE_PROVIDER) private readonly provider: RechargeProvider,
+    @Inject(PLAN_PROVIDER) private readonly plansProvider: PlanProvider,
   ) {}
 
   /**
@@ -166,6 +194,159 @@ export class RechargeController {
   @UseGuards(AdminGuard)
   @RequiresAdmin()
   async balance() {
-    return ok({ balanceInr: await this.provider.balanceInr() });
+    /**
+     * Both halves of our standing with A1Topup, in one call, because round
+     * `recharge-plan-api-2026-12-24` Q5 asked for one panel showing them
+     * together. They are two different hosts with two different credentials
+     * and they fail independently, so neither is allowed to blank the other:
+     * a dead plan host must not hide a float that is about to run out.
+     *
+     * `plan` is null, with the reason in `problems`, when the plan host will
+     * not answer. The path keeps its name because it is a published contract
+     * (`docs/API-RECHARGE.md`) and `plan` is additive to it.
+     */
+    const [float, plan] = await Promise.allSettled([
+      this.provider.balanceInr(),
+      this.plansProvider.usage(),
+    ]);
+
+    const problems: Record<string, string> = {};
+    if (float.status === 'rejected') {
+      problems.float = reasonOf(float.reason);
+    }
+    if (plan.status === 'rejected') {
+      problems.plan = reasonOf(plan.reason);
+    }
+
+    return ok({
+      balanceInr: float.status === 'fulfilled' ? float.value : null,
+      plan: plan.status === 'fulfilled' ? plan.value : null,
+      ...(Object.keys(problems).length > 0 ? { problems } : {}),
+    });
   }
+
+  /**
+   * Who a number belongs to, before the customer picks anything.
+   *
+   * A **suggestion, never a decision**: the response names the operator and,
+   * when it is one we sell, its code — and the screen pre-selects rather than
+   * commits (round `recharge-plans-and-operator-detect-2026-12-17` Q2).
+   * Number portability means detection is occasionally wrong, and a wrong
+   * operator is a recharge delivered to the wrong network with no error from
+   * anyone, so the customer keeps the last word.
+   *
+   * **`planCircleCode` is not a recharge parameter.** It belongs to the plan
+   * host's own circle table, which is a different numbering from the one
+   * `POST /v1/recharge/orders` accepts — `02` is Punjab there and West Bengal
+   * here. Hand it to `GET /v1/recharge/plans` and nowhere else; the recharge
+   * itself wants `circleCode` omitted, which lets A1Topup resolve the circle.
+   *
+   * The number's shape is checked here, before the vendor is called, because
+   * a mistyped number would otherwise cost a paid lookup to be told what
+   * `operators.ts` already knows.
+   */
+  @Get('v1/recharge/detect')
+  @Throttle(VENDOR_LOOKUP_LIMIT)
+  async detect(
+    @Query('number') number?: string,
+    @Query('service') service?: string,
+  ) {
+    const trimmed = (number ?? '').trim();
+    const kind = service?.trim().toUpperCase() === 'DTH' ? 'DTH' : 'MOBILE';
+
+    const rule = numberRule(kind);
+    if (!rule.pattern.test(trimmed)) {
+      throw new BadRequestException(rule.hint);
+    }
+
+    return ok(
+      await this.lookup<DetectedDthOperator | DetectedMobileOperator>(() =>
+        kind === 'DTH'
+          ? this.plansProvider.detectDth(trimmed)
+          : this.plansProvider.detectMobile(trimmed),
+      ),
+    );
+  }
+
+  /**
+   * The prepaid plans one operator sells in one circle.
+   *
+   * Mobile only, and that is the vendor's doing rather than ours: its DTH
+   * plan call answers a language-and-pack-count summary with no rupee figure
+   * in it, so there is nothing a DTH screen could put in front of a customer
+   * (round `recharge-plan-api-2026-12-24` Q3). DTH keeps the amount box.
+   *
+   * A plan is **a selection aid and not a price we promise**. Tapping one
+   * fills the amount box; what the money path does with that amount is
+   * unchanged, and `GET /v1/recharge/quote` is still what prices it. A plan
+   * list that is hours stale therefore cannot mis-charge anyone — the worst
+   * it can do is offer a pack the operator has retired, which the vendor
+   * answers `Failure` to and we refund.
+   */
+  @Get('v1/recharge/plans')
+  @Throttle(VENDOR_LOOKUP_LIMIT)
+  async plans(
+    @Query('operatorCode') operatorCode?: string,
+    @Query('planCircleCode') planCircleCode?: string,
+  ) {
+    const operator = findOperator((operatorCode ?? '').trim());
+    if (!operator || operator.service !== 'MOBILE') {
+      throw new BadRequestException(
+        'Plans are available for mobile operators only. Use the operator code from GET /v1/recharge/operators.',
+      );
+    }
+
+    const circle = (planCircleCode ?? '').trim();
+    // Shape only, and deliberately **not** checked against `CIRCLES`: that is
+    // the recharge host's table and this value belongs to the plan host's,
+    // which answers codes like `101` that ours has no room for. The vendor is
+    // the authority on its own codes and refuses a wrong one plainly.
+    if (!/^[0-9]{1,3}$/.test(circle)) {
+      throw new BadRequestException(
+        'planCircleCode must be the circle code from GET /v1/recharge/detect.',
+      );
+    }
+
+    return ok({
+      categories: await this.lookup(() =>
+        this.plansProvider.mobilePlans(operator.code, circle),
+      ),
+    });
+  }
+
+  /**
+   * The plan host's two failures, as HTTP.
+   *
+   * A lookup that cannot happen is a 503 and never an error the customer is
+   * asked to do something about: the screen drops back to the manual picker
+   * and the amount box, which is what it did before plans existed. A number
+   * the vendor does not recognise is a 404, because that one *is* the
+   * customer's to fix.
+   */
+  private async lookup<T>(call: () => Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (err) {
+      if (err instanceof PlanLookupNotFound) {
+        throw new NotFoundException(
+          'We could not identify that number. Pick the operator yourself and carry on.',
+        );
+      }
+      if (err instanceof PlanLookupUnavailable) {
+        throw new ServiceUnavailableException(
+          'Operator lookup is unavailable right now. Pick the operator yourself and carry on.',
+        );
+      }
+      throw err;
+    }
+  }
+}
+
+/**
+ * A reason code for the admin panel, never a message — a vendor message may
+ * carry our own credentials back at us, and this one is rendered on a screen.
+ */
+function reasonOf(err: unknown): string {
+  const reason = (err as { reason?: unknown })?.reason;
+  return typeof reason === 'string' && reason !== '' ? reason : 'UNAVAILABLE';
 }

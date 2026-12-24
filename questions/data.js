@@ -4397,3 +4397,79 @@ round({
     },
   ],
 });
+
+round({
+  id: 'recharge-plan-api-2026-12-24',
+  title: 'The plan API credentials arrived — and the sandbox means we did not need them to start',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'Where do the a1planapi credentials go, and do we start on the sandbox first?',
+      ctx: 'You said the plan credentials are in hand. They are not in api/.env yet — the only A1Topup secret there is A1TOPUP_TOKEN, which is the recharge host and answers "Authentication fail" on the plan host. Separately, I found something the last round did not know: a1planapi.com publishes a PUBLIC sandbox at /sandbox_api/ with its own username=sandbox&pwd=sandbox123. I probed all eight of its endpoints today, from a machine that is not whitelisted, and they answer. It even validates properly — unlike the recharge sandbox, which answered Success to operatorcode=ZZZ and so proved nothing. So the whole plan feature can be built and tested before your credential is touched. What your credential is actually needed for: the live wire shape, the daily hit cost, and circleList/operatorList, which the sandbox does not serve.',
+      o: [
+        'Build and test against /sandbox_api, then point one env switch at live once the credential is in api/.env as A1PLAN_USERNAME and A1PLAN_PWD',
+        'Put the credential in now and build straight against live — every call here is a read that moves no money',
+        'Sandbox only for this pass; do not add the live switch at all yet',
+      ],
+      r: 0,
+      why: 'Option 0 is the same shape the recharge adapter already has — a base-URL switch between sandbox and live — so it costs nothing new and keeps the credential out of the development loop entirely. Option 1 is tempting because these are reads, but planFetch is charged per hit against your wallet and against a daily quota, so building against live means paying for every test run and burning quota on retries. The sandbox is the free loop; live is where you confirm the shape once.',
+    },
+    {
+      id: 'Q2',
+      t: 'DTH auto-detection turns out to exist. Do you want it?',
+      ctx: 'I told you last round that tapping a DTH number cannot find the operator, because nothing maps a viewing card to a brand. That was wrong and I am correcting it. dthOperatorCheck takes a dthnumber and answers the brand — I probed it and a card number came back as AIRTEL DTH, DthOpCode ATV. There is more: dthInfoCheck returns the subscriber name and their CURRENT DTH balance (it answered Balance 278.25), and dthBasicInfo returns the name and registered address. So the DTH screen can show "Milind, Airtel Digital TV, balance Rs 278.25" before the customer picks an amount. The cost is one extra vendor call per number typed, against the daily quota.',
+      o: [
+        'Auto-detect brand and show name plus current balance, with the picker still there to overrule it',
+        'Auto-detect the brand only — skip the balance and name lookup',
+        'No DTH detection; keep the manual picker exactly as it is today',
+      ],
+      r: 0,
+      why: 'The balance is the thing that makes the screen worth building. "Your Airtel DTH has Rs 278" is the reason a person was going to recharge in the first place, and it is the one piece of information our screen cannot derive and the vendor can. Keeping the picker is the same reasoning you accepted for mobile last round: detection is occasionally wrong, and the customer must keep the last word.',
+    },
+    {
+      id: 'Q3',
+      t: 'DTH plan prices do not exist on this API. What goes on the DTH screen?',
+      ctx: 'This one is a genuine gap, not a correction. dthPlanFetch returns a summary with no prices in it at all — I called it for all five operators and got the identical body each time: a list of languages and how many packs exist in each (Hindi: 12, Telugu: 9, English: 7). No pack names, no rupee figures. The vendor documentation shows the same shape, so this is probably not a sandbox limitation. Mobile is completely different: planFetch returns real plans with real prices and descriptions, grouped under headings like Recommended Packs and Truly Unlimited. So mobile gets a plan list and DTH cannot have one from this vendor.',
+      o: [
+        'Mobile gets the plan list; DTH keeps the free amount box, with the detected balance shown above it',
+        'Show the DTH language/pack-count summary as-is, so the screen is not empty',
+        'Hold the mobile plan list too, until DTH can have one, so both screens stay identical',
+      ],
+      r: 0,
+      why: 'A language list with no prices and no pack names does not help anyone choose an amount, and putting it on screen implies a catalogue we cannot deliver. The DTH balance from Q2 is the useful number and it arrives from a different call. I would not hold mobile back for symmetry: the two services already differ in what the number means and what the vendor knows about it, and mobile plan lists are the part of your original request that this vendor can actually serve.',
+    },
+    {
+      id: 'Q4',
+      t: 'Plan fetch is charged per hit. Do we cache plan lists, and for how long?',
+      ctx: 'New constraint I did not know last round. planFetch costs a flat paisa amount per successful hit, debited from the A1Topup wallet, plus one hit against a daily quota (the sandbox plan shows 2000/day; your real plan will differ — usageStatus reports the real figure and is a free call). Without caching, every customer who types a number costs money, and so does every retry, every back-button and every refresh. A plan list for one operator in one circle is the same for every customer in that circle, so there are roughly 6 operators x 30 circles of distinct answers rather than one per customer.',
+      o: [
+        'Cache per operator+circle for 24 hours, served from our side, refreshed on first request after expiry',
+        'Cache for 1 hour — fresher, roughly 24x the vendor cost',
+        'No cache; call the vendor on every request and watch the quota',
+      ],
+      r: 0,
+      why: 'Operator prepaid plans change on the order of weeks, not hours, so an hour of freshness buys nothing real and costs 24 times as much. A day is also what makes the quota safe arithmetic rather than a gamble: 180 operator-circle pairs refreshed daily is 180 hits, against a quota in the thousands, no matter how many customers arrive. The free-amount box from the last round is what protects us if a cached price has gone stale — a customer can always type the figure they actually want.',
+    },
+    {
+      id: 'Q5',
+      t: 'Should usageStatus be on the admin panel?',
+      ctx: 'usageStatus returns the plan name, billing cycle, end date, daily hit limit and hits left today. It is a free call that does not consume quota, and the vendor documentation says to check it as often as you like. The reason to care: the day the plan expires or the daily quota runs out, plan fetch starts failing and the failure looks exactly like a vendor outage from inside our logs. The recharge /balance float has the same character and the same problem, and no screen shows it either.',
+      o: [
+        'Yes — one small A1Topup panel showing the recharge float balance and the plan quota together',
+        'Not a screen, but an alert when hits left drops below 10 percent or the plan expires within 3 days',
+        'Neither for now — this is operations, and it can wait until recharge is live',
+      ],
+      r: 0,
+      why: 'The float balance is already an unsolved version of this problem — Low Balance is a failure mode that reads as an operator fault and is really an ops fault — so this is one panel answering two questions, not a new piece of work. Option 1 is the better end state and I would build it second, because an alert needs a threshold and a delivery channel, and the panel needs neither.',
+    },
+  ],
+});
+
+answer('recharge-plan-api-2026-12-24', {
+  Q1: [0],
+  Q2: [0],
+  Q3: [0],
+  Q4: [1, 'cache for every 2 hours put this in env in hours'],
+  Q5: [0],
+});

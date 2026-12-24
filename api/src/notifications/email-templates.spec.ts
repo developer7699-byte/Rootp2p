@@ -19,7 +19,7 @@ describe('email-templates (multi-event mail system)', () => {
       'DEPOSIT',
       'WITHDRAWAL',
       'SETTLEMENT',
-      'DISPUTE', p 
+      'DISPUTE',
       'GIFT_CARD',
       'RECHARGE',
       'SECURITY',

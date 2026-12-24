@@ -133,61 +133,178 @@ on status code sees success on every failure; it must read the body.
 
 ---
 
-## The plan host — a second API we had recorded as non-existent
+## The plan host — `a1planapi.com`, observed 2026-12-24
 
-**Corrected 2026-12-17.** This file and the 2026-12-15 design both stated that
-A1Topup has no catalogue endpoint, and built the free-form amount field on that
-basis. **That was wrong.** The claim came from reading only the recharge
-integration guide, which documents `/api`, `/status`, `/balance` and the
-dispute calls and says nothing about the rest of the vendor's surface.
+**This section has now been wrong twice.** It first recorded that A1Topup has
+no catalogue endpoint at all. On 2026-12-17 that was corrected to four
+endpoints on a second host, with "no sandbox prefix documented" and the
+credentials a blocking client dependency. The vendor's own documentation
+(<https://a1planapi.com/documentation>) and read-only probes on 2026-12-24
+correct it a second time, and three of the corrections change what can be
+built.
 
-Four further endpoints exist, on a **different host with different
-credentials**:
+### There is a public sandbox, and it needs no credential of ours
 
-| Endpoint | Purpose |
-|---|---|
-| `GET https://a1planapi.com/planapi/operatorCircleFetch` | Operator + circle from a 10-digit mobile number |
-| `GET https://a1planapi.com/planapi/planFetch` | Prepaid plans for an operator + circle |
-| `GET https://a1planapi.com/planapi/dthPlanFetch` | DTH channel packs |
-| `GET https://a1planapi.com/planapi/rofferCheck` | Offers one specific subscriber qualifies for |
-
-Auth is **`username` + `pwd`**, not `token`. Probed read-only 2026-12-17: all
-four are live and validate their parameters (`Paramenter is missing: username`
-— the vendor's same misspelling as the recharge host, which is how we know it
-is the same operation), a nonsense path under `/planapi/` answers HTTP 404, and
-**our working recharge token answers `Authentication fail`** against them. The
-credentials are a new client dependency.
-
-```json
-// operatorCircleFetch, per the vendor's published example — NOT yet observed
-{"ERROR":"0","STATUS":"1","Operator":"AIRTEL","OpCode":"A",
- "Circle":"Andhra Pradesh","CircleCode":"49","Message":"Successfully"}
-
-// planFetch, same standing
-{"ERROR":"0","Operator":"Airtel",
- "RDATA":{"Recommended Packs":[{"rs":49,"validity":"1 day"}],
-          "Top DATA Packs":[],"Truly Unlimited":[]},
- "MESSAGE":"Operator Plan Successfully"}
+```
+https://a1planapi.com/sandbox_api/<endpoint>?username=sandbox&pwd=sandbox123
 ```
 
-Three things to know before building on these:
+Observed answering on 2026-12-24 from a machine that is **not whitelisted**.
+Those credentials are the vendor's own published ones, not ours. Eight
+endpoints are served — `operatorCircleFetch`, `planFetch`, `rofferCheck`,
+`dthBasicInfo`, `dthInfoCheck`, `dthPlanFetch`, `dthOperatorCheck`,
+`usageStatus`. Everything else, `operatorList` and `circleList` included,
+answers `Unknown sandbox endpoint. Available: …` and names those eight.
 
-- **`rs` is a JSON number**, not a string — the opposite of the recharge host,
-  which sends money as strings. `inrFromProvider` in `provider-money.ts`
-  already exists for exactly this (Rooter sends numbers too) and must be used
-  at this boundary.
-- **`RDATA` is a map whose keys are category names**, and those names vary by
-  operator. It is not a fixed schema.
-- **No sandbox prefix is documented** for this host. Every call is a read that
-  moves no money, but it means plan browsing from a dev machine may be hitting
-  live infrastructure.
-- **There is no DTH operator detection.** `operatorCircleFetch` takes
-  `mobileno`; a Subscriber ID or Viewing card number is not a phone number and
-  nothing maps one to a brand. Auto-detection is mobile-only.
+Error states are reachable by password, and by no other means:
 
-`OpCode` values match the codes in [operator codes](#operator-codes) — the
-example's `A` is Airtel, as ours is. `CircleCode` is up to two digits (`49`),
-which the existing `circleCode` DTO rule already accepts.
+| `pwd` | Observed answer |
+|---|---|
+| `sandbox123` | the success body, plus `"Sandbox":"Sample data"` |
+| `limit` | `Daily limit reached (2000/2000 hits on Starter). Resets at midnight.` |
+| `nobalance` | `Insufficient balance` |
+| anything else | `Authentication fail` |
+
+So plan browsing and operator detection **can be built and tested end to end
+before the client's credentials arrive**. Round
+`recharge-plans-and-operator-detect-2026-12-17` Q1 asked whether to wait for
+them on the grounds that nothing here can be verified without them. That
+premise no longer holds. What still needs the real credential is the live wire
+shape, the daily quota, the per-hit cost, and `circleList` / `operatorList`.
+
+Unlike the recharge sandbox — which answered `Success` to `operatorcode=ZZZ`
+and so could verify nothing — **this host validates its parameters**:
+
+| Probe | Observed answer |
+|---|---|
+| `planFetch` `operatorcode=A&circle=49` | the Airtel AP plan list |
+| `planFetch` `operatorcode=A&circle=13` | `Invalid circle code. Use /sandbox_api/... with a code from the Circle Code List.` |
+| `planFetch` `operatorcode=ZZZ` | `This operator is not enabled on the Plan API yet. Contact admin.` |
+| `planFetch` `operatorcode=ATV` | the same — DTH is not served by `planFetch` |
+| `planFetch` with no `circle` | `Paramenter is missing: circle` |
+| `dthPlanFetch` `operatorcode=ZZZ` | `Invalid operator code` |
+| `/planapi/nonsenseEndpoint` | HTTP 404 HTML |
+
+The `OpCode` values it answers with — `A`, `RC`, `V`, `I`, `ATV` — are the
+same codes `operators.ts` carries, so our transcription of the operator table
+is confirmed against the vendor for the first time.
+
+### The circle codes are a second, different numbering
+
+**The load-bearing finding, and the one that could have mis-delivered money.**
+
+| Probed number | `Circle` | `CircleCode` |
+|---|---|---|
+| `8125943396` | Chhattisgarh | `101` |
+| `9000000001` | Maharashtra | `90` |
+| `7000000002` | Madhya Pradesh | `93` |
+| `6000000003` | UP (West) | `97` |
+| `9876543210` | Punjab | `02` |
+
+`CIRCLES` in `operators.ts` — transcribed from the *recharge* guide — runs
+`0` to `27`, and `2` there is West Bengal while `02` here is Punjab. The two
+tables are unrelated numberings of the same thirty-odd circles, and the
+earlier note in this file that `CircleCode` is "up to two digits (`49`), which
+the existing `circleCode` DTO rule already accepts" was wrong on both counts:
+`101` is three digits, and `49` is not in `CIRCLE_CODES` so `isKnownCircle`
+rejects it anyway.
+
+**Never pass a detected `CircleCode` to `/recharge/api?circlecode=`.** It is
+one vendor table fed to the other vendor's endpoint. Our validation happens to
+catch it today — by accident, not by design.
+
+Nor do the names join: `UP (West)` against our `Uttar Pradesh West`, and
+`planFetch` answers `"Circle":"AP"` where `operatorCircleFetch` says
+`"Andhra Pradesh"`.
+
+No mapping table is needed, and none should be built. `operatorCircleFetch`
+returns `OpCode` and `CircleCode` together, and `planFetch` wants that same
+`CircleCode` — so the plan-host code travels from one plan-host call straight
+to the next and never leaves that host. The recharge call keeps `circlecode=0`
+and lets A1Topup resolve the circle, exactly as it does today.
+
+### DTH operator detection exists after all
+
+`dthOperatorCheck` takes `dthnumber` and answers the brand:
+
+```json
+{"ERROR":"0","STATUS":"1","DthNumber":"301XXXXX22","DthName":"AIRTEL DTH",
+ "DthOpCode":"ATV","Message":"Successfully","Sandbox":"Sample data"}
+```
+
+The 2026-12-15 design and round Q2 both state that nothing maps a viewing card
+to a brand and that auto-detection is therefore mobile-only. **Both are
+wrong.** `dthBasicInfo` and `dthInfoCheck` go further and return the
+subscriber's name, address, PIN code and current `Balance` — `dthInfoCheck`
+answered `"Balance":"278.25"` for the probed card.
+
+### DTH plans carry no prices
+
+`dthPlanFetch` answered the identical body for all five operators — a
+language-and-count summary with no packs and no rupee figure anywhere:
+
+```json
+{"ERROR":"0","Operator":"AIRTEL DTH",
+ "RDATA":{"Combo":[{"Language":"Hindi","PackCount":"12"}]},
+ "Sandbox":"Sample data"}
+```
+
+The vendor's published example shows the same shape. If live returns this too,
+**DTH plans cannot fill an amount** and the free-form box is all DTH has. Not
+confirmable without the credential.
+
+### `ERROR` is the success flag. `STATUS` is not
+
+`planFetch` answers `"STATUS":"0"` on a perfectly good plan list, while
+`operatorCircleFetch` answers `"STATUS":"1"` on its own success. Both observed.
+Branch on `ERROR === "0"` and treat `STATUS` as decoration. `dthBasicInfo` and
+`dthInfoCheck` use a lowercase `"error"` key and carry no `STATUS` at all.
+
+### Endpoints
+
+Auth is **`username` + `pwd`** as query parameters, not `token` — and like the
+recharge token they land in every access log on the way. Our working recharge
+token answers `Authentication fail` here; these are separate credentials.
+
+| Endpoint | Purpose | Sandbox | Billing |
+|---|---|---|---|
+| `operatorCircleFetch` | `mobileno` → operator + circle | yes | daily quota |
+| `planFetch` | `operatorcode` + `circle` → prepaid plans | yes | quota + per-hit paisa |
+| `rofferCheck` | `operatorcode` + `mobileno` → that subscriber's offers | yes | daily quota |
+| `dthOperatorCheck` | `dthnumber` → DTH brand | yes | daily quota |
+| `dthPlanFetch` | `operatorcode` → DTH pack summary | yes | daily quota |
+| `dthBasicInfo` / `dthInfoCheck` / `dthInfoWithLastRecharge` | VC → subscriber name, address, balance | yes | daily quota |
+| `usageStatus` | plan name, daily hit limit, hits left | yes | **free** |
+| `operatorList` / `circleList` | the vendor's own code tables | **no** | **free** |
+| `electricityBillFetch` / `postpaidBillFetch` / `fastagBillFetch` | bill fetch | **no** | direct wallet debit |
+| `/kyc/*` — PAN, GST, bank, voter, ~17 calls | identity verification | **no** | direct wallet debit |
+
+`circleList` is the authority for the codes above and is a free call, so the
+first thing to do once the credential lands is pull it and `operatorList` and
+check both against `operators.ts`.
+
+**Bill fetch and KYC are out of scope and stay out** (PRD §3; the 2026-12-15
+design's non-goals). Recorded here only because this file previously said no
+bill fetch exists anywhere in the vendor's surface, which was true of the
+recharge host and false of this one. The KYC set is a standing temptation for
+the verification tiers PRD §3 excludes from v1 — note it, do not build it.
+
+### Shapes to respect
+
+- **`rs` is a JSON number** (`19`, `299`), the opposite of the recharge host's
+  money-as-strings. `inrFromProvider` in `provider-money.ts` owns this
+  boundary, as it does for Rooter.
+- **`rofferCheck`'s `price` is a string** (`"29"`). Same vendor, same payload,
+  two conventions.
+- **`RDATA` is a map whose keys are category names and they vary** — observed
+  `Recommended Packs`, `Top DATA Packs`, `Truly Unlimited` for Airtel. Not a
+  fixed schema. `dthPlanFetch` keys it `Combo` with an entirely different row
+  shape.
+- **Leading zeros are significant.** `02` is Punjab; `2` is not. Keep the code
+  a string from wire to wire and never parse it to a number.
+- Plan rows carry a `desc` string (`DATA : 1.5 GB/day | COMBO : Unlimited
+  calls, 100 SMS/day`) that the published example omits.
+- Errors arrive as **HTTP 200**, as on the recharge host. Read the body.
 
 ---
 

@@ -13,6 +13,8 @@ vi.mock('@/features/recharge/recharge-adapter', async () => {
     ...actual,
     fetchOperators: vi.fn(),
     fetchQuote: vi.fn(),
+    fetchPlans: vi.fn(),
+    detectOperator: vi.fn(),
     buyRecharge: vi.fn(),
     fetchRecharge: vi.fn(),
   }
@@ -22,6 +24,8 @@ import { RechargePage } from './RechargePage'
 import {
   fetchOperators,
   fetchQuote,
+  fetchPlans,
+  detectOperator,
   buyRecharge,
   fetchRecharge,
   type ServiceType,
@@ -29,6 +33,8 @@ import {
 
 const mockFetchOperators = vi.mocked(fetchOperators)
 const mockFetchQuote = vi.mocked(fetchQuote)
+const mockFetchPlans = vi.mocked(fetchPlans)
+const mockDetect = vi.mocked(detectOperator)
 const mockBuyRecharge = vi.mocked(buyRecharge)
 const mockFetchRecharge = vi.mocked(fetchRecharge)
 
@@ -92,6 +98,20 @@ beforeEach(() => {
     minAmountInr: '10',
   })
   mockFetchQuote.mockResolvedValue(QUOTE_299)
+  // Detection succeeding is the ordinary path, and the plan list needs it:
+  // the operator comes from the picker but the circle comes from the number.
+  mockDetect.mockResolvedValue({
+    operatorCode: 'RC',
+    operatorName: 'Jio',
+    planCircleCode: '02',
+    circleName: 'West Bengal',
+  })
+  mockFetchPlans.mockResolvedValue([
+    {
+      name: 'Recommended Packs',
+      plans: [{ amountInr: '299.00', validity: '28 days', description: 'DATA : 1.5 GB/day' }],
+    },
+  ])
   mockBuyRecharge.mockResolvedValue(order())
   mockFetchRecharge.mockResolvedValue(order())
 })
@@ -112,8 +132,30 @@ function mount(service: ServiceType = 'MOBILE') {
   )
 }
 
-/** The picker is a dropdown. Open it; the operators are inside. */
+/** A number the screen accepts, so the rest of the form appears at all. */
+async function enterNumber(
+  user: ReturnType<typeof userEvent.setup>,
+  value = '9876543210',
+) {
+  const field = await screen.findByLabelText(/mobile number|subscriber id|card number|customer id/i)
+  if ((field as HTMLInputElement).value === value) return
+  await user.clear(field)
+  await user.type(field, value)
+}
+
+/**
+ * The picker is a dropdown, and it only exists once the screen has a number:
+ * nothing but the number field is on screen before that.
+ */
 async function openOperators(user: ReturnType<typeof userEvent.setup>) {
+  await enterNumber(user)
+  // "Change" opens the list itself. Clicking the trigger afterwards would
+  // toggle it shut again.
+  const change = screen.queryByRole('button', { name: /^Change$/ })
+  if (change) {
+    await user.click(change)
+    return
+  }
   await user.click(await screen.findByRole('button', { name: /select operator/i }))
 }
 
@@ -127,15 +169,14 @@ async function chooseOperator(
 }
 
 /** Fill in a valid recharge and submit it. */
-async function payFor(number: string, amount = '299') {
+async function payFor(number: string) {
   const user = userEvent.setup()
+  await enterNumber(user, number)
   await chooseOperator(user, /^Jio$/)
-  await user.clear(screen.getByLabelText(/Mobile number/i))
-  await user.type(screen.getByLabelText(/Mobile number/i), number)
-  await user.clear(screen.getByLabelText(/Amount/i))
-  await user.type(screen.getByLabelText(/Amount/i), amount)
+  // Mobile has no amount box any more: the plan is the amount.
+  await user.click(await screen.findByRole('button', { name: /^\u20b9299/ }))
   await waitFor(() => expect(mockFetchQuote).toHaveBeenCalled())
-  await user.click(await screen.findByRole('button', { name: /Pay/i }))
+  await user.click(await screen.findByRole('button', { name: /^Pay$/i }))
 }
 
 it('builds the operator picker from the server, not a hardcoded list', async () => {
@@ -183,9 +224,8 @@ it('prints the USDT figure the server computed, without recomputing it', async (
   const user = userEvent.setup()
   mount('MOBILE')
 
-  await screen.findByRole('button', { name: /select operator/i })
-  await user.clear(screen.getByLabelText(/Amount/i))
-  await user.type(screen.getByLabelText(/Amount/i), '299')
+  await enterNumber(user)
+  await user.click(await screen.findByRole('button', { name: /^\u20b9299/ }))
 
   // The amount is debounced before it is quoted; wait on the call rather
   // than on a clock.
@@ -203,9 +243,8 @@ it('asks the server for the quote rather than dividing the amount itself', async
   const user = userEvent.setup()
   mount('MOBILE')
 
-  await screen.findByRole('button', { name: /select operator/i })
-  await user.clear(screen.getByLabelText(/Amount/i))
-  await user.type(screen.getByLabelText(/Amount/i), '299')
+  await enterNumber(user)
+  await user.click(await screen.findByRole('button', { name: /^\u20b9299/ }))
 
   await waitFor(() => expect(mockFetchQuote).toHaveBeenCalledWith('299'))
 })
@@ -215,31 +254,29 @@ it('disables pay and says why when pricing is unavailable', async () => {
   mockFetchQuote.mockRejectedValue(new Error('Pricing is unavailable'))
   mount('MOBILE')
 
-  await screen.findByRole('button', { name: /select operator/i })
-  await user.clear(screen.getByLabelText(/Mobile number/i))
-  await user.type(screen.getByLabelText(/Mobile number/i), '9876543210')
-  await user.clear(screen.getByLabelText(/Amount/i))
-  await user.type(screen.getByLabelText(/Amount/i), '299')
+  await enterNumber(user)
+  await user.click(await screen.findByRole('button', { name: /^\u20b9299/ }))
 
   await waitFor(() => expect(mockFetchQuote).toHaveBeenCalledWith('299'))
 
   await waitFor(() =>
-    expect(screen.getByRole('button', { name: /Pay/i })).toBeDisabled(),
+    expect(screen.getByRole('button', { name: /^Pay$/i })).toBeDisabled(),
   )
   expect(await screen.findByText(/pricing is unavailable/i)).toBeInTheDocument()
 })
 
 it('refuses an amount below the vendor floor before anything is sent', async () => {
+  // DTH, because that is where a free-text amount still exists: mobile pays
+  // by plan, and the vendor's catalogue cannot offer a sub-floor price.
   const user = userEvent.setup()
-  mount('MOBILE')
+  mount('DTH')
 
-  await screen.findByRole('button', { name: /select operator/i })
-  await user.clear(screen.getByLabelText(/Mobile number/i))
-  await user.type(screen.getByLabelText(/Mobile number/i), '9876543210')
+  await enterNumber(user, '1234567890')
+  await chooseOperator(user, /Sun Direct/)
   await user.clear(screen.getByLabelText(/Amount/i))
   await user.type(screen.getByLabelText(/Amount/i), '5')
 
-  expect(screen.getByRole('button', { name: /Pay/i })).toBeDisabled()
+  expect(screen.getByRole('button', { name: /^Pay$/i })).toBeDisabled()
   expect(mockBuyRecharge).not.toHaveBeenCalled()
 })
 
@@ -247,13 +284,15 @@ it('refuses a mobile number that is not ten digits', async () => {
   const user = userEvent.setup()
   mount('MOBILE')
 
-  await screen.findByRole('button', { name: /select operator/i })
-  await user.clear(screen.getByLabelText(/Mobile number/i))
-  await user.type(screen.getByLabelText(/Mobile number/i), '98765')
-  await user.clear(screen.getByLabelText(/Amount/i))
-  await user.type(screen.getByLabelText(/Amount/i), '299')
+  await user.type(await screen.findByLabelText(/Mobile number/i), '98765')
 
-  expect(screen.getByRole('button', { name: /Pay/i })).toBeDisabled()
+  // A half-typed number buys nothing because there is nothing to buy with:
+  // the screen holds the operator, the plans and Pay back until the number
+  // is one the vendor could actually accept.
+  expect(await screen.findByText(/valid 10-digit/i)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /select operator/i })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Pay$/i })).toBeNull()
+  expect(mockBuyRecharge).not.toHaveBeenCalled()
 })
 
 it('accepts a DTH identifier the brand issues in its own length', async () => {
@@ -437,12 +476,12 @@ it('rotates the idempotency key after a purchase resolves, so an identical repea
   const user = userEvent.setup()
   mount('MOBILE')
 
-  await payFor('9876543210', '299')
+  await payFor('9876543210')
   await waitFor(() => expect(mockBuyRecharge).toHaveBeenCalledTimes(1))
   const firstKey = mockBuyRecharge.mock.calls[0][1]
 
   await user.click(await screen.findByRole('button', { name: /another recharge/i }))
-  await payFor('9876543210', '299')
+  await payFor('9876543210')
   await waitFor(() => expect(mockBuyRecharge).toHaveBeenCalledTimes(2))
 
   expect(mockBuyRecharge.mock.calls[1][1]).not.toBe(firstKey)

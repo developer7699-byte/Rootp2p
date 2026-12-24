@@ -8,9 +8,11 @@
  * properties — the browser never learns which provider is behind a purchase,
  * and a mock sits behind the same seam for every test and demo — and both
  * survive a second port. What does not survive is the interface itself.
- * `fulfilment.port.ts` addresses a pack by id out of a catalogue; A1Topup has
- * no catalogue endpoint and no packs, and a recharge is an operator, a circle,
- * a number and whatever amount the customer typed.
+ * `fulfilment.port.ts` addresses a pack by id out of a catalogue; a recharge
+ * is an operator, a circle, a number and whatever amount the customer typed.
+ * A1Topup does publish plan lists, but on a second host and as a selection aid
+ * only — nothing there is addressable as a pack, and no price on it is what
+ * the money path uses (`docs/vendor/a1topup/OBSERVED-API.md`).
  */
 export const RECHARGE_PROVIDER = Symbol('RECHARGE_PROVIDER');
 

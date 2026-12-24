@@ -208,16 +208,117 @@ number, and a 403 would confirm the id exists.
 Poll this after a purchase. Every 5 seconds for the first two minutes is
 plenty; it is normally settled inside one.
 
-## `GET /v1/admin/recharge/balance`
+## `GET /v1/recharge/detect`
 
-Admin only. Our float with A1Topup.
+**Added 2026-12-24.** Who a number belongs to, before the customer picks
+anything. `?number=` and `?service=MOBILE|DTH` (default `MOBILE`).
 
 ```json
-{ "success": true, "data": { "balanceInr": "10000.00" } }
+// MOBILE
+{ "success": true, "data": {
+  "operatorCode": "A", "operatorName": "AIRTEL",
+  "planCircleCode": "02", "circleName": "Punjab"
+} }
+
+// DTH
+{ "success": true, "data": {
+  "operatorCode": "ATV", "operatorName": "AIRTEL DTH",
+  "subscriberName": "MR Milind .", "balanceInr": "278.25"
+} }
 ```
 
-Worth a dashboard tile: when this hits zero every recharge starts failing, and
-the vendor reports it in a way that looks like an operator outage.
+**Three things to get right here, and the first one is the dangerous one.**
+
+**`planCircleCode` is not `circleCode`.** It belongs to a different host with
+a different circle table — `02` is Punjab there and West Bengal on the
+recharge host, and it answers three-digit codes our recharge table has no room
+for. Send it to `GET /v1/recharge/plans` and **nowhere else**. A recharge
+still sends no circle at all.
+
+**`operatorCode` can be null while `operatorName` is set.** BSNL is the live
+case: the vendor detects one brand, and we sell two products (`BT` top-up,
+`BR` special tariff) that nothing in a detection distinguishes. Show the name,
+leave the picker alone.
+
+**Pre-select, never decide.** Number portability means detection is sometimes
+wrong, and a wrong operator is a recharge delivered to the wrong network with
+no error from anyone. The customer keeps the last word.
+
+`balanceInr` on DTH is the subscriber's balance **with their DTH operator**,
+not with us. It comes from a second vendor call and is null when that call
+fails; the brand survives either way.
+
+| Code | Meaning |
+|---|---|
+| 400 | The number's shape is wrong for the service. Checked before the vendor is called |
+| 404 | The vendor does not recognise the number. Tell the customer, keep the picker |
+| 429 | 20 a minute. Every detection is a billed vendor call |
+| 503 | The lookup is down. **Not an error to show** — fall back to the picker |
+
+## `GET /v1/recharge/plans`
+
+**Added 2026-12-24.** What one operator sells in one circle.
+`?operatorCode=` and `?planCircleCode=`, the latter from `detect`.
+
+```json
+{ "success": true, "data": { "categories": [
+  { "name": "Recommended Packs", "plans": [
+      { "amountInr": "299.00", "validity": "28 days",
+        "description": "DATA : 1.5 GB/day | COMBO : Unlimited calls" }
+  ] },
+  { "name": "Truly Unlimited", "plans": [ … ] }
+] } }
+```
+
+**Mobile only.** The vendor's DTH plan call answers a language-and-pack-count
+summary with no price in it, so there is nothing a DTH screen could show. DTH
+keeps the amount box.
+
+**`name` is the vendor's own heading and varies by operator.** Render what
+arrives; do not map it to headings of your own.
+
+**A plan is a selection aid, not a price we promise.** Tapping one fills the
+amount box, and `GET /v1/recharge/quote` still prices it — the money path is
+untouched, so a stale list cannot mis-charge anyone. The worst a retired pack
+can do is come back `Failure`, which refunds.
+
+Cached server-side for two hours per operator-and-circle
+(`A1PLAN_CACHE_HOURS`), because the vendor bills per hit.
+
+400 for an operator we do not sell or a DTH code; 429 at 20 a minute; 503 when
+the vendor will not serve a list — **never an empty `categories` array**,
+which would read as "this operator sells nothing".
+
+## `GET /v1/admin/recharge/balance`
+
+Admin only. Both halves of our standing with A1Topup.
+
+```json
+{ "success": true, "data": {
+  "balanceInr": "10000.00",
+  "plan": {
+    "planName": "GOLD", "billingCycle": "monthly", "endDate": "2026-12-31",
+    "daysLeft": 7, "dailyHitLimit": 10000,
+    "hitsUsedToday": 342, "hitsLeftToday": 9658
+  }
+} }
+```
+
+Worth a dashboard tile for two reasons now. When `balanceInr` hits zero every
+recharge starts failing, and the vendor reports it in a way that looks like an
+operator outage. When `hitsLeftToday` hits zero, or the plan expires, operator
+detection and plan lists start failing the same way.
+
+**The two come from different hosts and fail independently.** Either may be
+null, with the reason in an added `problems` object — a dead plan host must
+never hide a float that is about to run out.
+
+```json
+{ "success": true, "data": {
+  "balanceInr": "10000.00", "plan": null,
+  "problems": { "plan": "NO_SUBSCRIPTION" }
+} }
+```
 
 ---
 
@@ -227,9 +328,13 @@ the vendor reports it in a way that looks like an operator outage.
 amount; our margin is the vendor's commission and never crosses the boundary.
 There is nothing to hide on the client because nothing is sent.
 
-**No bill fetch.** A1Topup has no "what do I owe?" call, which is why this
-slice is mobile and DTH — both are amounts the customer chooses — and not
-electricity or gas, which are amounts the customer would have to already know.
+**No bill fetch.** A1Topup's *recharge* host has no "what do I owe?" call,
+which is why this slice is mobile and DTH — both are amounts the customer
+chooses — and not electricity or gas, which are amounts the customer would
+have to already know. Corrected 2026-12-24: the vendor's **plan** host does
+serve electricity, postpaid and FASTag bill fetch, billed per hit against the
+wallet. It is out of scope (PRD §3) and deliberately unbuilt — no route here
+reaches it.
 
 **No `value1`/`value2`.** The vendor's bill tiles need extra fields (STD
 codes, bill group numbers). No in-scope operator does, so they do not exist.

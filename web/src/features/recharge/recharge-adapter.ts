@@ -112,6 +112,50 @@ export type BuyRechargeInput = {
   shownUsdt: string
 }
 
+/**
+ * Mirrors `DetectedMobileOperator` / `DetectedDthOperator`
+ * (api/src/recharge/plan.port.ts) — `GET /v1/recharge/detect`.
+ *
+ * **A suggestion, not a decision.** `operatorCode` is null when the vendor
+ * names an operator we do not sell (BSNL is the live case: one brand, two
+ * products), and even when it is set the picker stays — number portability
+ * means detection is occasionally wrong, and a wrong operator is a recharge
+ * delivered to the wrong network with no error from anyone.
+ */
+export type DetectedOperator = {
+  operatorCode: string | null
+  operatorName: string
+  /**
+   * **Mobile only, and never a recharge parameter.** This is the plan host's
+   * own circle numbering, which is not the recharge host's — `02` is Punjab
+   * on one and West Bengal on the other. It goes to `fetchPlans` and nowhere
+   * else; `buyRecharge` deliberately sends no circle at all.
+   */
+  planCircleCode?: string
+  circleName?: string
+  /** DTH only. What the vendor knows about the card. */
+  subscriberName?: string | null
+  /** DTH only. The subscriber's balance with their DTH operator, not with us. */
+  balanceInr?: string | null
+}
+
+/** Mirrors `RechargePlan`. `amountInr` is a string the server converted. */
+export type RechargePlan = {
+  amountInr: string
+  validity: string | null
+  description: string | null
+}
+
+/**
+ * Mirrors `PlanCategory`. The names are the vendor's own headings —
+ * "Recommended Packs", "Truly Unlimited" — and they vary by operator, so a
+ * screen renders whatever arrives rather than mapping them to its own.
+ */
+export type PlanCategory = {
+  name: string
+  plans: RechargePlan[]
+}
+
 export async function fetchOperators(): Promise<OperatorTables> {
   return api<OperatorTables>('/recharge/operators')
 }
@@ -119,6 +163,44 @@ export async function fetchOperators(): Promise<OperatorTables> {
 export async function fetchQuote(amountInr: string): Promise<RechargeQuote> {
   const query = new URLSearchParams({ amountInr })
   return api<RechargeQuote>(`/recharge/quote?${query}`)
+}
+
+/**
+ * Who a number belongs to.
+ *
+ * 404 means the vendor does not recognise it and the customer should pick for
+ * themselves; 503 means the lookup is down and the screen carries on exactly
+ * as it did before detection existed. Neither is worth an error banner — the
+ * manual picker is right there either way, which is why callers are expected
+ * to treat a failure as "no suggestion" rather than as a broken page.
+ */
+export async function detectOperator(
+  number: string,
+  service: ServiceType,
+): Promise<DetectedOperator> {
+  const query = new URLSearchParams({ number, service })
+  return api<DetectedOperator>(`/recharge/detect?${query}`)
+}
+
+/**
+ * The plans one mobile operator sells in one circle.
+ *
+ * Mobile only, and that is the vendor's doing: its DTH plan call answers a
+ * language-and-pack-count summary with no price in it, so a DTH screen has
+ * nothing to show and keeps the amount box (round
+ * `recharge-plan-api-2026-12-24` Q3).
+ *
+ * `planCircleCode` comes from `detectOperator` and from nowhere else.
+ */
+export async function fetchPlans(
+  operatorCode: string,
+  planCircleCode: string,
+): Promise<PlanCategory[]> {
+  const query = new URLSearchParams({ operatorCode, planCircleCode })
+  const res = await api<{ categories: PlanCategory[] }>(
+    `/recharge/plans?${query}`,
+  )
+  return res.categories
 }
 
 /**

@@ -242,6 +242,17 @@ Open Terminal on your laptop:
    # Recharge (stays on sandbox until live release gate passes)
    A1TOPUP_TOKEN=<PASTE_A1TOPUP_TOKEN_OR_LEAVE_EMPTY>
    A1TOPUP_BASE_URL=https://business.a1topup.com/sandbox
+
+   # Operator detection and plan lists. A SECOND host with its own
+   # credentials — the recharge token does not authenticate against it.
+   # Left empty the API falls back to the vendor's published sandbox, which
+   # answers sample plans for free; nothing breaks, the plans are just
+   # samples. Pointing the base URL at /planapi bills per hit.
+   A1PLAN_USERNAME=<PASTE_A1PLAN_USERNAME_OR_LEAVE_EMPTY>
+   A1PLAN_PWD=<PASTE_A1PLAN_PWD_OR_LEAVE_EMPTY>
+   A1PLAN_BASE_URL=https://a1planapi.com/sandbox_api
+   # Hours a plan list is held before the vendor is asked again.
+   A1PLAN_CACHE_HOURS=2
    EOF
    ```
    - **Important:** Do **not** add `OTP_STATIC_DEV`. The API refuses to start in production if it is set.

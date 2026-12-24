@@ -11,28 +11,42 @@ import {
   Receipt,
   ShieldCheck,
   Smartphone,
+  Tv,
+  Wallet,
   X,
 } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import { OperatorBrandMark } from '@/features/recharge/OperatorBrandMark'
+import { PlanBrowser } from '@/features/recharge/PlanBrowser'
+import { parsePlanFacts } from '@/features/recharge/plan-facts'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/lib/api'
 import {
   buyRecharge,
+  detectOperator,
   fetchOperators,
+  fetchPlans,
   fetchQuote,
   fetchRecharge,
   TERMINAL_STATUSES,
+  type PlanCategory,
   type RechargeOperator,
   type RechargeOrder,
+  type RechargePlan,
   type ServiceType,
 } from '@/features/recharge/recharge-adapter'
 import { dp2, grp2 } from './wallet-adapter'
 
-type Step = 'form' | 'receipt'
+type Step = 'form' | 'confirm' | 'receipt'
 
 const QUOTE_DEBOUNCE_MS = 350
+/**
+ * Longer than the quote's. Every detection is a vendor call billed against a
+ * daily quota, where a quote is our own arithmetic — so the one that costs
+ * money waits until the typing has actually stopped.
+ */
+const DETECT_DEBOUNCE_MS = 500
 const MOBILE_NUMBER = /^[6-9][0-9]{9}$/
 const MIN_DTH_IDENTIFIER = 8
 const WHOLE_RUPEES = /^[0-9]+$/
@@ -43,6 +57,20 @@ function numberLooksValid(value: string, service: ServiceType): boolean {
   return service === 'MOBILE'
     ? MOBILE_NUMBER.test(trimmed)
     : trimmed.length >= MIN_DTH_IDENTIFIER && /^[0-9]+$/.test(trimmed)
+}
+
+/**
+ * A plan price the amount box can hold.
+ *
+ * The box takes whole rupees, and every prepaid plan the vendor has ever
+ * answered with is one. A priced-in-paise plan would be unrepresentable
+ * rather than silently rounded — rounding a price down is how a customer
+ * comes to pay for something they did not pick — so it is left out of the
+ * list and the box stays open for anything the list cannot express.
+ */
+function wholeRupees(amountInr: string): string | null {
+  const match = /^([0-9]+)(?:\.0+)?$/.exec(amountInr.trim())
+  return match ? match[1] : null
 }
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -79,20 +107,33 @@ export function RechargePage({ service }: { service: ServiceType }) {
 
   const [number, setNumber] = useState('')
   const [operatorCode, setOperatorCode] = useState<string | null>(null)
+  /**
+   * Whether the customer has picked an operator themselves.
+   *
+   * Detection pre-selects, it does not decide (round
+   * `recharge-plans-and-operator-detect-2026-12-17` Q2): once this is true,
+   * no later detection moves the selection, because number portability makes
+   * detection occasionally wrong and the customer knows their own network.
+   */
+  const [operatorTouched, setOperatorTouched] = useState(false)
 
 
 
   const [amount, setAmount] = useState(() =>
     WHOLE_RUPEES.test(prefillAmount.trim()) ? prefillAmount.trim() : '',
   )
+  const [chosenPlan, setChosenPlan] = useState<RechargePlan | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const pickerRef = useRef<HTMLDivElement | null>(null)
   const [step, setStep] = useState<Step>('form')
   const [order, setOrder] = useState<RechargeOrder | null>(null)
   const [payError, setPayError] = useState<string | null>(null)
 
+  // No fallback to the first operator in the table: whoever happens to sit at
+  // index 0 is not an answer about this number, and the screen would state it
+  // as one before the customer has typed anything.
   const operator: RechargeOperator | null =
-    operators.find((o) => o.code === operatorCode) ?? operators[0] ?? null
+    operators.find((o) => o.code === operatorCode) ?? null
 
   const numberValid = numberLooksValid(number, service)
 
@@ -105,15 +146,19 @@ export function RechargePage({ service }: { service: ServiceType }) {
       )
       if (matched) {
         setOperatorCode(matched.code)
-        return
       }
     }
-    setOperatorCode(operators[0].code)
+    // Nothing else pre-selects. Detection fills the operator in once the
+    // number identifies it, and the customer can always pick for themselves;
+    // until one of those happens the picker stays on its placeholder.
   }, [operators, operatorCode, prefillOp, service])
 
   useEffect(() => {
     setOperatorCode(null)
+    setOperatorTouched(false)
     setPickerOpen(false)
+    setChosenPlan(null)
+    setStep('form')
     setNumber('')
     setAmount(WHOLE_RUPEES.test(prefillAmount.trim()) ? prefillAmount.trim() : '')
     setStep('form')
@@ -131,6 +176,58 @@ export function RechargePage({ service }: { service: ServiceType }) {
     document.addEventListener('mousedown', onOutside)
     return () => document.removeEventListener('mousedown', onOutside)
   }, [pickerOpen])
+
+  /**
+   * Who the number belongs to.
+   *
+   * A failure is deliberately not surfaced as an error: 404 means the vendor
+   * does not know the number and 503 means the lookup is down, and in both
+   * cases the screen is simply the screen it was before plans existed — the
+   * picker and the amount box, both right there. `retry: false` because a
+   * retry is a second billed vendor call for the same answer.
+   */
+  const debouncedNumber = useDebounced(
+    numberValid ? number.trim() : '',
+    DETECT_DEBOUNCE_MS,
+  )
+
+  const detection = useQuery({
+    queryKey: ['recharge', 'detect', service, debouncedNumber],
+    queryFn: () => detectOperator(debouncedNumber, service),
+    enabled: debouncedNumber !== '',
+    retry: false,
+    staleTime: 10 * 60 * 1000,
+  })
+
+  const detected = detection.data ?? null
+
+  useEffect(() => {
+    if (!detected?.operatorCode || operatorTouched) return
+    if (!operators.some((o) => o.code === detected.operatorCode)) return
+    setOperatorCode(detected.operatorCode)
+  }, [detected, operatorTouched, operators])
+
+  /**
+   * The plans that operator sells in that circle.
+   *
+   * The circle comes from the number and the operator from the picker, so
+   * overruling a detection re-asks for the right list rather than keeping the
+   * detected operator's. Mobile only: the vendor's DTH plan call carries no
+   * prices (round `recharge-plan-api-2026-12-24` Q3).
+   *
+   * Cached hard here as well as on the server, because the server's cache is
+   * what stops the vendor bill and this one is what stops the round trip.
+   */
+  const planCircleCode = detected?.planCircleCode ?? ''
+  const plansFor = service === 'MOBILE' ? operator?.code ?? '' : ''
+
+  const plans = useQuery({
+    queryKey: ['recharge', 'plans', plansFor, planCircleCode],
+    queryFn: () => fetchPlans(plansFor, planCircleCode),
+    enabled: plansFor !== '' && planCircleCode !== '',
+    retry: false,
+    staleTime: 30 * 60 * 1000,
+  })
 
   const amountIsWhole = WHOLE_RUPEES.test(amount.trim())
   const clearsFloor =
@@ -195,6 +292,31 @@ export function RechargePage({ service }: { service: ServiceType }) {
       return status && !TERMINAL_STATUSES.includes(status) ? 3000 : false
     },
   })
+
+  if (step === 'confirm' && chosenPlan && operator) {
+    return (
+      <RechargeConfirm
+        operator={operator}
+        number={number.trim()}
+        circleName={detected?.circleName ?? null}
+        plan={chosenPlan}
+        rupees={amount.trim()}
+        usdt={quote.isSuccess ? quote.data.usdtAmount : null}
+        rateInr={quote.isSuccess ? quote.data.rateInr : null}
+        quoteError={quote.isError ? (quote.error as Error).message : null}
+        paying={pay.isPending}
+        payError={payError}
+        onChangePlan={() => {
+          setChosenPlan(null)
+          setStep('form')
+        }}
+        onPay={() => {
+          setPayError(null)
+          pay.mutate({ key: keyForIntent() })
+        }}
+      />
+    )
+  }
 
   if (step === 'receipt' && order) {
     return (
@@ -314,15 +436,107 @@ export function RechargePage({ service }: { service: ServiceType }) {
                   : `Enter a valid ${operator?.numberLabel.toLowerCase() ?? 'subscriber ID'}.`}
               </p>
             )}
+
+            {/* What the vendor knows about this number. Silent when the
+                lookup fails: the picker below is the fallback and always
+                was, so a dead lookup is not an error the customer can act
+                on. */}
+            {detection.isFetching && (
+              <p className="text-[11px] font-semibold text-slate-400 flex items-center gap-1.5">
+                <Clock className="w-3 h-3 animate-pulse" />
+                Checking this number&hellip;
+              </p>
+            )}
+            {!detection.isFetching && detected && (
+              <p className="text-[11px] font-bold text-indigo-600 dark:text-indigo-300 flex items-center gap-1.5">
+                <CheckCircle2 className="w-3 h-3 shrink-0" />
+                <span className="truncate">
+                  {detected.operatorName}
+                  {detected.circleName ? ` · ${detected.circleName}` : ''}
+                  {detected.operatorCode === null && ' — pick the product below'}
+                </span>
+              </p>
+            )}
           </div>
 
-          {/* 2. Operator picker. Manual on purpose: A1Topup sells no
-              operator-lookup endpoint, and a prefix guess is wrong for any
-              ported number — so the customer, who knows their own network,
-              is the authority. */}
-          <div className="space-y-1.5">
-            <span className="text-[10.5px] text-slate-500 dark:text-[#94A3B8] font-extrabold uppercase tracking-wider block">
-              Select Operator
+          {/* The DTH account itself: who the card belongs to and what is on
+              it (round `recharge-plan-api-2026-12-24` Q2). Shown above the
+              amount box because the standing balance is the reason a person
+              came to recharge in the first place — and it is the one figure
+              this screen cannot work out for itself. */}
+          {service === 'DTH' && detected && (detected.subscriberName || detected.balanceInr) && (
+            <div className="px-3.5 py-3 rounded-2xl bg-indigo-500/8 dark:bg-[#121933] border border-indigo-500/25 flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                <Tv className="w-4.5 h-4.5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[12.5px] font-black text-slate-900 dark:text-white truncate">
+                  {detected.subscriberName ?? detected.operatorName}
+                </p>
+                <p className="text-[10.5px] font-semibold text-slate-500 dark:text-[#94A3B8] truncate">
+                  {detected.operatorName}
+                </p>
+              </div>
+              {detected.balanceInr && (
+                <div className="text-right shrink-0">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1 justify-end">
+                    <Wallet className="w-2.5 h-2.5" />
+                    With operator
+                  </span>
+                  {/* Printed exactly as the server sent it. */}
+                  <span className="text-[14px] font-black tabular-nums text-slate-900 dark:text-white">
+                    &#8377;{detected.balanceInr}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 2a. Who this number belongs to, once we know.
+
+              The picker below answers a question the customer has usually
+              already answered by typing their number, so once an operator is
+              settled it collapses to this one line and the picker goes away
+              behind "Change". Keeping both on screen asks them to confirm a
+              decision nobody asked them to make. */}
+          {operator && numberValid && !pickerOpen && (
+            <div
+              role="group"
+              aria-label="Selected operator"
+              className="flex items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-indigo-500/8 dark:bg-[#121933] border border-indigo-500/20"
+            >
+              <OperatorBrandMark code={operator.code} name={operator.name} />
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-black text-slate-900 dark:text-white truncate tabular-nums">
+                  {/* The brand tile is decoration, so the operator's name is
+                      carried here for anyone who cannot see it. */}
+                  <span className="sr-only">{operator.name}, </span>
+                  {number.trim()}
+                </p>
+                <p className="text-[10.5px] font-semibold text-slate-500 dark:text-[#94A3B8] truncate">
+                  {detected?.circleName ?? operator.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPickerOpen(true)}
+                className="shrink-0 text-[11.5px] font-bold text-indigo-600 dark:text-indigo-300 hover:underline cursor-pointer"
+              >
+                Change
+              </button>
+            </div>
+          )}
+
+          {numberValid && (
+          <>
+          {/* 2. Operator picker. Detection fills it in — A1Topup's plan host
+              does have a lookup, found 2026-12-24 — but the picker stays and
+              the customer still has the last word: a ported number can
+              detect wrong, and a wrong operator is a recharge delivered to
+              the wrong network with no error from anyone. */}
+          <div className={cn('space-y-1.5', operator && numberValid && !pickerOpen && 'hidden')}>
+            <span className="text-[12px] font-bold text-slate-800 dark:text-white block">
+              {operator ? 'Change operator' : 'Select operator'}
             </span>
             {/* A list rather than a grid of tiles. Three columns truncated
                 "Vi (Vodafone)" to "Vi (V…" and both BSNL products to "BSNL…",
@@ -368,6 +582,8 @@ export function RechargePage({ service }: { service: ServiceType }) {
                       type="button"
                       onClick={() => {
                         setOperatorCode(op.code)
+                        // From here on, detection suggests and never moves it.
+                        setOperatorTouched(true)
                         setPickerOpen(false)
                       }}
                       className={cn(
@@ -391,7 +607,13 @@ export function RechargePage({ service }: { service: ServiceType }) {
             </div>
           </div>
 
-          {/* 3. Recharge Amount Input + Sleek Quote Strip */}
+          {/* 3. Recharge amount, for DTH only.
+
+              Mobile pays by plan: the vendor's catalogue is the list of
+              amounts that actually work, and a free-text box invites a
+              figure the operator will reject. DTH has no plan prices from
+              the vendor at all, so the box is the only way to say how much. */}
+          {service === 'DTH' && (
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label
@@ -417,20 +639,10 @@ export function RechargePage({ service }: { service: ServiceType }) {
                 placeholder={`Enter amount (₹${minAmountInr}+)`}
                 className="flex-1 min-w-0 bg-transparent text-xl font-black tracking-tight tabular-nums text-slate-900 dark:text-white placeholder:text-slate-400 placeholder:text-sm placeholder:font-semibold focus:outline-none"
               />
-              {quote.isSuccess && (
-                <div className="text-right shrink-0 px-2.5 py-1 rounded-xl bg-amber-500/12 dark:bg-[#2C2415] border border-amber-500/30 dark:border-[#FBBF24]/40">
-                  <span className="text-[11px] font-black text-amber-700 dark:text-[#FFD233] tabular-nums block leading-tight whitespace-nowrap">
-                    ≈ {dp2(quote.data.usdtAmount)} USDT
-                  </span>
-                  <span className="text-[8.5px] font-semibold text-slate-500 dark:text-slate-300 tabular-nums block leading-tight whitespace-nowrap">
-                    1 USDT = ₹{quote.data.rateInr}
-                  </span>
-                </div>
-              )}
             </div>
             {/* Quick Amount Shortcuts */}
             <div className="grid grid-cols-4 gap-1.5">
-              {(service === 'MOBILE' ? ['199', '299', '349', '599'] : ['300', '500', '750', '1000']).map((preset) => {
+              {['300', '500', '750', '1000'].map((preset) => {
                 const active = amount.trim() === preset
                 return (
                   <button
@@ -466,6 +678,41 @@ export function RechargePage({ service }: { service: ServiceType }) {
             )}
           </div>
 
+          )}
+
+          {/* 4. The operator's own plans, for mobile only — the vendor's DTH
+              plan call carries no prices at all, so DTH has the amount box
+              and nothing else (round `recharge-plan-api-2026-12-24` Q3).
+
+              A plan is **a selection aid, not a price we promise**: tapping
+              one fills the amount box and the money path is unchanged, so a
+              stale list cannot mis-charge anyone. The worst it can do is
+              offer a retired pack, which the vendor fails and we refund. */}
+          {service === 'MOBILE' && plans.isSuccess && plans.data.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <h2 className="text-[13px] font-black text-slate-900 dark:text-white">
+                  {operator ? `${operator.name} plans` : 'Plans'}
+                </h2>
+                <span className="text-[10.5px] font-semibold text-slate-400">
+                  Tap a plan to fill the amount
+                </span>
+              </div>
+              <PlanBrowser
+                categories={plans.data}
+                selectedAmount={amount}
+                onPick={(rupees, plan) => {
+                  setAmount(rupees)
+                  setChosenPlan(plan)
+                  setStep('confirm')
+                }}
+              />
+            </div>
+          )}
+
+          </>
+          )}
+
           {/* 5. Trust Strip with Operator Logos */}
           <div className="px-3 py-2 rounded-2xl bg-slate-50 dark:bg-[#0E1626] border border-slate-200/80 dark:border-[#1E2D45] flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 min-w-0">
@@ -486,24 +733,51 @@ export function RechargePage({ service }: { service: ServiceType }) {
             )}
           </div>
 
-          {/* 6. Primary Golden CTA */}
-          <button
-            type="button"
-            disabled={!canProceed}
-            onClick={() => {
-              setPayError(null)
-              pay.mutate({ key: keyForIntent() })
-            }}
-            className={cn(
-              'w-full py-3.5 rounded-2xl font-black text-[14px] flex items-center justify-center gap-2 transition-all active:scale-[0.985]',
-              canProceed
-                ? 'bg-gradient-to-r from-[#FFD23F] via-[#FFB31A] to-[#FF9500] text-[#0B0F1A] shadow-[0_6px_22px_rgba(255,179,26,0.35)] hover:brightness-105 cursor-pointer'
-                : 'bg-slate-200 dark:bg-[#1E293B] text-slate-400 cursor-not-allowed',
-            )}
-          >
-            <span>{pay.isPending ? 'Paying…' : 'Pay'}</span>
-            <ArrowRight className="w-4 h-4 stroke-[2.6]" />
-          </button>
+          {/* 6. The commitment bar, for DTH only.
+
+              Mobile commits on the confirm screen, after a plan is chosen.
+              A Pay button on this screen as well would be a second way to
+              spend that nobody asked for and nothing fills in. */}
+          {service === 'DTH' && (
+          <>
+          {/* The commitment bar.
+
+              Pinned, because the amount someone is about to spend should be
+              on screen while they browse plans rather than only at the end of
+              a scroll. It carries the real figure in both currencies: rupees
+              is what the recharge is worth, USDT is what actually leaves the
+              wallet. */}
+          <div className="sticky bottom-0 -mx-4 -mb-4 px-4 pt-3 pb-4 bg-white/95 dark:bg-[#0B0F1A]/95 backdrop-blur border-t border-slate-200 dark:border-[#1E2D45] flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-[18px] font-black tabular-nums tracking-tight text-slate-900 dark:text-white leading-none">
+                &#8377;{amount.trim() === '' ? '0' : Number(amount.trim()).toLocaleString('en-IN')}
+              </p>
+              <p className="text-[10.5px] font-semibold text-slate-500 dark:text-[#94A3B8] truncate">
+                {quote.isSuccess
+                  ? `${dp2(quote.data.usdtAmount)} USDT \u00b7 1 USDT = \u20b9${quote.data.rateInr}`
+                  : 'Pick a plan or enter an amount'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!canProceed}
+              onClick={() => {
+                setPayError(null)
+                pay.mutate({ key: keyForIntent() })
+              }}
+              className={cn(
+                'shrink-0 px-7 py-3 rounded-2xl font-black text-[14px] flex items-center justify-center gap-2 transition-all active:scale-[0.985]',
+                canProceed
+                  ? 'bg-gradient-to-r from-[#FFD23F] via-[#FFB31A] to-[#FF9500] text-[#0B0F1A] shadow-[0_6px_22px_rgba(255,179,26,0.35)] hover:brightness-105 cursor-pointer'
+                  : 'bg-slate-200 dark:bg-[#1E293B] text-slate-400 cursor-not-allowed',
+              )}
+            >
+              <span>{pay.isPending ? 'Paying\u2026' : 'Pay'}</span>
+              <ArrowRight className="w-4 h-4 stroke-[2.6]" />
+            </button>
+          </div>
+          </>
+          )}
         </div>
       </div>
     </div>
@@ -641,6 +915,146 @@ function RechargeReceipt({
       >
         Make another recharge
       </button>
+    </div>
+  )
+}
+
+/**
+ * The last screen before money moves.
+ *
+ * Its whole job is to let someone check three things without hunting: whose
+ * number this is, what they picked, and what it costs. A plan chosen two
+ * scrolls up is easy to mis-tap, so it is restated here in full with a way
+ * back — and the USDT figure is the server's, never recomputed.
+ */
+function RechargeConfirm({
+  operator,
+  number,
+  circleName,
+  plan,
+  rupees,
+  usdt,
+  rateInr,
+  quoteError,
+  paying,
+  payError,
+  onChangePlan,
+  onPay,
+}: {
+  operator: RechargeOperator
+  number: string
+  circleName: string | null
+  plan: RechargePlan
+  rupees: string
+  usdt: string | null
+  rateInr: string | null
+  quoteError: string | null
+  paying: boolean
+  payError: string | null
+  onChangePlan: () => void
+  onPay: () => void
+}) {
+  const facts = parsePlanFacts(plan.description)
+
+  return (
+    <div className="min-h-dvh bg-slate-100 dark:bg-[#070B14] p-3">
+      <div className="mx-auto w-full max-w-md rounded-3xl bg-white dark:bg-[#0B111F] border border-slate-200 dark:border-[#1A2744] overflow-hidden">
+        <div className="flex items-center gap-2 p-4 border-b border-slate-200 dark:border-[#1A2744]">
+          <button
+            type="button"
+            onClick={onChangePlan}
+            aria-label="Back to plans"
+            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-[#162133] text-slate-600 dark:text-slate-300 flex items-center justify-center hover:bg-slate-200 dark:hover:bg-[#1E2D45] cursor-pointer"
+          >
+            <ArrowRight className="w-4 h-4 rotate-180" />
+          </button>
+          <h1 className="text-[15px] font-black text-slate-900 dark:text-white">
+            Confirm recharge
+          </h1>
+        </div>
+
+        <div className="p-4 space-y-4">
+          <div className="flex items-center gap-3">
+            <OperatorBrandMark code={operator.code} name={operator.name} className="w-10 h-10" />
+            <div className="min-w-0">
+              <p className="text-[15px] font-black text-slate-900 dark:text-white tabular-nums truncate">
+                {number}
+              </p>
+              <p className="text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] truncate">
+                {circleName ?? operator.name}
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-[#1E2D45] bg-slate-50 dark:bg-[#0E1626] p-3.5 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[24px] font-black tabular-nums tracking-tight text-slate-900 dark:text-white leading-none">
+                  &#8377;{rupees === '' ? '0' : Number(rupees).toLocaleString('en-IN')}
+                </p>
+                {plan.validity && (
+                  <p className="mt-1 text-[11.5px] font-semibold text-slate-500 dark:text-[#94A3B8]">
+                    Valid for {plan.validity}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={onChangePlan}
+                className="shrink-0 px-3 py-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/25 text-[11.5px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 cursor-pointer"
+              >
+                Change plan
+              </button>
+            </div>
+
+            {facts.length > 0 && (
+              <dl className="space-y-2 pt-1 border-t border-slate-200 dark:border-[#1E2D45]">
+                {facts.map((fact, i) => (
+                  <div key={`${fact.label ?? 'note'}-${i}`} className="flex items-start gap-3">
+                    <dt className="shrink-0 w-20 text-[11px] font-bold text-slate-500 dark:text-[#94A3B8]">
+                      {fact.label ?? 'Also'}
+                    </dt>
+                    <dd className="flex-1 min-w-0 text-[12px] font-semibold text-slate-900 dark:text-white break-words">
+                      {fact.value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </div>
+
+          {payError && (
+            <p className="px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/25 text-[11.5px] font-bold text-rose-600 dark:text-rose-400">
+              {payError}
+            </p>
+          )}
+        </div>
+
+        <div className="sticky bottom-0 px-4 pt-3 pb-4 bg-white/95 dark:bg-[#0B111F]/95 backdrop-blur border-t border-slate-200 dark:border-[#1A2744] flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-[18px] font-black tabular-nums tracking-tight text-slate-900 dark:text-white leading-none">
+              &#8377;{rupees === '' ? '0' : Number(rupees).toLocaleString('en-IN')}
+            </p>
+            <p className="text-[10.5px] font-semibold text-slate-500 dark:text-[#94A3B8] truncate">
+              {quoteError ?? (usdt ? `${dp2(usdt)} USDT · 1 USDT = ₹${rateInr}` : 'Pricing…')}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={paying || !usdt}
+            onClick={onPay}
+            className={cn(
+              'shrink-0 px-7 py-3 rounded-2xl font-black text-[14px] flex items-center justify-center gap-2 transition-all active:scale-[0.985]',
+              !paying && usdt
+                ? 'bg-gradient-to-r from-[#FFD23F] via-[#FFB31A] to-[#FF9500] text-[#0B0F1A] shadow-[0_6px_22px_rgba(255,179,26,0.35)] hover:brightness-105 cursor-pointer'
+                : 'bg-slate-200 dark:bg-[#1E293B] text-slate-400 cursor-not-allowed',
+            )}
+          >
+            <span>{paying ? 'Paying…' : 'Pay'}</span>
+            <ArrowRight className="w-4 h-4 stroke-[2.6]" />
+          </button>
+        </div>
+      </div>
     </div>
   )
 }
