@@ -3,7 +3,12 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 
-vi.mock('@/lib/api', () => ({ api: vi.fn() }))
+// Spread, not replaced: GoogleSignInButton tells an unreachable API from a
+// refusing one with `instanceof ApiError`, which a bare { api } mock deletes.
+vi.mock('@/lib/api', async () => ({
+  ...(await vi.importActual<typeof import('@/lib/api')>('@/lib/api')),
+  api: vi.fn(),
+}))
 
 const navigateSpy = vi.fn()
 let mockLocation: { state: unknown } = { state: null }

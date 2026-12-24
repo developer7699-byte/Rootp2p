@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
-import { api } from '@/lib/api'
+import { ApiError, api } from '@/lib/api'
 import { useAuth, admits, homeFor, STAFF_ROLES } from '@/lib/auth'
 
 /**
@@ -14,9 +14,54 @@ import { useAuth, admits, homeFor, STAFF_ROLES } from '@/lib/auth'
  * The button is absent — not disabled, not a dead-end — whenever the API has
  * no client ID. A visible button that cannot work is how the demo mock
  * misled: it looked exactly like a working one.
+ *
+ * Because Google draws it, it arrives late — a config round trip, then a
+ * script from Google, then an iframe. So the space it will occupy is reserved
+ * at first paint and a pulsing pill holds it, and the divider below appears
+ * with that space rather than with the button. The alternative is what this
+ * replaced: the email form sits high, then gets shoved down twice while
+ * someone is already reaching for it.
+ *
+ * The script and the config are fetched together rather than in sequence.
+ * That costs one cached request from Google on a deployment that has no
+ * client ID, and saves a round trip on every one that does.
  */
 
 const GSI_SRC = 'https://accounts.google.com/gsi/client'
+
+/** Waited out across ~15 s, then given up on. */
+const RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000]
+
+/**
+ * Whether nobody answered, as opposed to an answer we did not like.
+ *
+ * A dev API still compiling, or a deploy rolling, is a proxy with nothing
+ * behind it — Vite answers 502 and a load balancer answers 502 or 503. That
+ * is worth waiting out. A 404 or a 500 from an API that *is* listening is a
+ * real answer, and retrying it five times just makes the same mistake slower.
+ */
+function unreachable(e: unknown): boolean {
+  return !(e instanceof ApiError) || [502, 503, 504].includes(e.status)
+}
+
+/**
+ * The config, waited out rather than asked for once.
+ *
+ * Asking once is why the button went missing: open the page while the API is
+ * still booting and the single fetch fails, the button is written off as
+ * unconfigured, and only a reload brings it back.
+ */
+async function googleConfig(cancelled: () => boolean) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await api<{ configured: boolean; clientId: string }>('/auth/google/config')
+    } catch (e) {
+      if (attempt >= RETRY_DELAYS_MS.length || cancelled() || !unreachable(e)) throw e
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]))
+      if (cancelled()) throw e
+    }
+  }
+}
 
 type Gsi = {
   accounts: {
@@ -71,7 +116,7 @@ export function GoogleSignInButton({
   const { signInWithGoogle } = useAuth()
   const navigate = useNavigate()
   const slot = useRef<HTMLDivElement>(null)
-  const [ready, setReady] = useState(false)
+  const [phase, setPhase] = useState<'loading' | 'absent' | 'ready'>('loading')
 
   // Held in refs so a re-render never re-initializes GSI, and written in an
   // effect rather than during render.
@@ -86,14 +131,24 @@ export function GoogleSignInButton({
     let cancelled = false
 
     void (async () => {
-      try {
-        const config = await api<{ configured: boolean; clientId: string }>(
-          '/auth/google/config',
-        )
-        if (cancelled || !config.configured) return
+      // Both at once: neither needs the other's answer.
+      const loading = loadGsi()
+      loading.catch(() => undefined)
 
-        const gsi = await loadGsi()
-        if (cancelled || !slot.current) return
+      try {
+        const config = await googleConfig(() => cancelled)
+        if (cancelled) return
+        if (!config.configured) {
+          setPhase('absent')
+          return
+        }
+
+        const gsi = await loading
+        if (cancelled) return
+        if (!slot.current) {
+          setPhase('absent')
+          return
+        }
 
         gsi.accounts.id.initialize({
           client_id: config.clientId,
@@ -122,10 +177,12 @@ export function GoogleSignInButton({
           width,
           text: 'continue_with',
         })
-        setReady(true)
+        setPhase('ready')
       } catch {
         // An unreachable API or a blocked Google script leaves the email form,
-        // which works on its own. Nothing to say here.
+        // which works on its own. Nothing to say here — but the reserved space
+        // goes, or it would hold a gap open for a button that never comes.
+        if (!cancelled) setPhase('absent')
       }
     })()
 
@@ -134,25 +191,42 @@ export function GoogleSignInButton({
     }
   }, [navigate])
 
+  // Absent means absent: no reserved space, no divider, no gap held open for
+  // something that is not coming.
+  if (phase === 'absent') return null
+
   return (
     <>
       <div className="flex w-full justify-center">
-        <div
-          ref={slot}
-          style={{ colorScheme: 'light' }}
-          className="flex w-full max-w-[400px] items-center justify-center overflow-hidden rounded-full [&>div]:!w-full [&_iframe]:!block"
-        />
-      </div>
-      {ready && (
-        <div className="relative my-5 flex items-center justify-center">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-slate-200 dark:border-slate-800" />
-          </div>
-          <span className="relative bg-white dark:bg-[#121829] px-3 text-[10px] sm:text-[11px] font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
-            {dividerLabel}
-          </span>
+        {/* 40px is what GSI's `size: 'large'` draws, so the real button lands
+            in exactly the box the placeholder held. */}
+        <div className="relative h-10 w-full max-w-[400px]" aria-busy={phase === 'loading'}>
+          <div
+            ref={slot}
+            style={{ colorScheme: 'light' }}
+            className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-full [&>div]:!w-full [&_iframe]:!block"
+          />
+          {phase === 'loading' && (
+            // Not a button and not clickable — a placeholder that looked
+            // pressable would be the demo mock again.
+            <div
+              aria-hidden
+              data-testid="google-button-placeholder"
+              className="pointer-events-none absolute inset-0 animate-pulse rounded-full border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-800/50"
+            />
+          )}
         </div>
-      )}
+      </div>
+      {/* Appears with the reserved space, not with the button: gating it on
+          the button is a second shift right under the first. */}
+      <div className="relative my-5 flex items-center justify-center">
+        <div className="absolute inset-0 flex items-center">
+          <div className="w-full border-t border-slate-200 dark:border-slate-800" />
+        </div>
+        <span className="relative bg-white dark:bg-[#121829] px-3 text-[10px] sm:text-[11px] font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
+          {dividerLabel}
+        </span>
+      </div>
     </>
   )
 }
