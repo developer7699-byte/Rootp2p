@@ -13,8 +13,13 @@ export interface ParsedUpiQr {
  * Enough of a VPA to be worth sending to the verifier. Deliberately loose on
  * the handle and strict on the shape: banks invent new handles constantly,
  * and the lookup is what actually decides whether one exists.
+ *
+ * Exported so `PaymentInstructionService.bind` can reject the same shape
+ * before freezing an external payee onto an immutable order row — the
+ * parser and the freezing point agree on what a VPA looks like rather than
+ * each inventing their own notion of it.
  */
-const VPA = /^[a-z0-9.\-_]{2,256}@[a-z][a-z0-9.\-_]{1,63}$/;
+export const VPA = /^[a-z0-9.\-_]{2,256}@[a-z][a-z0-9.\-_]{1,63}$/;
 
 /** Two decimal places, the INR scale. `10`, `10.5` and `10.50` all parse. */
 const AMOUNT = /^\d{1,10}(\.\d{1,2})?$/;

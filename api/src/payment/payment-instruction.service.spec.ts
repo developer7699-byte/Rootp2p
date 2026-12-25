@@ -1,4 +1,7 @@
-import { UnprocessableEntityException } from '@nestjs/common';
+import {
+  BadRequestException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import type { Pool } from 'pg';
 import { AuditService } from '../audit/audit.service';
 import { makeTestDb, seedUser, type TestDb } from '../ledger/test-db';
@@ -148,17 +151,82 @@ it('binds an external payee — a shop with no account here', async () => {
   expect(bound.ifsc).toBeNull();
 });
 
-it('refuses to bind both a stored method and an external payee', async () => {
-  await methods.add(payeeId, BANK);
+it('lower-cases the external VPA — VPAs are case-insensitive', async () => {
+  const orderId = await seedOrder(t.pool, payeeId);
+
+  const bound = await instructions.bind(orderId, payeeId, {
+    externalPayee: {
+      upiVpa: 'Shop@OkHDFCBank',
+      holderName: 'Raj Kirana Store',
+    },
+  });
+
+  expect(bound.upiVpa).toBe('shop@okhdfcbank');
+});
+
+/**
+ * Defence in depth (not `parseUpiQr`'s trust boundary, which already
+ * checked this): `bind` is the one place every path to this immutable row
+ * passes through, so it refuses a shape no VPA can have rather than
+ * freezing it onto an order a human will be told to pay.
+ */
+it('refuses an external payee whose VPA has no usable shape', async () => {
   const orderId = await seedOrder(t.pool, payeeId);
 
   await expect(
     instructions.bind(orderId, payeeId, {
-      methodId: 'does-not-matter',
+      externalPayee: { upiVpa: 'not-a-vpa', holderName: 'Raj Kirana Store' },
+    }),
+  ).rejects.toThrow(BadRequestException);
+
+  const count = await t.pool.query(
+    `SELECT count(*)::int AS n FROM order_payment_instruction WHERE order_id = $1`,
+    [orderId],
+  );
+  expect((count.rows[0] as { n: number }).n).toBe(0);
+});
+
+it('caps an external payee’s claimed name at 120 characters', async () => {
+  const orderId = await seedOrder(t.pool, payeeId);
+  const longName = 'A'.repeat(200);
+
+  const bound = await instructions.bind(orderId, payeeId, {
+    externalPayee: { upiVpa: 'shop@okhdfcbank', holderName: longName },
+  });
+
+  expect(bound.holderName).toBe('A'.repeat(120));
+});
+
+it('refuses to bind both a stored method and an external payee', async () => {
+  // A real, bindable method — so if the guard were removed, this call would
+  // otherwise *succeed* down the stored-method path, and the test would
+  // have to be failing for the guard's reason rather than a database error.
+  const mine = await methods.add(payeeId, BANK);
+  const orderId = await seedOrder(t.pool, payeeId);
+
+  await expect(
+    instructions.bind(orderId, payeeId, {
+      methodId: mine.id,
       externalPayee: {
         upiVpa: 'shop@okhdfcbank',
         holderName: 'Raj Kirana Store',
       },
     }),
-  ).rejects.toThrow();
+  ).rejects.toThrow(BadRequestException);
+  await expect(
+    instructions.bind(orderId, payeeId, {
+      methodId: mine.id,
+      externalPayee: {
+        upiVpa: 'shop@okhdfcbank',
+        holderName: 'Raj Kirana Store',
+      },
+    }),
+  ).rejects.toThrow(/never both/);
+
+  // Nothing was frozen onto the order by either rejected attempt.
+  const count = await t.pool.query(
+    `SELECT count(*)::int AS n FROM order_payment_instruction WHERE order_id = $1`,
+    [orderId],
+  );
+  expect((count.rows[0] as { n: number }).n).toBe(0);
 });

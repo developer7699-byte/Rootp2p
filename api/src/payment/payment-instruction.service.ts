@@ -8,6 +8,10 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../db/schema';
 import { DRIZZLE } from '../ledger/account.service';
+import { VPA } from './upi-qr';
+
+/** The same cap `parseUpiQr` applies to a QR's claimed name (`upi-qr.ts`). */
+const MAX_HOLDER_NAME = 120;
 
 type Db = NodePgDatabase<typeof schema>;
 
@@ -78,16 +82,7 @@ export class PaymentInstructionService implements PaymentInstructionBinder {
 
     const db = opts.tx ?? this.db;
     const values = opts.externalPayee
-      ? {
-          orderId,
-          payeeUserId: null,
-          sourceMethodId: null,
-          type: 'UPI' as const,
-          holderName: opts.externalPayee.holderName,
-          accountNumber: null,
-          ifsc: null,
-          upiVpa: opts.externalPayee.upiVpa,
-        }
+      ? this.fromExternalPayee(orderId, opts.externalPayee)
       : await this.fromStoredMethod(db, orderId, payeeUserId, opts.methodId);
 
     const [row] = await db
@@ -105,6 +100,37 @@ export class PaymentInstructionService implements PaymentInstructionBinder {
       .where(eq(schema.orderPaymentInstruction.orderId, orderId))
       .limit(1);
     return toView(existing);
+  }
+
+  /**
+   * Builds the row for a shop payee. This is a freezing point, not the QR
+   * parser's trust boundary — `parseUpiQr` already validates whatever a
+   * caller resolved the VPA against — but it is the one place every path to
+   * this immutable row passes through, so it re-checks the VPA's shape and
+   * caps the claimed name defensively, rather than assuming every future
+   * caller remembered to.
+   */
+  private fromExternalPayee(
+    orderId: string,
+    externalPayee: ExternalPayee,
+  ): typeof schema.orderPaymentInstruction.$inferInsert {
+    const vpa = externalPayee.upiVpa.trim().toLowerCase();
+    if (!VPA.test(vpa)) {
+      throw new BadRequestException(
+        'That UPI ID is not a usable shape for a shop payee.',
+      );
+    }
+
+    return {
+      orderId,
+      payeeUserId: null,
+      sourceMethodId: null,
+      type: 'UPI',
+      holderName: externalPayee.holderName.slice(0, MAX_HOLDER_NAME),
+      accountNumber: null,
+      ifsc: null,
+      upiVpa: vpa,
+    };
   }
 
   private async fromStoredMethod(
