@@ -34,27 +34,42 @@ describe('ObjectStore', () => {
     jest.clearAllMocks();
   });
 
-  it('puts an object then signs a URL that contains the key', async () => {
+  it('puts an object then signs a URL for the same bucket and key', async () => {
     const { client, send } = fakeClient();
-    mockGetSignedUrl.mockResolvedValue(
-      'http://localhost:9000/fundfusion-evidence/evidence/abc.png?X-Amz-Signature=xyz',
-    );
+    // Deliberately a URL that does NOT contain the key: the only thing that
+    // should convince this test the key round-tripped is the GetObjectCommand
+    // actually passed to getSignedUrl, never the mocked return value — a
+    // tautological assertion against the stub would still pass if signedUrl
+    // silently built the wrong command.
+    mockGetSignedUrl.mockResolvedValue('https://example.test/unrelated-url');
     const store = new ObjectStore(CONFIG, client);
+    const body = Buffer.from('fake-png-bytes');
 
-    await store.put(
-      'evidence/abc.png',
-      Buffer.from('fake-png-bytes'),
-      'image/png',
-    );
+    await store.put('evidence/abc.png', body, 'image/png');
+
     expect(send).toHaveBeenCalledWith(expect.any(PutObjectCommand));
+    const putCommand = (send.mock.calls[0] as [PutObjectCommand])[0];
+    expect(putCommand.input).toEqual({
+      Bucket: 'fundfusion-evidence',
+      Key: 'evidence/abc.png',
+      Body: body,
+      ContentType: 'image/png',
+    });
 
-    const url = await store.signedUrl('evidence/abc.png', 300);
-    expect(url).toContain('evidence/abc.png');
+    await store.signedUrl('evidence/abc.png', 300);
+
     expect(mockGetSignedUrl).toHaveBeenCalledWith(
       client,
       expect.any(GetObjectCommand),
       { expiresIn: 300 },
     );
+    const getCommand = (
+      mockGetSignedUrl.mock.calls[0] as [S3Client, GetObjectCommand, unknown]
+    )[1];
+    expect(getCommand.input).toEqual({
+      Bucket: 'fundfusion-evidence',
+      Key: 'evidence/abc.png',
+    });
   });
 
   it('rejects a content type outside image/png, image/jpeg, image/webp', async () => {
