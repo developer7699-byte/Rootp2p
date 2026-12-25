@@ -71,6 +71,34 @@ function useDebounced<T>(value: T, ms: number): T {
 
 type Step = 'form' | 'confirm' | 'receipt'
 
+/**
+ * What a customer is told when a bill lookup fails.
+ *
+ * **The vendor's own words never reach this screen.** A1Plan answers
+ * `Insufficient wallet balance.` when *our* prepaid wallet with them is
+ * empty — an accounting job on our side, naming a supplier the customer has
+ * no relationship with. The API already replaces the text and sends only a
+ * code; this turns the codes worth distinguishing into sentences and lets
+ * everything else fall through to the server's own wording.
+ *
+ * Nothing here needs a deploy to clear: the moment the wallet is funded the
+ * same call succeeds and this branch stops being reached.
+ */
+function billErrorText(error: unknown): string {
+  const code =
+    error instanceof ApiError
+      ? (error.body as { code?: string } | undefined)?.code
+      : undefined
+
+  if (code === 'VENDOR_WALLET_EMPTY' || code === 'LOW_BALANCE') {
+    return 'Bill lookup is temporarily unavailable. Please try again a little later.'
+  }
+  if (code === 'DAILY_LIMIT') {
+    return 'Bill lookup has hit its limit for today. Please try again tomorrow.'
+  }
+  return (error as Error)?.message ?? 'The bill could not be fetched right now.'
+}
+
 export function BillPage({ service }: { service: BillService }) {
   const copy = COPY[service]
   const [query, setQuery] = useState('')
