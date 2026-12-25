@@ -11,6 +11,7 @@ import {
   networkLabel,
   dp2,
   grp2,
+  type ActivityRow,
 } from './wallet-adapter'
 import { createQuote, confirmOrder, type QuoteSnapshot } from './orders-adapter'
 import {
@@ -71,7 +72,13 @@ export type WalletSnap = {
   wallet: { availableUsdt: string; lockedUsdt: string; bondedUsdt: string; totalUsdt: string; inrEstimate: string }
   assets: { symbol: string; available: string; locked: string; total: string; displayOnly?: boolean }[]
   addresses: { id: string; network: string; address: string; isDefault: boolean }[]
-  activity: { id: string; type: string; status: string; amount: string; assetSymbol: string; createdAt: string }[]
+  /**
+   * The adapter's own row type, not a second copy of it. This was an inline
+   * structural duplicate that had drifted — it omitted `amountInr`, so the
+   * transactions list read a field TypeScript believed did not exist and the
+   * only reason it compiled was a typecheck that was not running.
+   */
+  activity: ActivityRow[]
 }
 
 const STICKY_SLIDER_FOOTER =
