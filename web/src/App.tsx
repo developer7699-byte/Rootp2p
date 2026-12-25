@@ -41,7 +41,8 @@ import { DeskLayout, adminLinks, merchantLinks } from '@/layouts/DeskLayout'
 import { admits, homeFor, STAFF_ROLES, useAuth } from '@/lib/auth'
 import { Skeleton } from '@/components/ui/skeleton'
 import { CustomerProfilePage } from '@/features/customer/CustomerProfilePage'
-import { CustomerScanPayPage } from '@/features/customer/CustomerScanPayPage'
+import { QrPayScanPage } from '@/features/pay/QrPayScanPage'
+import { QrPayConfirmPage } from '@/features/pay/QrPayConfirmPage'
 import { RequestMoneyPage } from '@/features/customer/RequestMoneyPage'
 import { GiftCardsPage } from '@/features/customer/GiftCardsPage'
 import { GameTopupPage } from '@/features/customer/GameTopupPage'
@@ -54,8 +55,6 @@ import {
   NoticeCenter,
   OrderDetail,
   OrdersList,
-  PayConfirm,
-  PayScanLive,
   SupportDesk,
   TicketDetail,
 } from '@/features/customer/ops-pages'
@@ -179,8 +178,8 @@ export function AppRoutes() {
           <Route path="sell" element={<QuoteFlow side="SELL" />} />
           <Route path="convert" element={<ConvertFlow />} />
           <Route path="pay" element={<PayHome />} />
-          <Route path="pay/scan" element={<CustomerScanPayPage />} />
-          <Route path="pay/confirm" element={<PayConfirm />} />
+          <Route path="pay/scan" element={<QrPayScanPage />} />
+          <Route path="pay/confirm" element={<QrPayConfirmPage />} />
           <Route path="pay/request" element={<RequestMoneyPage />} />
           <Route path="request" element={<RequestMoneyPage />} />
           <Route path="orders" element={<OrdersList />} />
