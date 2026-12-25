@@ -56,6 +56,7 @@ import {
   type AddPaymentMethodInput,
 } from './payment-methods-adapter'
 import { fetchAllowlist, removeAllowlistAddress } from './wallet-adapter'
+import { submitFeedback } from './feedback-adapter'
 import {
   EMAIL_CATEGORY_COPY,
   fetchNotificationPreferences,
@@ -253,7 +254,6 @@ export function CustomerProfilePage({
 
   // 6. Share Feedback
   const [feedbackRating, setFeedbackRating] = useState(5)
-  const [feedbackCategory, setFeedbackCategory] = useState('P2P Trading')
   const [feedbackText, setFeedbackText] = useState('')
 
   const username = user?.displayName
@@ -331,14 +331,32 @@ export function CustomerProfilePage({
     removeAddress.mutate(id)
   }
 
+  /**
+   * This used to close the modal and thank the user for something it had
+   * thrown away. It posts now, and only says thank you once the engine has
+   * the row.
+   */
+  const sendFeedback = useMutation({
+    mutationFn: () =>
+      submitFeedback({ rating: feedbackRating, body: feedbackText.trim() }),
+    onSuccess: () => {
+      setActiveModal(null)
+      setFeedbackText('')
+      setFeedbackRating(5)
+      showToast('Thank you — your feedback reached the product team.')
+    },
+    onError: (e: unknown) =>
+      showToast(
+        e instanceof Error ? e.message : 'Could not send your feedback.',
+      ),
+  })
+
   const handleSubmitFeedback = () => {
     if (!feedbackText.trim()) {
       showToast('Please type a brief feedback message.')
       return
     }
-    setActiveModal(null)
-    setFeedbackText('')
-    showToast('Thank you! Your feedback has been sent to our product team.')
+    sendFeedback.mutate()
   }
 
   const tourSlides = [
@@ -1761,7 +1779,10 @@ export function CustomerProfilePage({
                   {[1, 2, 3, 4, 5].map((star) => (
                     <button
                       key={star}
+                      type="button"
                       onClick={() => setFeedbackRating(star)}
+                      aria-label={`Rate ${star} out of 5`}
+                      aria-pressed={star === feedbackRating}
                       className="p-1 text-amber-400 hover:scale-110 transition-transform cursor-pointer"
                     >
                       <Star
@@ -1783,9 +1804,10 @@ export function CustomerProfilePage({
 
               <button
                 onClick={handleSubmitFeedback}
-                className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs shadow-md shadow-amber-500/20"
+                disabled={sendFeedback.isPending || !feedbackText.trim()}
+                className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs shadow-md shadow-amber-500/20 disabled:opacity-50"
               >
-                Submit Feedback
+                {sendFeedback.isPending ? 'Sending…' : 'Submit Feedback'}
               </button>
             </div>
           </div>
