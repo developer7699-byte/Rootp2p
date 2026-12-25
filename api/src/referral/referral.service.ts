@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../db/schema';
@@ -46,6 +46,17 @@ export interface ReferralSummary {
 export class ReferralService {
   constructor(
     @Inject(DRIZZLE) private readonly db: Db,
+    /**
+     * Configuration, not a dependency — `@Optional()` is what says so.
+     *
+     * A default value does not stop Nest resolving a constructor parameter:
+     * it still reads the emitted parameter type, looks for a `String`
+     * provider, finds none, and refuses to build the whole application. The
+     * parameter stays so specs can pass a base URL without touching
+     * `process.env`; the decorator makes the container skip it, and the
+     * default then applies the way any JavaScript default does.
+     */
+    @Optional()
     private readonly publicBaseUrl = process.env.PUBLIC_WEB_URL ??
       'https://rootp2p.io',
   ) {}

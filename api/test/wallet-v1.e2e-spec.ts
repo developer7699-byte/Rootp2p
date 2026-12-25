@@ -265,7 +265,11 @@ describeChain('wallet v1 (e2e)', () => {
       .send({ address: DESTINATION, amount: '10', code: await freshCode() })
       .expect(400);
 
-    expect(JSON.stringify(res.body)).toMatch(/[Ii]nsufficient/);
+    // The refusal names both figures rather than saying "insufficient": the
+    // customer reads this, and two numbers say how much more they need.
+    expect(JSON.stringify(res.body)).toMatch(
+      /balance is 0.00 USDT, but this withdrawal needs 10.00 USDT/,
+    );
   });
 
   /**
