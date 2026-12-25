@@ -365,4 +365,88 @@ describeChain('wallet v1 (e2e)', () => {
       expect(dump.split(/\W+/)).not.toContain(word);
     }
   });
+
+  /**
+   * The allowlist's delete path, and the collision it has to survive. The
+   * unique index covers (user, network, address) whether or not the row is
+   * revoked, so re-adding a removed address collides with its own tombstone;
+   * the row has to be revived rather than skipped, or the address can never
+   * be added again.
+   */
+  it('revokes an address, and re-adding it revives the row with a fresh cooldown', async () => {
+    const SPARE = '0x2222222222222222222222222222222222222222';
+
+    const added = await request(http)
+      .post('/api/v1/wallet/allowlist')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ address: SPARE, code: await freshCode(), label: 'spare' })
+      .expect(201);
+
+    const id = data<{ id: string }>(added).id;
+
+    await request(http)
+      .delete(`/api/v1/wallet/allowlist/${id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+
+    const afterRevoke = await request(http)
+      .get('/api/v1/wallet/allowlist')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+
+    expect(
+      data<{ address: string }[]>(afterRevoke).map((r) => r.address),
+    ).not.toContain(SPARE);
+
+    // Revoking twice is not a second revocation.
+    await request(http)
+      .delete(`/api/v1/wallet/allowlist/${id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .expect(404);
+
+    // The cooldown must start again: an address the owner removed and added
+    // back gets the same window to be noticed as a brand new one.
+    await pool.query(
+      `UPDATE withdrawal_address SET usable_from = now() - interval '1 hour' WHERE address = $1`,
+      [SPARE],
+    );
+
+    await request(http)
+      .post('/api/v1/wallet/allowlist')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ address: SPARE, code: await freshCode(), label: 'spare again' })
+      .expect(201);
+
+    const revived = data<{ address: string; usableFrom: string }[]>(
+      await request(http)
+        .get('/api/v1/wallet/allowlist')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200),
+    ).find((r) => r.address === SPARE);
+
+    expect(revived).toBeDefined();
+    expect(new Date(revived!.usableFrom).getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('refuses to revoke an address belonging to someone else', async () => {
+    const inserted = await pool.query<{ id: string }>(
+      `INSERT INTO withdrawal_address (user_id, network_id, address, usable_from)
+       SELECT u.id, n.id, '0x3333333333333333333333333333333333333333', now()
+       FROM "user" u, blockchain_network n
+       WHERE u.id <> $1 AND n.code = 'BSC_TESTNET'
+       LIMIT 1
+       ON CONFLICT DO NOTHING
+       RETURNING id`,
+      [userId],
+    );
+
+    // Only meaningful when the database has a second user to borrow.
+    const strangerId = inserted.rows[0]?.id;
+    if (!strangerId) return;
+
+    await request(http)
+      .delete(`/api/v1/wallet/allowlist/${strangerId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .expect(404);
+  });
 });

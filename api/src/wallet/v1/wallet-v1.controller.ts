@@ -1,8 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Inject,
+  Param,
+  ParseUUIDPipe,
   Post,
   ServiceUnavailableException,
   UseGuards,
@@ -155,6 +158,20 @@ export class WalletV1Controller {
         label: dto.label,
       }),
     );
+  }
+
+  /**
+   * Remove an address from the caller's allowlist. Adding one needs a fresh
+   * authenticator code; removing one does not, because it can only ever
+   * reduce the set of places money may go.
+   */
+  @Delete('allowlist/:id')
+  async removeAllowlist(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    await this.allowlist.revoke(user.sub, id);
+    return ok({ id });
   }
 
   @Post('withdrawals')
