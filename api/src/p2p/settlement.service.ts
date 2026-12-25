@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../db/schema';
 import { AccountService, DRIZZLE } from '../ledger/account.service';
@@ -77,6 +77,12 @@ export class SettlementService {
       if (!canTransition(parties.order.status, 'PAYMENT_SUBMITTED')) {
         throw new ConflictException(
           `An order in ${parties.order.status} is not waiting for a payment.`,
+        );
+      }
+
+      if (await this.evidenceMissing(tx, orderId)) {
+        throw new BadRequestException(
+          'Upload a screenshot of this payment before submitting a reference.',
         );
       }
 
@@ -205,6 +211,42 @@ export class SettlementService {
 
       return row;
     });
+  }
+
+  /**
+   * Whether this payment's own PAYEE row asked for a screenshot (Task 7)
+   * and none has been uploaded yet. Filtered by role — `order_payment_
+   * instruction` can carry a PAYER row beside the PAYEE one on a QR pay
+   * order, and only the PAYEE row's choice is the customer's own. An
+   * ordinary sell with no bound instruction at all (`instruction` is
+   * `undefined`) reads as "not required", same as an explicit `false`.
+   */
+  private async evidenceMissing(tx: Db, orderId: string): Promise<boolean> {
+    const [instruction] = await tx
+      .select({
+        evidenceRequired: schema.orderPaymentInstruction.evidenceRequired,
+      })
+      .from(schema.orderPaymentInstruction)
+      .where(
+        and(
+          eq(schema.orderPaymentInstruction.orderId, orderId),
+          eq(schema.orderPaymentInstruction.role, 'PAYEE'),
+        ),
+      )
+      .limit(1);
+    if (!instruction?.evidenceRequired) return false;
+
+    const [proof] = await tx
+      .select({ url: schema.paymentProof.url })
+      .from(schema.paymentProof)
+      .where(
+        and(
+          eq(schema.paymentProof.orderId, orderId),
+          isNotNull(schema.paymentProof.url),
+        ),
+      )
+      .limit(1);
+    return !proof;
   }
 
   private async parties(orderId: string, tx?: Db): Promise<Parties> {

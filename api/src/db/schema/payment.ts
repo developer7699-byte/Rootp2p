@@ -96,6 +96,15 @@ export const orderPaymentInstruction = pgTable(
     accountNumber: text('account_number'),
     ifsc: text('ifsc'),
     upiVpa: text('upi_vpa'),
+    /**
+     * Whether a screenshot must exist before a UTR against this payment can
+     * be submitted (Task 7, PRD design §7.5). A property of this specific
+     * payment's PAYEE row — not of the order's money — set once at bind time
+     * from the customer's own choice and never revisited. Always `false` on
+     * a `PAYER` row and on an ordinary sell's `PAYEE` row: only a customer
+     * creating a QR payment can ask for this.
+     */
+    evidenceRequired: boolean('evidence_required').notNull().default(false),
     chosenAt: timestamp('chosen_at', { withTimezone: true })
       .notNull()
       .defaultNow(),

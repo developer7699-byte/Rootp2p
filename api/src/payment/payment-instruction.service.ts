@@ -34,6 +34,15 @@ export interface PaymentInstructionView {
 export interface ExternalPayee {
   upiVpa: string;
   holderName: string;
+  /**
+   * The customer's own choice, at the moment they created this payment
+   * (Task 7): require a screenshot before the merchant can submit a UTR for
+   * it. A property of this payment, not of the order's money, so it is
+   * stored on the PAYEE row this bind writes rather than anywhere shared
+   * across orders. Defaults to `false` — most payments ask for nothing more
+   * than the UTR itself.
+   */
+  evidenceRequired?: boolean;
 }
 
 export interface BindOptions {
@@ -161,6 +170,7 @@ export class PaymentInstructionService implements PaymentInstructionBinder {
       accountNumber: null,
       ifsc: null,
       upiVpa: vpa,
+      evidenceRequired: externalPayee.evidenceRequired ?? false,
     };
   }
 

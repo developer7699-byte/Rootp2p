@@ -59,6 +59,8 @@ export interface ResolvedPayee {
 export interface CreatePaymentInput {
   vpa: string;
   amountInr: string;
+  /** "I need proof of payment" (Task 7). Defaults to `false` when absent. */
+  evidenceRequired?: boolean;
 }
 
 export interface PayPaymentView {
@@ -158,7 +160,11 @@ export class PayService {
         inrAmount: amountInr,
       });
       order = await this.orders.confirm(quote.id, userId, idempotencyKey, {
-        externalPayee: { upiVpa: vpa, holderName: verifiedName },
+        externalPayee: {
+          upiVpa: vpa,
+          holderName: verifiedName,
+          evidenceRequired: input.evidenceRequired ?? false,
+        },
       });
     } catch (err) {
       throw this.customerSafe(err, amountInr);

@@ -1,0 +1,1 @@
+ALTER TABLE "order_payment_instruction" ADD COLUMN "evidence_required" boolean DEFAULT false NOT NULL;

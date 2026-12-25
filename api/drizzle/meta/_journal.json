@@ -295,6 +295,13 @@
       "when": 1798230410602,
       "tag": "0041_order_payment_instruction_role",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798233980734,
+      "tag": "0042_faulty_energizer",
+      "breakpoints": true
     }
   ]
 }
