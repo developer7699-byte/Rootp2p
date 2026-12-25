@@ -42,6 +42,15 @@ const auth = {
 function mount(deskRow: unknown = desk) {
   mockApi.mockImplementation(async (path: string) => {
     if (path === '/p2p/merchant/desk') return deskRow as never
+    if (path === '/p2p/merchant/stats')
+      return {
+        completedTrades: 12,
+        settledUsdt: '1250.000000000000000000',
+        settledInr: '121250.00',
+        platformFeesPaidUsdt: '37.500000000000000000',
+        todaySettledUsdt: '0',
+        todaySettledInr: '0',
+      } as never
     if (path === '/wallet/payment-methods') return [] as never
     return {} as never
   })
@@ -206,4 +215,17 @@ it('surfaces a refused desk read honestly', async () => {
   )
   await waitFor(() => expect(mockApi).toHaveBeenCalled())
   expect(screen.queryByText('Orbit Desk')).toBeNull()
+})
+
+/**
+ * "Gold 1.50%" described a commission the platform pays a desk. No such flow
+ * exists — on a sell the merchant's margin is their own spread outside the
+ * system, and on a buy they pay the platform a fee (PRD §16).
+ */
+it('shows settled volume rather than an invented commission tier', async () => {
+  mount()
+
+  expect(await screen.findByText(/1250\.00 USDT settled/)).toBeInTheDocument()
+  expect(screen.queryByText(/Gold/i)).toBeNull()
+  expect(screen.queryByText(/1\.50%/)).toBeNull()
 })

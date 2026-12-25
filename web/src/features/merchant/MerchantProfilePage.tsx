@@ -31,6 +31,7 @@ import { useLanguage } from '@/lib/language'
 import { useMerchantStore } from '@/lib/merchant-store'
 import {
   fetchDesk,
+  fetchMerchantStats,
   isDeskOpen,
   openDesk,
   setDeskAvailability,
@@ -60,6 +61,11 @@ export function MerchantProfile() {
   const { data: accounts = [] } = useQuery({
     queryKey: ['payment-methods'],
     queryFn: fetchPaymentMethods,
+  })
+  const { data: stats } = useQuery({
+    queryKey: ['merchant-stats'],
+    queryFn: fetchMerchantStats,
+    retry: false,
   })
   const [newDeskName, setNewDeskName] = useState('')
   const openMut = useMutation({
@@ -292,8 +298,19 @@ export function MerchantProfile() {
               <TrendingUp className="w-4 h-4 text-amber-500 shrink-0" />
               <span className="font-bold text-slate-900 dark:text-white truncate">{t('merchantProfile.earningsTier')}</span>
             </div>
+            {/*
+              This said "Gold 1.50%", which describes a commission the
+              platform pays a desk. No such flow exists: on a sell the
+              merchant's margin is their own spread, realised in rupees
+              outside the system, and on a buy the merchant *pays* the
+              platform a fee (PRD §16). There is no tier table, no rate, and
+              nothing posts one — so the row shows what the engine does know
+              and the earnings page behind it shows the rest.
+            */}
             <div className="flex items-center gap-1.5 text-slate-400 shrink-0 whitespace-nowrap">
-              <span className="text-amber-500 font-bold">Gold 1.50%</span>
+              <span className="font-mono text-[11px] sm:text-xs">
+                {stats ? `${dp2(stats.settledUsdt)} USDT settled` : '—'}
+              </span>
               <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
             </div>
           </Link>
