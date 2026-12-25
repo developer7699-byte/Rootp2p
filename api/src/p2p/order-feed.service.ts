@@ -4,7 +4,17 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, desc, eq, isNull, ne, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../db/schema';
 import { DRIZZLE } from '../ledger/account.service';
@@ -209,9 +219,17 @@ export class OrderFeedService {
         schema.merchantAssignment,
         eq(schema.merchantAssignment.orderId, schema.p2pOrder.id),
       )
+      // Joined on the UTR row specifically (Task 6 review finding 2): an
+      // evidence screenshot can now land its own `payment_proof` row, with
+      // `utr` null, beside the one `submitUtr` writes. Without this filter
+      // in the join condition — a WHERE clause would turn the LEFT JOIN
+      // back into an INNER one — an order with both rows came back twice.
       .leftJoin(
         schema.paymentProof,
-        eq(schema.paymentProof.orderId, schema.p2pOrder.id),
+        and(
+          eq(schema.paymentProof.orderId, schema.p2pOrder.id),
+          isNotNull(schema.paymentProof.utr),
+        ),
       )
       .where(
         or(
@@ -274,10 +292,19 @@ export class OrderFeedService {
       throw new ForbiddenException('That order is not yours.');
     }
 
+    // `utr IS NOT NULL` (Task 6 review finding 2): an evidence screenshot
+    // can land its own row with `utr` null, and an unfiltered `.limit(1)`
+    // here could read that one back instead of the row carrying the actual
+    // payment reference.
     const [proof] = await this.db
       .select({ utr: schema.paymentProof.utr })
       .from(schema.paymentProof)
-      .where(eq(schema.paymentProof.orderId, orderId))
+      .where(
+        and(
+          eq(schema.paymentProof.orderId, orderId),
+          isNotNull(schema.paymentProof.utr),
+        ),
+      )
       .limit(1);
 
     // Filtered by role too (Task 5): a QR pay order can carry a PAYER row

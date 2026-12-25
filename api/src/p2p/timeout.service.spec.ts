@@ -242,6 +242,38 @@ describe('silence escalates, never settles (PRD §6.9)', () => {
   });
 
   /**
+   * Task 6 review finding 2. Evidence (an optional screenshot, UPI QR Pay)
+   * can land its own `payment_proof` row — `utr` null — before the payment
+   * reference does, and its `created_at` is earlier. The receiver window is
+   * about the *reference*, so a screenshot uploaded 20 minutes ago must not
+   * start that clock early: the real window runs from the UTR row's own
+   * `created_at`, submitted just now.
+   */
+  it('a screenshot uploaded before the UTR does not shorten the receiver window', async () => {
+    const order = await broadcastSell();
+    await assignments.accept(order.id, merchantId, 'accept-key');
+
+    // An evidence row, `utr` null, 20 minutes old — well past the 15-minute
+    // default window on its own.
+    await t.pool.query(
+      `INSERT INTO payment_proof (order_id, url, created_at)
+       VALUES ($1, 'pay/fake/evidence.png', now() - interval '20 minutes')`,
+      [order.id],
+    );
+    await settlement.submitUtr(order.id, merchantId, 'UTR-9700');
+
+    // 10 minutes from the real reference, comfortably inside its 15-minute
+    // window — but 30 minutes past the screenshot's, which an unfiltered
+    // join would have picked instead.
+    await timeouts.sweep(later(10));
+
+    expect(await statusOf(order.id)).toBe('PAYMENT_SUBMITTED');
+    expect(await balances.balance(merchantAccount, 'BONDED')).toBe(
+      '100.000000000000000000',
+    );
+  });
+
+  /**
    * Escalating is only half the job. The admin queue reads `FROM dispute`
    * (`dispute.service.ts:165`) and `resolve` takes a dispute id, so an order
    * moved to DISPUTED without a dispute row is unreachable: escrow is held

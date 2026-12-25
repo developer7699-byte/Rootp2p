@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, lte, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, lte, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../db/schema';
 import { AccountService, DRIZZLE } from '../ledger/account.service';
@@ -128,6 +128,15 @@ export class TimeoutService {
   /**
    * Paid, allegedly, and the receiver has gone quiet. This is the one the
    * rule exists for: the money stays exactly where it is and a human decides.
+   *
+   * `payment_proof` is no longer written by `submitUtr` alone (UPI QR Pay,
+   * Task 6): an evidence screenshot can land its own row, with `utr` null,
+   * *before* the payment reference — and its `createdAt` is earlier than the
+   * reference's. Joining on any row, as this used to, measured the window
+   * from the screenshot instead of the reference and could escalate a
+   * healthy order to DISPUTED before the real window had elapsed. The
+   * window is about the payment reference specifically, so only a row that
+   * carries one counts.
    */
   private async unconfirmedReceipt(now: Date): Promise<string[]> {
     const seconds = await this.settings.integer('order.receiverWindowSeconds');
@@ -141,6 +150,7 @@ export class TimeoutService {
       .where(
         and(
           eq(schema.p2pOrder.status, 'PAYMENT_SUBMITTED'),
+          isNotNull(schema.paymentProof.utr),
           lte(
             sql`${schema.paymentProof.createdAt} + make_interval(secs => ${seconds})`,
             now,
