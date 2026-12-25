@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronRight, Search, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -59,14 +59,36 @@ function matches(row: Row, query: string): boolean {
   return haystack.includes(q)
 }
 
+/**
+ * The subscriber's own offers, as a tab rather than a button.
+ *
+ * `rofferCheck` is billed per lookup and cannot be cached across customers —
+ * the offers belong to one number — so it is fetched the first time the tab
+ * is opened and not before. Round `a1plan-full-surface-2026-12-25` Q2 chose
+ * "only when the customer asks"; a tab is still asking, and it puts the
+ * answer where the other prices already are.
+ */
+export type SpecialOffersTab = {
+  status: 'idle' | 'loading' | 'error' | 'ready'
+  /** Already shaped as plans, so they render through the same card. */
+  plans: RechargePlan[]
+  error?: string
+  onOpen: () => void
+}
+
+/** Pinned first, ahead of every vendor heading. */
+const SPECIAL_TAB = 'Special for you'
+
 export function PlanBrowser({
   categories,
   selectedAmount,
   onPick,
+  specialOffers,
 }: {
   categories: PlanCategory[]
   selectedAmount: string
   onPick: (rupees: string, plan: RechargePlan) => void
+  specialOffers?: SpecialOffersTab
 }) {
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState(0)
@@ -83,15 +105,34 @@ export function PlanBrowser({
       if (n.includes('trai')) return 6
       return 3
     }
-    return categories
+    const vendor = categories
       .map((c, index) => ({ name: c.name, rows: rowsOf(c), index }))
       .filter((t) => t.rows.length > 0)
       .sort((a, b) => rank(a.name) - rank(b.name) || a.index - b.index)
-  }, [categories])
+
+    // Pinned ahead of the vendor's own headings, and present before anything
+    // is fetched — the tab is what triggers the fetch, so it cannot wait for
+    // rows to exist. `Recommended Packs` stays the opening tab.
+    if (!specialOffers) return vendor
+    return [
+      {
+        name: SPECIAL_TAB,
+        rows: rowsOf({ name: SPECIAL_TAB, plans: specialOffers.plans }),
+        index: -1,
+      },
+      ...vendor,
+    ]
+  }, [categories, specialOffers])
+
+  // Index 0 is the special tab when it exists, so the default lands on the
+  // first vendor heading instead.
+  const [tabTouched, setTabTouched] = useState(false)
+  const defaultTab = specialOffers ? 1 : 0
+  const activeTab = tabTouched ? tab : defaultTab
 
   // Searching looks across every heading; browsing stays inside one.
   const matched = useMemo(() => {
-    if (!searching) return tabs[tab]?.rows ?? []
+    if (!searching) return tabs[activeTab]?.rows ?? []
     const seen = new Set<string>()
     return tabs
       .flatMap((t) => t.rows)
@@ -102,9 +143,36 @@ export function PlanBrowser({
         seen.add(key)
         return true
       })
-  }, [tabs, tab, query, searching])
+  }, [tabs, activeTab, query, searching])
 
   const shown = matched.slice(0, visibleCount)
+  const hasMore = matched.length > shown.length
+
+  /**
+   * Reveal the next batch when the end of the list comes into view.
+   *
+   * `rootMargin` fires it a screen early, so the cards are already mounted by
+   * the time someone scrolls to where they would have been. Everything is
+   * already in memory — this paginates rendering, not fetching, and costs the
+   * vendor nothing.
+   */
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const node = sentinelRef.current
+    if (!node || !hasMore) return
+    if (typeof IntersectionObserver === 'undefined') return
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleCount((n) => n + 8)
+        }
+      },
+      { rootMargin: '600px 0px' },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [hasMore, activeTab, query])
 
   if (tabs.length === 0) return null
 
@@ -135,39 +203,99 @@ export function PlanBrowser({
         )}
       </div>
 
-      {/* Vendor headings, wrapped so every category stays on screen.
-          Hidden while searching, which looks across all of them. */}
+      {/* Vendor headings as one scrolling rail, the way every recharge app
+          does it: a wrapped grid of eight headings cost four rows of screen
+          above the plans people actually came to read. Hidden while
+          searching, which looks across all of them. */}
       {!searching && (
-        <div role="tablist" className="grid grid-cols-2 gap-1.5">
-          {tabs.map((t, i) => (
-            <button
-              key={t.name}
-              role="tab"
-              type="button"
-              aria-selected={i === tab}
-              onClick={() => {
-                setTab(i)
-                setVisibleCount(5)
-              }}
-              className={cn(
-                'min-h-8 px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer border text-left leading-snug',
-                i === tab
-                  ? 'bg-indigo-500 text-white border-indigo-500'
-                  : 'bg-white dark:bg-[#0E1626] text-slate-600 dark:text-[#94A3B8] border-slate-200 dark:border-[#24324D] hover:border-indigo-400/60',
-              )}
-            >
-              {t.name}
-            </button>
-          ))}
+        <div
+          role="tablist"
+          className="sticky top-16 z-20 -mx-1 flex items-stretch gap-4 overflow-x-auto bg-white px-1 pt-1 dark:bg-[#0B0F1A] border-b border-slate-200 dark:border-[#24324D] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {tabs.map((t, i) => {
+            const active = i === activeTab
+            const special = t.name === SPECIAL_TAB
+            return (
+              <button
+                key={t.name}
+                role="tab"
+                type="button"
+                aria-selected={active}
+                onClick={() => {
+                  setTab(i)
+                  setTabTouched(true)
+                  setVisibleCount(5)
+                  // The lookup is billed, so it happens on the first open and
+                  // never on render.
+                  if (special && specialOffers?.status === 'idle') {
+                    specialOffers.onOpen()
+                  }
+                }}
+                className={cn(
+                  'relative shrink-0 whitespace-nowrap pb-2 pt-1 text-[13px] font-bold transition-colors cursor-pointer',
+                  active
+                    ? 'text-indigo-600 dark:text-indigo-300'
+                    : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-800 dark:hover:text-white',
+                )}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  {special && (
+                    // CC0, from icosix.com. Keyed to transparent and scaled
+                    // from 640px/1.24MB to 64px/47KB — the original would
+                    // have been a megabyte of download for a 16px icon, on a
+                    // white square that the dark theme would have shown.
+                    <img
+                      src="/special-offer-gift.gif"
+                      alt=""
+                      aria-hidden
+                      width={18}
+                      height={18}
+                      className="inline-block h-[18px] w-[18px] shrink-0 select-none"
+                      draggable={false}
+                    />
+                  )}
+                  {t.name}
+                </span>
+                {active && (
+                  <span className="absolute inset-x-0 -bottom-px h-[2.5px] rounded-full bg-indigo-500" />
+                )}
+              </button>
+            )
+          })}
         </div>
       )}
 
-      {matched.length === 0 ? (
-        <p className="px-3 py-6 text-center text-[12.5px] font-semibold text-slate-500 dark:text-[#94A3B8]">
-          No plan matches &ldquo;{query.trim()}&rdquo;. Try a price or a data amount.
+      {/* The special tab is the one that can be empty, loading or failed:
+          every other tab only exists because it already has rows. */}
+      {!searching && specialOffers && tabs[activeTab]?.name === SPECIAL_TAB && specialOffers.status !== 'ready' && (
+        <p
+          className={cn(
+            'px-3 py-6 text-center text-[12.5px] font-semibold',
+            specialOffers.status === 'error'
+              ? 'text-amber-600 dark:text-amber-300'
+              : 'text-slate-500 dark:text-[#94A3B8]',
+          )}
+        >
+          {specialOffers.status === 'loading'
+            ? 'Checking offers for your number\u2026'
+            : specialOffers.status === 'error'
+              ? (specialOffers.error ?? 'Offers could not be checked right now.')
+              : 'Tap to check the offers on your number.'}
         </p>
+      )}
+
+      {matched.length === 0 ? (
+        searching ? (
+          <p className="px-3 py-6 text-center text-[12.5px] font-semibold text-slate-500 dark:text-[#94A3B8]">
+            No plan matches &ldquo;{query.trim()}&rdquo;. Try a price or a data amount.
+          </p>
+        ) : tabs[activeTab]?.name === SPECIAL_TAB && specialOffers?.status === 'ready' ? (
+          <p className="px-3 py-6 text-center text-[12.5px] font-semibold text-slate-500 dark:text-[#94A3B8]">
+            No special offer is available for this number.
+          </p>
+        ) : null
       ) : (
-        <div className="space-y-2 max-h-[26rem] overflow-y-auto pr-0.5">
+        <div className="space-y-2">
           {shown.map((row) => (
             <PlanCard
               key={`${row.rupees}-${row.plan.validity ?? ''}-${row.plan.description ?? ''}`}
@@ -178,13 +306,19 @@ export function PlanBrowser({
             />
           ))}
           {matched.length > shown.length && (
-            <button
-              type="button"
-              onClick={() => setVisibleCount((n) => n + 8)}
-              className="w-full min-h-11 rounded-2xl border border-slate-200 dark:border-[#24324D] bg-slate-50 dark:bg-[#0E1626] text-[12.5px] font-bold text-indigo-600 dark:text-indigo-300 cursor-pointer"
-            >
-              Show {Math.min(8, matched.length - shown.length)} more plans
-            </button>
+            // The list grows as it is scrolled rather than on a tap. The
+            // sentinel sits below the last rendered card, so the next batch
+            // is in place before it is reached; `Show more` is kept as the
+            // button inside it for anyone the observer cannot serve.
+            <div ref={sentinelRef} className="pt-1 pb-2">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((n) => n + 8)}
+                className="w-full min-h-11 rounded-2xl border border-slate-200 dark:border-[#24324D] bg-slate-50 dark:bg-[#0E1626] text-[12.5px] font-bold text-indigo-600 dark:text-indigo-300 cursor-pointer"
+              >
+                Show {Math.min(8, matched.length - shown.length)} more plans
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -228,6 +362,11 @@ function PlanCard({
     null
   const validity = formatPlanValidity(row.plan.validity ?? planFact(row.facts, 'validity'))
 
+  const columns = [
+    validity ? { label: 'Validity', value: validity } : null,
+    data ? { label: 'Data', value: data } : null,
+  ].filter((column): column is { label: string; value: string } => column !== null)
+
   return (
     <div
       className={cn(
@@ -247,21 +386,30 @@ function PlanCard({
             &#8377;{Number(row.rupees).toLocaleString('en-IN')}
           </span>
 
-          <span className={cn('flex-1 min-w-0 grid gap-2', data ? 'grid-cols-2' : 'grid-cols-1')}>
-            <span className="min-w-0">
-              <span className="block text-[10px] font-semibold text-slate-400">Validity</span>
-              <span className="block text-[12.5px] font-bold text-slate-900 dark:text-white break-words">
-                {validity ?? '\u2014'}
-              </span>
-            </span>
-            {data && (
-              <span className="min-w-0">
-                <span className="block text-[10px] font-semibold text-slate-400">Data</span>
+          {/* Only the columns the vendor actually answered with. An R-Offer
+              carries a price and a sentence and nothing else — `rofferCheck`
+              has no validity field — so a `Validity —` column there was a
+              heading over a dash. The benefits line below picks up the space. */}
+          {/* Rendered even with nothing in it. It is what holds the middle
+              of the row open, so the chevron stays pinned to the right edge
+              instead of sliding up against the price on a card the vendor
+              gave no validity or data for. */}
+          <span
+            className={cn(
+              'flex-1 min-w-0 grid gap-2',
+              columns.length > 1 ? 'grid-cols-2' : 'grid-cols-1',
+            )}
+          >
+            {columns.map((column) => (
+              <span key={column.label} className="min-w-0">
+                <span className="block text-[10px] font-semibold text-slate-400">
+                  {column.label}
+                </span>
                 <span className="block text-[12.5px] font-bold text-slate-900 dark:text-white break-words">
-                  {data}
+                  {column.value}
                 </span>
               </span>
-            )}
+            ))}
           </span>
 
           <ChevronRight className="w-4 h-4 text-slate-400 shrink-0 mt-1" />
@@ -270,7 +418,15 @@ function PlanCard({
         {/* Inside the button on purpose: the benefits are what the customer is
             choosing, so the whole card has to be the target that chooses. */}
         {summary && !data && (
-          <span className="mt-2 block text-[11px] font-medium text-slate-600 dark:text-slate-300 line-clamp-1">
+          <span
+            className={cn(
+              'mt-2 block text-[11px] font-medium text-slate-600 dark:text-slate-300',
+              // With no columns at all the sentence is the whole card, so it
+              // gets two lines instead of one. Suppressed entirely when a
+              // Data column exists, which it would only restate.
+              columns.length === 0 ? 'line-clamp-2' : 'line-clamp-1',
+            )}
+          >
             {summary}
           </span>
         )}

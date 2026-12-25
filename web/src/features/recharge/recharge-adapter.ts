@@ -29,6 +29,14 @@ export type RechargeOperator = {
    * phrase is right for all five.
    */
   numberLabel: string
+  /**
+   * Whether A1Plan will run an R-Offer lookup for this brand.
+   *
+   * Only Airtel, Vi and Idea. The vendor reads subscriber offers from HLR and
+   * refuses everything else outright, so the button is hidden rather than
+   * offered and then failed.
+   */
+  supportsROffer?: boolean
 }
 
 /** Mirrors `RechargeCircle`. Served for completeness; a screen sends none. */
@@ -141,9 +149,12 @@ export type DetectedOperator = {
   subscriberName?: string | null
   /** DTH only. The subscriber's balance with their DTH operator, not with us. */
   balanceInr?: string | null
+  /** Masked by the API to `XXXXXXX514`. The full number never arrives. */
   registeredMobile?: string | null
-  address?: string | null
-  lastRechargeDate?: string | null
+  /** Their standing monthly rental with the DTH operator. */
+  monthlyRentInr?: string | null
+  /** When their operator next expects payment. Not a *last* recharge date. */
+  nextRechargeDate?: string | null
 }
 
 /** Mirrors `RechargePlan`. `amountInr` is a string the server converted. */
@@ -236,9 +247,19 @@ export type ROffer = {
   text: string
 }
 
+/** One duration of one DTH pack. `amountInr` is a server-made string. */
+export type DthPackPrice = { amountInr: string; duration: string }
+
+export type DthPack = {
+  name: string
+  channels?: string | null
+  hdChannels?: string | null
+  pricing: DthPackPrice[]
+}
+
 export type DthPlanSummary = {
   operatorName: string
-  packs: Array<{ language: string; packCount: string }>
+  packs: Array<{ language: string; packCount: string; packs: DthPack[] }>
 }
 
 export async function fetchBillers(service: BillService): Promise<BillOperator[]> {

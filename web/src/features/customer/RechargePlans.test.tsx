@@ -55,8 +55,8 @@ const mockDthPlans = vi.mocked(fetchDthPlans)
 
 const MOBILE_OPERATORS = [
   { code: 'RC', name: 'Jio', service: 'MOBILE' as const, numberLabel: 'Mobile number' },
-  { code: 'A', name: 'Airtel', service: 'MOBILE' as const, numberLabel: 'Mobile number' },
-  { code: 'V', name: 'Vi (Vodafone)', service: 'MOBILE' as const, numberLabel: 'Mobile number' },
+  { supportsROffer: true, code: 'A', name: 'Airtel', service: 'MOBILE' as const, numberLabel: 'Mobile number' },
+  { supportsROffer: true, code: 'V', name: 'Vi (Vodafone)', service: 'MOBILE' as const, numberLabel: 'Mobile number' },
   { code: 'BT', name: 'BSNL Top-up', service: 'MOBILE' as const, numberLabel: 'Mobile number' },
   { code: 'BR', name: 'BSNL Special Tariff', service: 'MOBILE' as const, numberLabel: 'Mobile number' },
 ]
@@ -77,8 +77,12 @@ const DETECTED_AIRTEL = {
 const DETECTED_DTH = {
   operatorCode: 'ATV',
   operatorName: 'AIRTEL DTH',
-  subscriberName: 'MR Milind .',
+  // Masked by the API at the vendor boundary — see `api/src/recharge/pii.ts`.
+  subscriberName: 'Milind',
   balanceInr: '278.25',
+  registeredMobile: 'XXXXXXX514',
+  monthlyRentInr: '168.00',
+  nextRechargeDate: '2026-10-26',
 }
 
 const PLANS = [
@@ -113,7 +117,23 @@ beforeEach(() => {
   mockOffers.mockResolvedValue([{ priceInr: '29.00', text: '2GB data' }])
   mockDthPlans.mockResolvedValue({
     operatorName: 'AIRTEL DTH',
-    packs: [{ language: 'Hindi', packCount: '1' }],
+    packs: [
+      {
+        language: 'Hindi',
+        packCount: '1',
+        packs: [
+          {
+            name: 'Hindi Family Kids Sports HD',
+            channels: '100 Channels',
+            hdChannels: '1 HD Channels',
+            pricing: [
+              { amountInr: '449.00', duration: '1 Months' },
+              { amountInr: '2449.00', duration: '6 Months' },
+            ],
+          },
+        ],
+      },
+    ],
   })
 })
 
@@ -164,7 +184,10 @@ it('pre-selects the detected operator over the default', async () => {
     timeout: 3000,
   })
   await waitFor(() => expect(selectedOperator()).toMatch(/Airtel/), { timeout: 3000 })
-  expect(await screen.findByText(/Airtel · Punjab/)).toBeTruthy()
+  // The brand, the number and the circle live on the operator card now, with
+  // a tick marking that the vendor named the brand rather than the customer.
+  expect(await screen.findByText(/9876543210 · Punjab/)).toBeTruthy()
+  expect(screen.getByLabelText(/Detected from this number/i)).toBeTruthy()
 }, 20_000)
 
 it('leaves a hand-picked operator alone when a detection arrives after it', async () => {
@@ -294,38 +317,65 @@ it('shows the DTH subscriber and their standing balance above the amount box', a
   await waitFor(() => expect(mockDetect).toHaveBeenCalledWith('3012763522', 'DTH'), {
     timeout: 3000,
   })
-  expect(await screen.findByText('MR Milind .')).toBeTruthy()
+  expect(await screen.findByText('Milind')).toBeTruthy()
   expect(screen.getByText('₹278.25')).toBeTruthy()
   expect(screen.getByText(/With operator/i)).toBeTruthy()
 }, 20_000)
 
-it('asks for no prepaid plans on DTH, because the vendor prices none', async () => {
-  // `dthPlanFetch` answers a language-and-pack-count summary with no rupee
-  // figure in it, so DTH keeps the amount box (round Q3).
+it('offers DTH packs at the prices the live host returns', async () => {
+  // Round Q3 recorded that `dthPlanFetch` prices nothing. That was read off
+  // the sandbox; probed live on 2026-12-25 it carries a `PricingList`, so the
+  // DTH screen gets a priced catalogue and keeps the amount box beside it.
   mockDetect.mockResolvedValue(DETECTED_DTH)
   mount('DTH')
   await typeNumber('3012763522', /Viewing card number|Subscriber ID/i)
 
   await waitFor(() => expect(mockDetect).toHaveBeenCalled(), { timeout: 3000 })
-  expect(await screen.findByText('Hindi')).toBeTruthy()
-  expect(screen.getByText('1 packs')).toBeTruthy()
+  expect(await screen.findByText(/Hindi Family Kids Sports HD/)).toBeTruthy()
+  // Anchored: a bare /449/ also matches the 2449 six-month price.
+  expect(screen.getByRole('button', { name: /^\u20B9449\.00/ })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /^\u20B92449\.00/ })).toBeTruthy()
   expect(screen.getByLabelText(/Recharge Amount/i)).toBeTruthy()
+  // The prepaid plan endpoint is still mobile-only.
   expect(mockPlans).not.toHaveBeenCalled()
   expect(mockDthPlans).toHaveBeenCalledWith('ATV')
 }, 20_000)
 
-it('checks special offers only when the customer asks', async () => {
+it('checks special offers only when its tab is opened', async () => {
+  // The lookup is billed per number and cannot be cached across customers, so
+  // it must not fire on render. The tab exists from the start; opening it is
+  // what asks (round `a1plan-full-surface-2026-12-25` Q2).
   mount()
   const user = await typeNumber('9876543210')
   await waitFor(() => expect(selectedOperator()).toMatch(/Airtel/), { timeout: 3000 })
 
+  const tab = await screen.findByRole('tab', { name: /Special for you/i })
   expect(mockOffers).not.toHaveBeenCalled()
-  expect(await screen.findByLabelText(/Circle for plans/i)).toBeTruthy()
-  await user.click(screen.getByRole('button', { name: /Check special offers/i }))
 
+  // The list opens on the vendor's first heading, not on the billed tab.
+  expect(tab.getAttribute('aria-selected')).toBe('false')
+
+  await user.click(tab)
   await waitFor(() => expect(mockOffers).toHaveBeenCalledWith('A', '9876543210'))
-  expect(await screen.findByText('2GB data')).toBeTruthy()
+  // The offer renders through the same card as a vendor plan, so the price
+  // is the dependable assertion: the description is parsed into facts.
+  expect(await screen.findByText(/\u20B929\b/)).toBeTruthy()
   expect(mockOffers).toHaveBeenCalledTimes(1)
+}, 20_000)
+
+it('keeps the special tab away from a brand the vendor will not check', async () => {
+  mockDetect.mockResolvedValue({
+    operatorCode: 'RC',
+    operatorName: 'Reliance Jio Infocomm Limited',
+    planCircleCode: '96',
+    circleName: 'Haryana',
+  })
+  mount()
+  await typeNumber('9000000001')
+  await waitFor(() => expect(selectedOperator()).toMatch(/Jio/), { timeout: 3000 })
+
+  expect(screen.queryByRole('tab', { name: /Special for you/i })).toBeNull()
+  expect(mockOffers).not.toHaveBeenCalled()
 }, 20_000)
 
 it('shows no operator until the number says which one it is', async () => {

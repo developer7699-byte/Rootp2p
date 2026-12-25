@@ -355,15 +355,20 @@ export function UtilitiesHub() {
         )}
       </div>
 
-      {/* Category Filter Chips */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      {/* Category Filter Chips.
+
+          One rail rather than a wrapping block: four chips wrapped onto two
+          rows, and the selected one dropped to the second row on narrow
+          screens, which reads as a stray button rather than part of the set.
+          `shrink-0` is what keeps flex from compressing them back into a fit. */}
+      <div className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {CATEGORIES.map((cat) => (
           <button
             key={cat}
             type="button"
             onClick={() => setSelectedCategory(cat)}
             className={cn(
-              'px-3.5 py-1.5 rounded-full text-xs font-extrabold transition-all cursor-pointer border',
+              'shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-extrabold transition-all cursor-pointer border',
               selectedCategory === cat
                 ? 'bg-gradient-to-r from-[#6366F1] to-[#4F46E5] text-white border-indigo-400/50 shadow-md shadow-indigo-500/25'
                 : 'bg-white dark:bg-[#0E1626] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-[#1E2D45] hover:border-indigo-500/50 hover:text-indigo-600 dark:hover:text-white',
@@ -376,13 +381,9 @@ export function UtilitiesHub() {
 
       {/* All Bill & Utility Categories Grid (sleek responsive cards matching RechargePage) */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between text-xs px-0.5">
+        <div className="text-xs px-0.5">
           <span className="font-black text-slate-900 dark:text-slate-100 tracking-tight">
             All Billers &amp; Utilities ({filteredServices.length})
-          </span>
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            {UTILITY_SERVICES.length} Live
           </span>
         </div>
 
@@ -426,7 +427,7 @@ export function UtilitiesHub() {
                 >
                   {/* Top tinted header band with subtle ambient glow */}
                   <div
-                    className="relative p-3 pb-2.5 flex items-center justify-between gap-1.5 border-b border-slate-100/90 dark:border-white/[0.06] overflow-hidden"
+                    className="relative p-3 pb-2.5 flex items-center gap-1.5 border-b border-slate-100/90 dark:border-white/[0.06] overflow-hidden"
                     style={{
                       background: `linear-gradient(135deg, ${srv.tint}22 0%, ${srv.tint}08 60%, transparent 100%)`,
                     }}
@@ -443,13 +444,6 @@ export function UtilitiesHub() {
                       )}
                     >
                       <Icon className="w-5 h-5 stroke-[2.1]" />
-                    </div>
-
-                    <div className="relative z-10 shrink-0">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                        Live
-                      </span>
                     </div>
                   </div>
 

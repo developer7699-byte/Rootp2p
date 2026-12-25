@@ -508,17 +508,27 @@ export function RechargePage({ service }: { service: TelecomService }) {
             )}
             {!detection.isFetching && detected && (
               <div className="space-y-1">
-                <p className="text-[11px] font-bold text-indigo-600 dark:text-indigo-300 flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3 h-3 shrink-0" />
-                  <span className="min-w-0">
-                    {operator?.name ?? detected.operatorName}
-                    {detected.circleName ? ` · ${detected.circleName}` : ''}
-                    {detected.operatorCode === null && ' — pick the product below'}
-                  </span>
-                </p>
-                {service === 'DTH' && (detected.registeredMobile || detected.address || detected.lastRechargeDate) && (
+                {/* The operator card below already names the brand, the number
+                    and the circle, and carries the detection tick. Repeating
+                    the same three facts directly above it was the same
+                    sentence twice. What survives here is the one case the
+                    card cannot show: a brand we sell as two products, where
+                    nothing in a detection says which was meant. */}
+                {detected.operatorCode === null && (
+                  <p className="text-[11px] font-bold text-indigo-600 dark:text-indigo-300 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3 h-3 shrink-0" />
+                    <span className="min-w-0">
+                      {detected.operatorName} &mdash; pick the product below
+                    </span>
+                  </p>
+                )}
+                {service === 'DTH' && (detected.registeredMobile || detected.monthlyRentInr || detected.nextRechargeDate) && (
                   <p className="text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8]">
-                    {[detected.registeredMobile, detected.address, detected.lastRechargeDate ? `Last recharge ${detected.lastRechargeDate}` : null]
+                    {[
+                      detected.registeredMobile,
+                      detected.monthlyRentInr ? `\u20B9${detected.monthlyRentInr}/month` : null,
+                      detected.nextRechargeDate ? `Next due ${detected.nextRechargeDate}` : null,
+                    ]
                       .filter(Boolean)
                       .join(' · ')}
                   </p>
@@ -607,8 +617,17 @@ export function RechargePage({ service }: { service: TelecomService }) {
                 className={operatorMarkIsWide(operator.code) ? 'h-8 w-12 rounded-md' : undefined}
               />
               <div className="min-w-0 flex-1">
-                <p className="text-[13px] font-black text-slate-900 dark:text-white truncate">
-                  {operator.name}
+                <p className="text-[13px] font-black text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                  <span className="truncate">{operator.name}</span>
+                  {/* Only when the vendor confirmed this brand from the
+                      number. A tick beside an operator the customer picked
+                      themselves would be the screen agreeing with itself. */}
+                  {detected?.operatorCode === operator.code && (
+                    <CheckCircle2
+                      aria-label="Detected from this number"
+                      className="w-3.5 h-3.5 shrink-0 text-indigo-500 dark:text-indigo-300"
+                    />
+                  )}
                 </p>
                 <p className="text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] truncate tabular-nums">
                   {number.trim()}
@@ -843,56 +862,6 @@ export function RechargePage({ service }: { service: TelecomService }) {
             </label>
           )}
 
-          {service === 'MOBILE' && operator && numberValid && (
-            <div className="space-y-2">
-              <button
-                type="button"
-                disabled={offers.isPending}
-                onClick={() => offers.mutate()}
-                className="w-full min-h-12 rounded-2xl border border-indigo-500/30 bg-indigo-500/5 text-[13px] font-black text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/10 transition-colors disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
-              >
-                {offers.isPending ? 'Checking offers…' : 'Check special offers'}
-              </button>
-              {offers.isError && (
-                <p className="text-[12px] font-semibold text-amber-600 dark:text-amber-300">
-                  {(offers.error as Error).message}
-                </p>
-              )}
-              {offers.isSuccess && offers.data.length === 0 && (
-                <p className="text-[12px] font-semibold text-slate-500 dark:text-[#94A3B8]">
-                  No special offer is available for this number.
-                </p>
-              )}
-              {offers.isSuccess && offers.data.length > 0 && (
-                <h2 className="text-[13px] font-black text-slate-900 dark:text-white">Special offers</h2>
-              )}
-              {offers.data?.map((offer) => {
-                const rupees = wholeRupees(offer.priceInr)
-                return (
-                  <button
-                    key={`${offer.priceInr}:${offer.text}`}
-                    type="button"
-                    disabled={!rupees}
-                    onClick={() => {
-                      if (!rupees) return
-                      setAmount(rupees)
-                      setChosenPlan({ amountInr: offer.priceInr, validity: null, description: offer.text })
-                      setStep('confirm')
-                    }}
-                    className="w-full text-left px-3.5 py-3 rounded-2xl border border-slate-200 dark:border-[#24324D] bg-slate-50 dark:bg-[#0E1626] hover:border-indigo-400/60 transition-colors disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
-                  >
-                    <span className="block text-[15px] font-black tabular-nums text-slate-900 dark:text-white">
-                      ₹{offer.priceInr}
-                    </span>
-                    <span className="mt-0.5 block text-[12px] font-semibold leading-snug text-slate-500 dark:text-[#94A3B8]">
-                      {offer.text}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          )}
-
           {service === 'DTH' && operator && dthPacks.isFetching && (
             <p className="text-[12px] font-semibold text-slate-500 dark:text-[#94A3B8] flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 animate-pulse" />
@@ -916,24 +885,64 @@ export function RechargePage({ service }: { service: TelecomService }) {
           )}
 
           {service === 'DTH' && dthPacks.isSuccess && dthPacks.data.packs.length > 0 && (
-            <div className="space-y-2">
-              <h2 className="text-[13px] font-black text-slate-900 dark:text-white">Available packs</h2>
-              <p className="text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8]">
-                Languages and pack counts from the operator. Prices are not included, so enter the amount below.
-              </p>
-              <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-1.5">
-                {dthPacks.data.packs.map((pack) => (
-                  <div
-                    key={`${pack.language}:${pack.packCount}`}
-                    className="rounded-2xl border border-slate-200 dark:border-[#24324D] bg-slate-50 dark:bg-[#0E1626] px-3 py-2.5"
-                  >
-                    <p className="text-[12.5px] font-black text-slate-900 dark:text-white">{pack.language}</p>
-                    <p className="text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8]">
-                      {pack.packCount} packs
-                    </p>
-                  </div>
-                ))}
+            <div className="space-y-2.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <h2 className="text-[13px] font-black text-slate-900 dark:text-white">
+                  {operator ? `${operator.name} packs` : 'Packs'}
+                </h2>
+                <span className="text-[10.5px] font-semibold text-slate-400">
+                  Tap a price to review
+                </span>
               </div>
+              {dthPacks.data.packs.map((group) => (
+                <div key={`${group.language}:${group.packCount}`} className="space-y-1.5">
+                  <p className="text-[11.5px] font-black text-slate-500 dark:text-[#94A3B8]">
+                    {group.language}
+                    <span className="font-semibold"> &middot; {group.packCount} packs</span>
+                  </p>
+                  {/* A language group the vendor served without any priced pack
+                      still shows its count, which is all the screen had before
+                      prices existed. */}
+                  {group.packs.map((pack) => (
+                    <div
+                      key={pack.name}
+                      className="rounded-2xl border border-slate-200 dark:border-[#24324D] bg-slate-50 dark:bg-[#0E1626] px-3 py-2.5 space-y-2"
+                    >
+                      <div>
+                        <p className="text-[12.5px] font-black text-slate-900 dark:text-white">{pack.name}</p>
+                        {(pack.channels || pack.hdChannels) && (
+                          <p className="text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8]">
+                            {[pack.channels, pack.hdChannels].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {pack.pricing.map((price) => (
+                          <button
+                            key={`${pack.name}:${price.duration}`}
+                            type="button"
+                            onClick={() => {
+                              // Same contract as a mobile plan: the tap fills
+                              // the amount box and `GET /recharge/quote` still
+                              // prices it, so a stale pack cannot mis-charge.
+                              setAmount(price.amountInr)
+                              setStep('confirm')
+                            }}
+                            className={`min-h-9 px-3 rounded-xl border text-[12px] font-black cursor-pointer transition-colors ${
+                              amount === price.amountInr
+                                ? 'border-indigo-500 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300'
+                                : 'border-slate-200 dark:border-[#24324D] text-slate-700 dark:text-[#CBD5E1] hover:border-indigo-500/40'
+                            }`}
+                          >
+                            &#8377;{price.amountInr}
+                            <span className="font-semibold"> / {price.duration}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ))}
             </div>
           )}
 
@@ -968,6 +977,31 @@ export function RechargePage({ service }: { service: TelecomService }) {
                   setChosenPlan(plan)
                   setStep('confirm')
                 }}
+                specialOffers={
+                  // Only the three brands A1Plan reads HLR offers for get the
+                  // tab at all; the rest never see it rather than tapping into
+                  // a refusal.
+                  operator?.supportsROffer && numberValid
+                    ? {
+                        status: offers.isPending
+                          ? 'loading'
+                          : offers.isError
+                            ? 'error'
+                            : offers.isSuccess
+                              ? 'ready'
+                              : 'idle',
+                        plans: (offers.data ?? []).map((offer) => ({
+                          amountInr: offer.priceInr,
+                          validity: null,
+                          description: offer.text,
+                        })),
+                        error: offers.isError
+                          ? (offers.error as Error).message
+                          : undefined,
+                        onOpen: () => offers.mutate(),
+                      }
+                    : undefined
+                }
               />
             </div>
           )}
@@ -1029,7 +1063,15 @@ export function RechargePage({ service }: { service: TelecomService }) {
                 ).map((op) => (
                   <span
                     key={op.code}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-[#24324D] bg-white dark:bg-[#121933] pl-1 pr-2.5 py-1"
+                    // DTH shows the mark alone: every one of the five logos is
+                    // a wordmark carrying the brand name already, so printing
+                    // it again beside them is the same word twice and pushes
+                    // five chips onto three rows.
+                    title={op.name}
+                    className={cn(
+                      'inline-flex items-center rounded-xl border border-slate-200 dark:border-[#24324D] bg-white dark:bg-[#121933] py-1',
+                      service === 'DTH' ? 'px-1.5' : 'gap-1.5 pl-1 pr-2.5',
+                    )}
                   >
                     <OperatorBrandMark
                       code={op.code}
@@ -1040,9 +1082,11 @@ export function RechargePage({ service }: { service: TelecomService }) {
                           : 'w-6 h-6 rounded-md'
                       }
                     />
-                    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
-                      {op.name}
-                    </span>
+                    {service === 'MOBILE' && (
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                        {op.name}
+                      </span>
+                    )}
                   </span>
                 ))}
               </div>
@@ -1054,7 +1098,13 @@ export function RechargePage({ service }: { service: TelecomService }) {
               Mobile commits on the confirm screen, after a plan is chosen.
               A Pay button on this screen as well would be a second way to
               spend that nobody asked for and nothing fills in. */}
-          {(service === 'DTH' || mobileNeedsTypedAmount) && (
+          {/* An amount is what makes this bar worth the space it takes:
+              `\u20B90 / Enter an amount` beside a dead Pay button tells nobody
+              anything and sits on top of the plan list the whole time someone
+              is choosing. It stays `sticky bottom-0` — it simply is not
+              rendered until a plan is tapped or a figure typed, and both of
+              those set `amount`. */}
+          {(service === 'DTH' || mobileNeedsTypedAmount) && amount.trim() !== '' && (
           <>
           {/* The commitment bar.
 

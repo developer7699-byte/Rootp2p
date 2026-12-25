@@ -11,6 +11,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
+import { ApiError } from '@/lib/api'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import {
   buyRecharge,
@@ -492,7 +493,7 @@ export function BillPage({ service }: { service: BillService }) {
 
           {bill.isError && (
             <p className="text-[12px] font-bold text-amber-600 dark:text-amber-300">
-              {(bill.error as Error).message}
+              {billErrorText(bill.error)}
             </p>
           )}
 
