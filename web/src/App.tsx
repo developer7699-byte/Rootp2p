@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
+import { MerchantGiftCardDesk } from '@/features/merchant/MerchantGiftCardDesk'
 import { AppProviders } from '@/app/providers'
 import { PrototypeBanner, SiteFooter, SiteHeader } from '@/components/layout/SiteChrome'
 import { BecomeMerchantPage, ForgotPasswordPage, LoginPage, RegisterPage, VerifyOtpPage } from '@/features/auth/pages'
@@ -229,6 +230,7 @@ export function AppRoutes() {
           <Route path="notifications" element={<MerchantNotices />} />
           {/* The same ticket surface the customer panel uses: one support
               inbox, not two. Only the panel's own back-links differ. */}
+          <Route path="gift-card-desk" element={<MerchantGiftCardDesk />} />
           <Route path="support" element={<SupportDesk basePath="/merchant" />} />
           <Route
             path="support/:ticketId"
