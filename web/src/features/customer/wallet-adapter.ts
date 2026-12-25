@@ -22,6 +22,10 @@ export type ActivityRow = {
   createdAt: string
   /** DEBIT / CREDIT, carried through from the ledger entry for display. */
   direction?: string
+  /** The server's indicative ₹ value for this row, as a string. Null when the
+   *  rate feed is down or the entry is not USDT — the screen then shows the
+   *  asset amount alone rather than inventing a rate. */
+  amountInr?: string | null
 }
 
 /** The raw /wallet/activity row as the v1 engine returns it (api
@@ -57,6 +61,7 @@ function toActivityRow(r: RawActivityRow): ActivityRow {
     assetSymbol: r.assetSymbol,
     createdAt: r.createdAt,
     direction: r.direction,
+    amountInr: r.amountInr ?? null,
   }
 }
 
@@ -184,6 +189,12 @@ export async function addAllowlistAddress(input: {
   label?: string
 }): Promise<AllowlistEntry> {
   return api<AllowlistEntry>('/wallet/allowlist', { method: 'POST', body: JSON.stringify(input) })
+}
+
+/** Takes an address off the allowlist. No authenticator code: unlike adding
+ *  one, removing can only narrow where money may go. */
+export async function removeAllowlistAddress(id: string): Promise<void> {
+  await api<{ id: string }>(`/wallet/allowlist/${id}`, { method: 'DELETE' })
 }
 
 /** Money mutation: the server requires an Idempotency-Key (400 without). */

@@ -55,6 +55,8 @@ import {
   validateUpi,
   type AddPaymentMethodInput,
 } from './payment-methods-adapter'
+import { fetchAllowlist, removeAllowlistAddress } from './wallet-adapter'
+import { isCooling } from './use-usdt-withdrawal'
 import { ToastNotification } from '@/components/ui/ToastNotification'
 
 type ModalType =
@@ -78,29 +80,6 @@ type ModalType =
   | 'vip_modal'
   | 'edit_name_modal'
   | 'market_overview_modal'
-
-interface WithdrawAddress {
-  id: string
-  label: string
-  address: string
-  chain: string
-}
-
-const WITHDRAW_STORAGE_KEY = 'fundfusion_saved_withdraw_addresses'
-
-function getInitialWithdrawAddrs(): WithdrawAddress[] {
-  try {
-    const raw = localStorage.getItem(WITHDRAW_STORAGE_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw)
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed
-    }
-  } catch {}
-  return [
-    { id: 'w1', label: 'Binance USDT TRC20', address: 'T9xZ8v...K3pQ9', chain: 'TRON (TRC20)' },
-    { id: 'w2', label: 'Trust Wallet ERC20', address: '0x71C...892F', chain: 'Ethereum (ERC20)' },
-  ]
-}
 
 export function CustomerProfilePage({
   initialTab = 'my_info',
@@ -210,12 +189,25 @@ export function CustomerProfilePage({
       showToast(e instanceof Error ? e.message : 'Could not save. Please try again.'),
   })
 
-  // 2. Withdraw Addresses (Persistent via localStorage)
-  const [withdrawAddresses, setWithdrawAddresses] = useState<WithdrawAddress[]>(getInitialWithdrawAddrs)
-  const [newAddrLabel, setNewAddrLabel] = useState('')
-  const [newAddrValue, setNewAddrValue] = useState('')
-  const [newAddrChain, setNewAddrChain] = useState('TRC20')
-  const [showAddAddrForm, setShowAddAddrForm] = useState(false)
+  // 2. Withdraw addresses — the engine's allowlist (PRD §8.4), not a local
+  // list. Adding one needs a fresh security-factor code and starts a
+  // cooldown, so that flow stays on the withdraw screen that owns it; this
+  // screen shows what is saved and takes entries off again.
+  const allowlist = useQuery({
+    queryKey: ['allowlist'],
+    queryFn: () => fetchAllowlist(),
+    retry: false,
+  })
+  const withdrawAddresses = allowlist.data ?? []
+  const removeAddress = useMutation({
+    mutationFn: (id: string) => removeAllowlistAddress(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['allowlist'] })
+      showToast('Address removed.')
+    },
+    onError: (e: unknown) =>
+      showToast(e instanceof Error ? e.message : 'Could not remove that address.'),
+  })
 
   // 3. Notifications
   const [notifPush, setNotifPush] = useState(true)
@@ -307,35 +299,8 @@ export function CustomerProfilePage({
     removeMethod.mutate(id)
   }
 
-  const handleAddWithdrawAddr = () => {
-    if (!newAddrLabel.trim() || !newAddrValue.trim()) {
-      showToast('Please enter both label and wallet address.')
-      return
-    }
-    const newEntry: WithdrawAddress = {
-      id: `w-${Date.now()}`,
-      label: newAddrLabel.trim(),
-      address: newAddrValue.trim(),
-      chain: newAddrChain === 'TRC20' ? 'TRON (TRC20)' : 'Ethereum (ERC20)',
-    }
-    const updated = [...withdrawAddresses, newEntry]
-    setWithdrawAddresses(updated)
-    try {
-      localStorage.setItem(WITHDRAW_STORAGE_KEY, JSON.stringify(updated))
-    } catch {}
-    setNewAddrLabel('')
-    setNewAddrValue('')
-    setShowAddAddrForm(false)
-    showToast('Withdrawal address saved!')
-  }
-
   const handleDeleteWithdrawAddr = (id: string) => {
-    const updated = withdrawAddresses.filter((w) => w.id !== id)
-    setWithdrawAddresses(updated)
-    try {
-      localStorage.setItem(WITHDRAW_STORAGE_KEY, JSON.stringify(updated))
-    } catch {}
-    showToast('Address removed.')
+    removeAddress.mutate(id)
   }
 
   const handleSubmitFeedback = () => {
@@ -1334,91 +1299,82 @@ export function CustomerProfilePage({
             </div>
 
             <div className="space-y-3">
-              {withdrawAddresses.map((item) => (
-                <div
-                  key={item.id}
-                  className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 flex items-center justify-between"
-                >
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-extrabold text-slate-900 dark:text-white">{item.label}</span>
-                      <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                        {item.chain}
-                      </span>
-                    </div>
-                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{item.address}</p>
-                  </div>
-                  <button
-                    onClick={() => handleDeleteWithdrawAddr(item.id)}
-                    className="p-2 rounded-xl text-rose-500 hover:bg-rose-500/10 transition-colors"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
-
-              {showAddAddrForm ? (
-                <div className="p-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 space-y-3 pt-3">
-                  <div className="flex justify-between items-center text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                    <span>Add New Address</span>
-                    <button onClick={() => setShowAddAddrForm(false)} className="text-slate-400 hover:text-slate-600">
-                      Cancel
-                    </button>
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => setNewAddrChain('TRC20')}
-                      className={cn(
-                        'flex-1 py-1.5 rounded-xl text-xs font-bold border transition-all',
-                        newAddrChain === 'TRC20'
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                      )}
-                    >
-                      TRON (TRC20)
-                    </button>
-                    <button
-                      onClick={() => setNewAddrChain('ERC20')}
-                      className={cn(
-                        'flex-1 py-1.5 rounded-xl text-xs font-bold border transition-all',
-                        newAddrChain === 'ERC20'
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                      )}
-                    >
-                      Ethereum (ERC20)
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    placeholder="Address Label (e.g. Binance Wallet)"
-                    value={newAddrLabel}
-                    onChange={(e) => setNewAddrLabel(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-semibold focus:outline-hidden focus:ring-2 focus:ring-emerald-500 text-slate-900 dark:text-white"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Wallet Address (0x... or T...)"
-                    value={newAddrValue}
-                    onChange={(e) => setNewAddrValue(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono focus:outline-hidden focus:ring-2 focus:ring-emerald-500 text-slate-900 dark:text-white"
-                  />
-                  <button
-                    onClick={handleAddWithdrawAddr}
-                    className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all shadow-md shadow-emerald-600/20"
-                  >
-                    Save Address
-                  </button>
-                </div>
+              {allowlist.isLoading ? (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center py-6">
+                  Loading your saved addresses…
+                </p>
+              ) : allowlist.isError ? (
+                <p className="text-[11px] text-rose-500 text-center py-6">
+                  Could not load your withdrawal addresses.
+                </p>
+              ) : withdrawAddresses.length === 0 ? (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center py-6">
+                  No withdrawal addresses saved yet.
+                </p>
               ) : (
-                <button
-                  onClick={() => setShowAddAddrForm(true)}
-                  className="w-full py-3 rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-700 hover:border-emerald-500 text-slate-500 hover:text-emerald-600 dark:text-slate-400 flex items-center justify-center gap-2 text-xs font-bold transition-all"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Add Withdrawal Address</span>
-                </button>
+                withdrawAddresses.map((item) => {
+                  // A newly added address waits out its cooldown before it can
+                  // be paid to (PRD §8.4). Saying so here stops the withdraw
+                  // screen from looking broken when the address is missing.
+                  const cooling = isCooling(item.usableFrom)
+                  return (
+                    <div
+                      key={item.id}
+                      className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 flex items-center justify-between gap-2"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                            {item.label || 'Saved address'}
+                          </span>
+                          <span
+                            className={cn(
+                              'px-2 py-0.5 rounded-full text-[9px] font-mono font-bold shrink-0',
+                              cooling
+                                ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                                : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                            )}
+                          >
+                            {cooling
+                              ? `Usable ${new Date(item.usableFrom).toLocaleString([], {
+                                  day: 'numeric',
+                                  month: 'short',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}`
+                              : 'BEP-20'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 break-all">
+                          {item.address}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => handleDeleteWithdrawAddr(item.id)}
+                        disabled={removeAddress.isPending}
+                        className="p-2 rounded-xl text-rose-500 hover:bg-rose-500/10 transition-colors disabled:opacity-40 shrink-0"
+                        aria-label={`Remove ${item.label || item.address}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )
+                })
               )}
+
+              {/* Adding one needs a fresh security-factor code, so it happens
+                  on the withdraw screen that already owns that flow rather
+                  than in a second copy of it here. */}
+              <button
+                onClick={() => {
+                  setActiveModal(null)
+                  navigate('/customer/wallet/withdraw')
+                }}
+                className="w-full py-3 rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-700 hover:border-emerald-500 text-slate-500 hover:text-emerald-600 dark:text-slate-400 flex items-center justify-center gap-2 text-xs font-bold transition-all"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Withdrawal Address</span>
+              </button>
             </div>
           </div>
         </div>

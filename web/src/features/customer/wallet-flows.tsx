@@ -2014,12 +2014,7 @@ export function TransactionsFlow() {
   const [filterType, setFilterType] = useState('ALL')
   const [search, setSearch] = useState('')
 
-  const allRows = [
-    ...(q.data?.activity ?? []),
-    { id: 'tx-4', type: 'BILL_PAY', status: 'COMPLETED', amount: '3.25', assetSymbol: 'USDT', createdAt: new Date(Date.now() - 14400000).toISOString() },
-    { id: 'tx-5', type: 'GIFT_CARD', status: 'COMPLETED', amount: '5.46', assetSymbol: 'USDT', createdAt: new Date(Date.now() - 28800000).toISOString() },
-    { id: 'tx-6', type: 'RECHARGE', status: 'COMPLETED', amount: '2.17', assetSymbol: 'USDT', createdAt: new Date(Date.now() - 86400000).toISOString() },
-  ]
+  const allRows = q.data?.activity ?? []
 
   const filtered = allRows.filter((r) => {
     const matchesFilter =
@@ -2085,7 +2080,6 @@ export function TransactionsFlow() {
         ) : (
           filtered.map((item) => {
             const isPositive = item.type === 'DEPOSIT' || item.type === 'BUY'
-            const inrVal = (parseFloat(item.amount) * 91.5).toFixed(2)
 
             return (
               <Link
@@ -2130,9 +2124,11 @@ export function TransactionsFlow() {
                   >
                     {isPositive ? '+' : '-'}{dp2(item.amount)} {item.assetSymbol}
                   </span>
-                  <span className="text-[10px] text-slate-400 font-mono">
-                    ≈ ₹{inrVal}
-                  </span>
+                  {item.amountInr && (
+                    <span className="text-[10px] text-slate-400 font-mono">
+                      ≈ ₹{grp2(item.amountInr)}
+                    </span>
+                  )}
                 </div>
               </Link>
             )

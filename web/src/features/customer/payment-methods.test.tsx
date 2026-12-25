@@ -33,6 +33,9 @@ function engine(list: () => unknown[]) {
     if (path === '/wallet/payment-methods' && method === 'POST') return row({ id: 'pm-new' }) as never
     if (path === '/wallet/payment-methods/validate-upi' && method === 'POST')
       return { valid: true, holderName: 'Aarav Sharma' } as never
+    // The profile also reads the withdrawal allowlist; this suite is not
+    // about it, but the page renders nothing at all if it answers a non-array.
+    if (path === '/wallet/allowlist' && method === 'GET') return [] as never
     return {} as never
   })
 }

@@ -52,7 +52,6 @@ import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { useNotifications } from '@/lib/notifications'
 import { useLanguage } from '@/lib/language'
-import { useMerchantStore } from '@/lib/merchant-store'
 
 // Viewfinder Barcode / QR Scanner Icon matching reference Image 6
 function ScannerViewfinderIcon({ className = 'w-5 h-5' }: { className?: string }) {
@@ -92,7 +91,6 @@ export function MobileSimulatorLayout({
   const { theme, toggle, setTheme } = useTheme()
   const { unreadCount } = useNotifications()
   const { language, t } = useLanguage()
-  const { unreadNoticesCount } = useMerchantStore()
 
   // Scroll Container Ref & Dynamic Restoration
   const contentRef = useRef<HTMLDivElement>(null)
@@ -513,9 +511,9 @@ export function MobileSimulatorLayout({
                       aria-label="View notifications"
                     >
                       <Bell className="w-5 h-5 stroke-[2]" />
-                      {unreadNoticesCount > 0 && (
+                      {unreadCount > 0 && (
                         <span className="absolute -top-0.5 -right-0.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center ring-2 ring-white dark:ring-[#0b1020] shadow-xs animate-in zoom-in-75 duration-200">
-                          {unreadNoticesCount > 9 ? '9+' : unreadNoticesCount}
+                          {unreadCount > 9 ? '9+' : unreadCount}
                         </span>
                       )}
                     </NavLink>
