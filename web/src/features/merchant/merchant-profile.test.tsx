@@ -67,16 +67,56 @@ it('shows the desk name and status the engine returned', async () => {
   expect(screen.getByText('ACTIVE')).toBeInTheDocument()
 })
 
-it('does not claim the desk was paused when the engine has no such route', async () => {
+/**
+ * Pausing is a real route now (`PATCH /p2p/merchant/desk/availability`). It
+ * used to be a toast saying nothing had changed, over two columns the engine
+ * wrote at desk open and honoured nowhere.
+ */
+it('pauses the desk through the engine', async () => {
   mount()
   await screen.findByText('Orbit Desk')
-  await userEvent.click(screen.getByRole('button', { name: /pause|resume/i }))
+  await userEvent.click(screen.getByRole('button', { name: /pause/i }))
 
-  expect(await screen.findByText(/not wired/i)).toBeInTheDocument()
-  const calls = mockApi.mock.calls.filter(
-    ([, init]) => (init as RequestInit | undefined)?.method === 'POST',
+  await waitFor(() =>
+    expect(mockApi).toHaveBeenCalledWith('/p2p/merchant/desk/availability', {
+      method: 'PATCH',
+      body: JSON.stringify({ buyEnabled: false, sellEnabled: false }),
+    }),
   )
-  expect(calls).toHaveLength(0)
+})
+
+it('offers Resume, and resumes, when both sides are closed', async () => {
+  mount({ ...desk, buyEnabled: false, sellEnabled: false })
+  await screen.findByText('Orbit Desk')
+
+  await userEvent.click(await screen.findByRole('button', { name: /resume/i }))
+
+  await waitFor(() =>
+    expect(mockApi).toHaveBeenCalledWith('/p2p/merchant/desk/availability', {
+      method: 'PATCH',
+      body: JSON.stringify({ buyEnabled: true, sellEnabled: true }),
+    }),
+  )
+})
+
+/** A desk closed by the merchant reads Offline, not Online-but-idle. */
+it('reports a self-paused desk as offline even though status is ACTIVE', async () => {
+  mount({ ...desk, buyEnabled: false, sellEnabled: false })
+  await screen.findByText('Orbit Desk')
+
+  expect(screen.getByText(/offline/i)).toBeInTheDocument()
+})
+
+/**
+ * The platform's lever, not the merchant's: the dispute tracker sets status
+ * INACTIVE after enough defaults, and a desk must not resume itself out of
+ * that. The engine refuses it; the button does not offer it.
+ */
+it('cannot be resumed from here when the platform paused the desk', async () => {
+  mount({ ...desk, status: 'INACTIVE', buyEnabled: false, sellEnabled: false })
+  await screen.findByText('Orbit Desk')
+
+  expect(screen.getByRole('button', { name: /resume/i })).toBeDisabled()
 })
 
 it('does not claim trading limits were saved', async () => {

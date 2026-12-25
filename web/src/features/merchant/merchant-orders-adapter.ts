@@ -66,3 +66,29 @@ export async function openDesk(deskName: string): Promise<MerchantDesk> {
     body: JSON.stringify({ deskName }),
   })
 }
+
+/**
+ * Pause or resume the desk, per side (`PATCH /p2p/merchant/desk/availability`).
+ *
+ * The merchant's own switch. `status` is the platform's — the dispute tracker
+ * sets it INACTIVE after enough defaults — and the engine refuses to reopen a
+ * desk it stopped, so a 403 here means the platform is holding the desk, not
+ * the merchant.
+ *
+ * An omitted side keeps what is stored rather than closing it.
+ */
+export async function setDeskAvailability(sides: {
+  buyEnabled?: boolean
+  sellEnabled?: boolean
+}): Promise<MerchantDesk> {
+  return api<MerchantDesk>('/p2p/merchant/desk/availability', {
+    method: 'PATCH',
+    body: JSON.stringify(sides),
+  })
+}
+
+/** A desk is "open" when it is taking at least one side. */
+export function isDeskOpen(desk: MerchantDesk | null | undefined): boolean {
+  if (!desk || desk.status !== 'ACTIVE') return false
+  return desk.buyEnabled || desk.sellEnabled
+}

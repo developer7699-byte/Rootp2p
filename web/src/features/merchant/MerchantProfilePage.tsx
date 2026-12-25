@@ -29,7 +29,12 @@ import { useAuth } from '@/lib/auth'
 import { useTheme } from '@/lib/theme'
 import { useLanguage } from '@/lib/language'
 import { useMerchantStore } from '@/lib/merchant-store'
-import { fetchDesk, openDesk } from './merchant-orders-adapter'
+import {
+  fetchDesk,
+  isDeskOpen,
+  openDesk,
+  setDeskAvailability,
+} from './merchant-orders-adapter'
 import { fetchPaymentMethods } from '@/features/customer/payment-methods-adapter'
 import { cn } from '@/lib/utils'
 import { ToastNotification } from '@/components/ui/ToastNotification'
@@ -39,10 +44,9 @@ export function MerchantProfile() {
   const navigate = useNavigate()
   const { theme, toggle } = useTheme()
   const { language, setLanguage, t } = useLanguage()
-  // Still local mock: the engine has no route that pauses a desk or sets a
-  // per-desk limit, so these controls are flagged rather than wired. The
-  // figures the engine does hold -- the desk's own name and status -- come
-  // from `fetchDesk` below.
+  // Trade limits are still local mock: the engine has no per-desk limit, only
+  // the platform-wide `order.minUsdt` / `order.maxUsdt` settings. Pausing is
+  // no longer mock -- see `pauseMut` below.
   const { totalTrades, minLimit, maxLimit } = useMerchantStore()
 
   const qc = useQueryClient()
@@ -59,6 +63,33 @@ export function MerchantProfile() {
     mutationFn: openDesk,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['merchant-desk'] }),
   })
+
+  /**
+   * Pausing both sides at once, which is what this one button means. The
+   * engine takes them separately, so a per-side control can be added later
+   * without touching the route.
+   *
+   * The feed is invalidated too: a paused desk is offered nothing, and
+   * leaving a stale list of orders it can no longer accept on screen is how
+   * a merchant learns about the pause from a 403.
+   */
+  const pauseMut = useMutation({
+    mutationFn: setDeskAvailability,
+    onSuccess: (next) => {
+      void qc.invalidateQueries({ queryKey: ['merchant-desk'] })
+      void qc.invalidateQueries({ queryKey: ['merchant-feed'] })
+      showToast(
+        next.buyEnabled || next.sellEnabled
+          ? 'Desk resumed — you will be offered orders again.'
+          : 'Desk paused — no new orders will be offered.',
+      )
+    },
+    onError: (e: unknown) =>
+      showToast(
+        e instanceof Error ? e.message : 'Could not change the desk status.',
+      ),
+  })
+
   const deskName = desk?.deskName ?? ''
   const [toastMessage, setToastMessage] = useState<string | null>(null)
   const [isLimitsModalOpen, setIsLimitsModalOpen] = useState(false)
@@ -159,11 +190,11 @@ export function MerchantProfile() {
             <span
               className={cn(
                 'w-2.5 h-2.5 rounded-full shrink-0',
-                desk?.status === 'ACTIVE' ? 'bg-[#f59e26] dark:bg-[#f7a83b] animate-pulse' : 'bg-slate-400 dark:bg-slate-500'
+                isDeskOpen(desk) ? 'bg-[#f59e26] dark:bg-[#f7a83b] animate-pulse' : 'bg-slate-400 dark:bg-slate-500'
               )}
             />
             <span className="text-[11px] font-bold text-slate-900 dark:text-amber-100 truncate">
-              {desk?.status === 'ACTIVE'
+              {isDeskOpen(desk)
                 ? t('merchantProfile.online')
                 : t('merchantProfile.offline')}
             </span>
@@ -171,15 +202,15 @@ export function MerchantProfile() {
 
           <button
             type="button"
-            onClick={() =>
-              showToast(
-                'Pausing a desk is not wired to a route yet — nothing was changed.',
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 font-black text-[10.5px] transition-transform active:scale-95 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap"
+            onClick={() => {
+              const open = isDeskOpen(desk)
+              pauseMut.mutate({ buyEnabled: !open, sellEnabled: !open })
+            }}
+            disabled={pauseMut.isPending || !desk || desk.status !== 'ACTIVE'}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 font-black text-[10.5px] transition-transform active:scale-95 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <span>
-              {desk?.status === 'ACTIVE'
+              {isDeskOpen(desk)
                 ? t('merchantProfile.pause')
                 : t('merchantProfile.resume')}
             </span>
