@@ -55,8 +55,13 @@ import {
   validateUpi,
   type AddPaymentMethodInput,
 } from './payment-methods-adapter'
-import { fetchAllowlist, removeAllowlistAddress } from './wallet-adapter'
+import { fetchAllowlist, grp2, removeAllowlistAddress } from './wallet-adapter'
 import { submitFeedback } from './feedback-adapter'
+import {
+  createRateAlert,
+  deleteRateAlert,
+  fetchRateAlerts,
+} from './rate-alert-adapter'
 import {
   EMAIL_CATEGORY_COPY,
   fetchNotificationPreferences,
@@ -244,10 +249,36 @@ export function CustomerProfilePage({
     saveNotifPrefs.mutate(next)
   }
 
-  // 4. Rate Alerts
-  const [alertTargetPrice, setAlertTargetPrice] = useState('89.50')
-  const [alertEnabled, setAlertEnabled] = useState(true)
+  // 4. Rate alerts — the engine's own (`/v1/rate-alerts`). The ₹88.50 that
+  // used to be printed as the live price was a literal in the markup, and
+  // the saved alert never left the browser.
+  const [alertTargetPrice, setAlertTargetPrice] = useState('')
   const [alertType, setAlertType] = useState<'ABOVE' | 'BELOW'>('ABOVE')
+
+  const rateAlerts = useQuery({
+    queryKey: ['rate-alerts'],
+    queryFn: fetchRateAlerts,
+    retry: false,
+  })
+  const addRateAlert = useMutation({
+    mutationFn: createRateAlert,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['rate-alerts'] })
+      setAlertTargetPrice('')
+      showToast('Alert set. We will tell you once, then switch it off.')
+    },
+    onError: (e: unknown) =>
+      showToast(e instanceof Error ? e.message : 'Could not set that alert.'),
+  })
+  const removeRateAlert = useMutation({
+    mutationFn: deleteRateAlert,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['rate-alerts'] })
+      showToast('Alert removed.')
+    },
+    onError: (e: unknown) =>
+      showToast(e instanceof Error ? e.message : 'Could not remove that alert.'),
+  })
 
   // 5. App Tour
   const [tourStep, setTourStep] = useState(0)
@@ -1528,60 +1559,109 @@ export function CustomerProfilePage({
             </div>
 
             <div className="space-y-3">
+              {/* The engine's indicative rate — the same one the wallet uses
+                  to decorate balances. The ₹88.50 that used to be printed
+                  here was a literal in the markup. */}
               <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-center space-y-1">
                 <p className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
                   Live Market Price
                 </p>
-                <p className="text-2xl font-black text-slate-900 dark:text-white font-mono">₹88.50 / USDT</p>
+                <p className="text-2xl font-black text-slate-900 dark:text-white font-mono">
+                  {rateAlerts.data?.currentRateInr
+                    ? `₹${grp2(rateAlerts.data.currentRateInr)} / USDT`
+                    : '— / USDT'}
+                </p>
+                {rateAlerts.data && !rateAlerts.data.currentRateInr && (
+                  <p className="text-[10px] text-amber-600 dark:text-amber-400">
+                    Pricing is unavailable right now.
+                  </p>
+                )}
               </div>
 
               <div className="space-y-2">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Set Target Alert Price (INR)</label>
+                <label
+                  htmlFor="alert-target"
+                  className="text-xs font-bold text-slate-700 dark:text-slate-300"
+                >
+                  Tell me when USDT…
+                </label>
                 <div className="flex gap-2">
                   <select
                     value={alertType}
-                    onChange={(e) => setAlertType(e.target.value as any)}
+                    onChange={(e) =>
+                      setAlertType(e.target.value as 'ABOVE' | 'BELOW')
+                    }
+                    aria-label="Alert direction"
                     className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
                   >
-                    <option value="ABOVE">Rises Above</option>
-                    <option value="BELOW">Drops Below</option>
+                    <option value="ABOVE">Rises above</option>
+                    <option value="BELOW">Drops below</option>
                   </select>
                   <input
-                    type="number"
+                    id="alert-target"
+                    type="text"
+                    inputMode="decimal"
                     value={alertTargetPrice}
                     onChange={(e) => setAlertTargetPrice(e.target.value)}
+                    aria-label="Target price in rupees"
                     className="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-                <span className="text-xs font-bold text-slate-900 dark:text-white">Enable Push Alert</span>
-                <button
-                  onClick={() => setAlertEnabled(!alertEnabled)}
-                  className={cn(
-                    'w-11 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer',
-                    alertEnabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
-                  )}
-                >
-                  <div
-                    className={cn(
-                      'w-5 h-5 rounded-full bg-white transition-transform shadow-xs',
-                      alertEnabled ? 'translate-x-5' : 'translate-x-0'
-                    )}
-                  />
-                </button>
-              </div>
-
               <button
-                onClick={() => {
-                  setActiveModal(null)
-                  showToast(`Rate alert set for ₹${alertTargetPrice}!`)
-                }}
-                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20"
+                type="button"
+                onClick={() =>
+                  addRateAlert.mutate({
+                    direction: alertType,
+                    targetInr: alertTargetPrice.trim(),
+                  })
+                }
+                disabled={addRateAlert.isPending || !alertTargetPrice.trim()}
+                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 disabled:opacity-50"
               >
-                Save Rate Alert
+                {addRateAlert.isPending ? 'Saving…' : 'Save Rate Alert'}
               </button>
+
+              <p className="text-[10px] text-slate-400 leading-relaxed">
+                An alert tells you once and then switches itself off, so a
+                price hovering around your target cannot flood you.
+              </p>
+
+              {/* What is already set */}
+              {(rateAlerts.data?.alerts.length ?? 0) > 0 && (
+                <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                  {rateAlerts.data!.alerts.map((a) => (
+                    <div
+                      key={a.id}
+                      className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white block">
+                          {a.direction === 'ABOVE' ? 'Above' : 'Below'} ₹
+                          {grp2(a.targetInr)}
+                        </span>
+                        <span className="text-[10px] text-slate-400">
+                          {a.active
+                            ? 'Waiting'
+                            : a.triggeredRateInr
+                              ? `Fired at ₹${grp2(a.triggeredRateInr)}`
+                              : 'Off'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeRateAlert.mutate(a.id)}
+                        disabled={removeRateAlert.isPending}
+                        aria-label={`Remove alert ${a.direction === 'ABOVE' ? 'above' : 'below'} ${a.targetInr}`}
+                        className="p-2 rounded-xl text-rose-500 hover:bg-rose-500/10 disabled:opacity-40 shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
