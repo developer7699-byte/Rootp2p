@@ -91,13 +91,18 @@ export class PayService {
    * why `CreatePaymentInput` carries no name field for one to tamper with —
    * quote in INR, and confirm with the shop as an external payee.
    *
-   * Idempotency note (Task 3 finding): a retry must not hand `confirm` a
-   * fresh quote under the same key, because `confirm`'s own idempotency is
-   * keyed off the quote id and would read a second quote as "this key was
-   * already used for something else". An existing order under this key is
-   * looked up first and its quote reused, so a retry resumes the same
-   * order — whether it already finished or stalled between binding the
-   * payee and locking the funds — instead of colliding with it.
+   * Idempotency note (Task 3 finding, amended on review — Task 4 finding 2):
+   * an existing order under this key is looked up *first*, before the VPA is
+   * re-verified or anything is quoted. Two things depend on that ordering.
+   * First, `confirm`'s own idempotency is keyed off the quote id it is
+   * handed, so a retry that quoted afresh would collide with the order the
+   * first call already wrote ("this key was already used for something
+   * else") rather than return it. Second, once an order exists its payee is
+   * already frozen onto an immutable instruction row — re-verifying buys a
+   * retry nothing and can only fail it, which is exactly backwards during
+   * the one condition PRD §7.2 treats as expected: a verifier outage. A
+   * retry must still be able to recover what the first call already did
+   * while the verifier is down, not just while it is up.
    */
   async createPayment(
     userId: string,
@@ -105,33 +110,61 @@ export class PayService {
     idempotencyKey: string,
   ): Promise<PayPaymentView> {
     const vpa = (input.vpa ?? '').trim().toLowerCase();
+
+    const existing = await this.orderByIdempotencyKey(userId, idempotencyKey);
+    if (existing) {
+      const existingQuote = await this.quotes.get(existing.quoteId);
+      return this.viewFor(existing, existingQuote);
+    }
+
     const amountInr = await this.assertAboveFloor(input.amountInr);
     const verifiedName = await this.verifyOrThrow(vpa);
 
-    const existing = await this.orderByIdempotencyKey(userId, idempotencyKey);
-    const quote = existing
-      ? await this.quotes.get(existing.quoteId)
-      : await this.quotes.create({ userId, side: 'SELL', inrAmount: amountInr });
-
+    let quote: QuoteSnapshot;
     let order: Order;
     try {
+      // `quotes.create` is inside this try too (Task 4 review finding 1b):
+      // its own size limits throw USDT-and-order-shaped refusals just as the
+      // ledger's balance check does, and both need the same translation
+      // before either reaches a customer.
+      quote = await this.quotes.create({
+        userId,
+        side: 'SELL',
+        inrAmount: amountInr,
+      });
       order = await this.orders.confirm(quote.id, userId, idempotencyKey, {
         externalPayee: { upiVpa: vpa, holderName: verifiedName },
       });
     } catch (err) {
-      // The ledger's own refusal is USDT-shaped ("Your balance is X USDT,
-      // but this needs Y USDT") — correct for the wallet, wrong for a
-      // customer who never typed USDT. Translate it into the rupee figure
-      // they did type rather than let the shape of the asset leak through.
-      if (err instanceof BadRequestException && /usdt/i.test(String(err.message))) {
-        throw new BadRequestException(
-          `You don't have enough to pay ₹${amountInr} right now.`,
-        );
-      }
-      throw err;
+      throw this.customerSafe(err, amountInr);
     }
 
     return this.viewFor(order, quote);
+  }
+
+  /**
+   * Both `quotes.create`'s size limits and the ledger's own insufficient-
+   * balance refusal are USDT-and-order-shaped — correct for the engine, wrong
+   * for a customer who typed rupees and has never heard of either. Translate
+   * the ones that can actually happen here rather than let the shape of the
+   * asset leak through; anything else passes through unchanged.
+   */
+  private customerSafe(err: unknown, amountInr: string): unknown {
+    if (!(err instanceof BadRequestException)) return err;
+    const message = String(err.message);
+    if (!/usdt/i.test(message)) return err;
+
+    if (/balance/i.test(message)) {
+      return new BadRequestException(
+        `You don't have enough to pay ₹${amountInr} right now.`,
+      );
+    }
+    // The engine's min/max order size, not a balance shortfall — true for
+    // both the "too small" and "too large" refusals, so one honest message
+    // covers both without claiming the wrong thing happened.
+    return new BadRequestException(
+      `₹${amountInr} can't be paid as a QR payment right now. Try a different amount.`,
+    );
   }
 
   /**

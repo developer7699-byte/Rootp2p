@@ -221,6 +221,34 @@ describe('PayService.createPayment', () => {
     expect(message).not.toMatch(/\border\b/i);
   });
 
+  /**
+   * Task 4 review finding 1b: `quotes.create`'s own size limits
+   * ("The largest order is 10000 USDT.") are just as USDT-and-order-shaped
+   * as the ledger's balance refusal, and used to be thrown outside the
+   * translating `try`. ₹10,000,000 converts to far more than the 10000 USDT
+   * ceiling at the mock rate, and comfortably clears `upiPay.minInr`, so the
+   * ceiling is the only reason this can be refused — no funding is needed
+   * because `quotes.create` refuses before any balance is ever read.
+   */
+  it('refuses a payment above the engine’s order ceiling, naming no asset or order', async () => {
+    let caught: unknown;
+    try {
+      await pay.createPayment(
+        customerId,
+        { vpa: 'shop@okaxis', amountInr: '10000000' },
+        'pay-ceiling-1',
+      );
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(BadRequestException);
+    const message = (caught as Error).message;
+    expect(message).not.toMatch(/usdt/i);
+    expect(message).not.toMatch(/\border\b/i);
+    expect(message).not.toMatch(/\bsell\b/i);
+  });
+
   it('creates exactly one order, paid to a shop with no account here', async () => {
     await fund('1000');
 
@@ -280,5 +308,34 @@ describe('PayService.createPayment', () => {
       `SELECT count(*)::int AS n FROM p2p_order`,
     );
     expect((orderCount.rows[0] as { n: number }).n).toBe(1);
+  });
+
+  /**
+   * Task 4 review finding 2: the payee is already frozen onto an immutable
+   * instruction row once an order exists, so a retry has nothing left to
+   * verify. PRD §7.2 treats a verifier outage as an expected condition, not
+   * an exotic one — a retry during one must still be able to recover what
+   * the first call already did, which means the existing-order lookup has
+   * to run *before* the VPA is re-verified, not after.
+   */
+  it('a retry recovers the original payment even if the verifier is down for the retry', async () => {
+    await fund('1000');
+
+    const first = await pay.createPayment(
+      customerId,
+      { vpa: 'shop@okaxis', amountInr: '500' },
+      'pay-retry-outage-1',
+    );
+
+    lookup.mockRejectedValue(new Error('network down'));
+
+    const second = await pay.createPayment(
+      customerId,
+      { vpa: 'shop@okaxis', amountInr: '500' },
+      'pay-retry-outage-1',
+    );
+
+    expect(second.id).toBe(first.id);
+    expect(second.status).toBe('AWAITING_MERCHANT');
   });
 });
