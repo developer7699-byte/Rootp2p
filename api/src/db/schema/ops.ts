@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  check,
   index,
   integer,
   jsonb,
@@ -96,6 +97,35 @@ export const notificationPreference = pgTable(
       .defaultNow(),
   },
   (t) => [unique('notification_preference_user_id_key').on(t.userId)],
+);
+
+/**
+ * Product feedback: a rating and a sentence, sent once and not replied to.
+ *
+ * Deliberately not a support ticket. A ticket is a conversation that owes
+ * the user an answer and counts against their open-ticket cap; feedback is
+ * fire-and-forget. Filing one as the other would either bury the support
+ * queue or quietly promise a reply nobody is going to send.
+ */
+export const feedback = pgTable(
+  'feedback',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    /** 1-5. Constrained in the DTO and again here, because it is an average
+     *  somebody will quote in a meeting. */
+    rating: integer('rating').notNull(),
+    body: text('body').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index('feedback_created_at_idx').on(t.createdAt),
+    check('feedback_rating_range', sql`${t.rating} between 1 and 5`),
+  ],
 );
 
 export const supportTicket = pgTable('support_ticket', {
