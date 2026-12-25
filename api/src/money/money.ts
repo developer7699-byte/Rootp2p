@@ -73,6 +73,30 @@ export function inrString(value: Decimal): string {
   return value.toFixed(INR_SCALE);
 }
 
+/**
+ * A USDT figure for a shortfall sentence, at two decimal places.
+ *
+ * Eighteen decimals is what the ledger stores and what NUMERIC(38,18)
+ * requires; it is not something to put in front of a person. `have
+ * 0.032948902865925817, need 3.064466536845341805` is a true statement
+ * nobody can read.
+ *
+ * **The rounding direction is the point.** A balance rounds *down* and a
+ * requirement rounds *up*, so the sentence can never overstate what someone
+ * holds or understate what the operation costs. Rounding both to nearest
+ * would let "need 3.06" print for a 3.064 requirement, and a customer who
+ * topped up to exactly 3.06 would be refused again with no idea why.
+ *
+ * Display only. Every comparison upstream is still full precision.
+ */
+export function usdtShortfall(
+  value: Decimal,
+  side: 'have' | 'need',
+): string {
+  const rounding = side === 'need' ? Decimal.ROUND_UP : Decimal.ROUND_DOWN;
+  return value.toDecimalPlaces(2, rounding).toFixed(2);
+}
+
 export interface MoneyDisplayConfig {
   /** Minimum decimal places to keep (e.g. 2 → "1.00"). */
   minDecimals: number;

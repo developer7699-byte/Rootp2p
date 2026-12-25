@@ -242,7 +242,11 @@ describe('review threshold and caps (PRD §8.4)', () => {
       'withdrawal.weeklyCapUsdt': '100000',
     });
 
-    await expect(request('20000', 'w-1')).rejects.toThrow(/insufficient/i);
+    // The refusal names both figures at two decimals, in the customer's
+    // terms — no ledger bucket name, no eighteen-decimal wall.
+    await expect(request('20000', 'w-1')).rejects.toThrow(
+      /balance is 10000\.00 USDT, but this withdrawal needs 20000\.00 USDT/i,
+    );
   });
 });
 
@@ -405,7 +409,7 @@ describe('idempotency (PRD §5 rule 2)', () => {
 
     await expect(
       withdrawals.request(userId, ADDRESS, '100', code, 'w-over', USABLE),
-    ).rejects.toThrow(/Insufficient AVAILABLE balance/i);
+    ).rejects.toThrow(/but this withdrawal needs/i);
 
     // Same TOTP code is still unspent and works for a valid 50 USDT withdrawal.
     const ok = await withdrawals.request(

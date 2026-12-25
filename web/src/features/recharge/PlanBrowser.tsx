@@ -84,11 +84,16 @@ export function PlanBrowser({
   selectedAmount,
   onPick,
   specialOffers,
+  title,
+  hint,
 }: {
   categories: PlanCategory[]
   selectedAmount: string
   onPick: (rupees: string, plan: RechargePlan) => void
   specialOffers?: SpecialOffersTab
+  /** Rendered inside the sticky header, so it pins with the search and tabs. */
+  title?: string
+  hint?: string
 }) {
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState(0)
@@ -178,7 +183,40 @@ export function PlanBrowser({
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-slate-50 dark:bg-[#0E1626] border border-slate-200 dark:border-[#24324D] focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all">
+      {/* Heading, search and tabs pin as one block.
+ 
+          Three separate sticky elements would land on top of each other as
+          the list scrolls; one wrapper keeps them in the order they are read.
+          `top-0` because the scrolling ancestor is the layout's own
+          `overflow-y-auto` pane and the app header sits outside it, and the
+          negative margins bleed the backdrop to the card's edges so plan
+          cards cannot scroll visibly past either side. */}
+      <div
+        className={cn(
+          'sticky top-0 z-10 -mx-3.5 min-[380px]:-mx-4 px-3.5 min-[380px]:px-4 pt-2 pb-0',
+          'bg-white dark:bg-[#0B0F1A] space-y-2.5',
+          // The scroll pane carries its own padding, and `sticky` resolves
+          // `top` against the scrollport's *padding* edge — so the header
+          // pins a few pixels below the visible top and cards scroll through
+          // the band above it. Matching that padding by hand does not hold:
+          // the pane breaks at `sm` and this card at `min-[380px]`, so the
+          // two numbers disagree at most widths.
+          //
+          // This paints the band instead of measuring it. The pseudo-element
+          // sits directly above the header, travels with it, and adds no
+          // layout — so the gap is covered whatever the pane's padding turns
+          // out to be, and nothing moves when the header is not stuck.
+          'relative before:absolute before:inset-x-0 before:bottom-full before:h-8',
+          'before:bg-white dark:before:bg-[#0B0F1A] before:content-[""]',
+        )}
+      >
+        {title && (
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="text-[13px] font-black text-slate-900 dark:text-white">{title}</h2>
+            {hint && <span className="text-[10.5px] font-semibold text-slate-400">{hint}</span>}
+          </div>
+        )}
+        <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-slate-50 dark:bg-[#0E1626] border border-slate-200 dark:border-[#24324D] focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all">
         <Search className="w-4 h-4 text-slate-400 shrink-0" />
         <input
           id="plan-search"
@@ -210,7 +248,7 @@ export function PlanBrowser({
       {!searching && (
         <div
           role="tablist"
-          className="sticky top-16 z-20 -mx-1 flex items-stretch gap-4 overflow-x-auto bg-white px-1 pt-1 dark:bg-[#0B0F1A] border-b border-slate-200 dark:border-[#24324D] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="flex items-stretch gap-4 overflow-x-auto border-b border-slate-200 dark:border-[#24324D] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {tabs.map((t, i) => {
             const active = i === activeTab
@@ -232,7 +270,8 @@ export function PlanBrowser({
                   }
                 }}
                 className={cn(
-                  'relative shrink-0 whitespace-nowrap pb-2 pt-1 text-[13px] font-bold transition-colors cursor-pointer',
+                  'relative shrink-0 whitespace-nowrap pb-2 pt-1 text-[13px] font-bold transition-colors cursor-pointer rounded-md',
+                  'focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60',
                   active
                     ? 'text-indigo-600 dark:text-indigo-300'
                     : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-800 dark:hover:text-white',
@@ -264,6 +303,7 @@ export function PlanBrowser({
           })}
         </div>
       )}
+      </div>
 
       {/* The special tab is the one that can be empty, loading or failed:
           every other tab only exists because it already has rows. */}
