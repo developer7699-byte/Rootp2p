@@ -6,6 +6,7 @@ import {
   pgTable,
   text,
   timestamp,
+  unique,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { disputeOutcome, disputeStatus, ticketStatus } from './enums';
@@ -57,6 +58,44 @@ export const notification = pgTable(
       t.nextAttemptAt,
     ),
   ],
+);
+
+/**
+ * Which notification categories a user has switched the email copy off for.
+ *
+ * Scoped to the email channel on purpose, because that is the only channel
+ * there is anything to choose about:
+ *
+ * - the **in-app row is not optional**. It is the durable record of what
+ *   happened to someone's money (PRD §10), written inside the transaction
+ *   that moved it. A setting that suppressed it would delete the only copy;
+ * - **push does not exist.** It left v1 with the PWA on 2026-12-05, so a
+ *   push toggle would control nothing at all.
+ *
+ * `SECURITY` and `DISPUTE` are deliberately not opt-outable, which is why
+ * this stores opt-outs rather than opt-ins — the refusable set is a property
+ * of the category, not of the row. A security alert a thief can switch off
+ * is not a control, and the withdrawal-address cooldown is built entirely on
+ * the owner reading one. A dispute is adversarial and timed; a message
+ * missed there costs the money being argued over.
+ */
+export const notificationPreference = pgTable(
+  'notification_preference',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    /** Notification `type` values whose email copy is suppressed. */
+    emailOptOut: text('email_opt_out')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [unique('notification_preference_user_id_key').on(t.userId)],
 );
 
 export const supportTicket = pgTable('support_ticket', {

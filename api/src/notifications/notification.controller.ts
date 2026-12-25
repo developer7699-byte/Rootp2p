@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   Inject,
@@ -6,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -18,6 +20,8 @@ import * as schema from '../db/schema';
 import { DRIZZLE } from '../ledger/account.service';
 import { formatNotificationAmounts } from '../money/money';
 import { V1AuthGuard } from '../v1/v1-auth.guard';
+import { SetNotificationPreferencesDto } from './notification.dto';
+import { EMAIL_OPT_OUT_ALLOWED } from './notification.service';
 
 type Db = NodePgDatabase<typeof schema>;
 
@@ -80,6 +84,58 @@ export class NotificationController {
     }));
 
     return ok({ rows, unreadCount: Number(unread?.count ?? 0) });
+  }
+
+  /**
+   * Which categories this user has switched the email copy off for.
+   *
+   * Declared before `:id/read` so the literal path is matched as itself —
+   * a sibling route taking a UUID is exactly how a word like "preferences"
+   * ends up being parsed as an id.
+   */
+  @Get('preferences')
+  async preferences(@CurrentUser() user: AuthUser) {
+    const [row] = await this.db
+      .select({ emailOptOut: schema.notificationPreference.emailOptOut })
+      .from(schema.notificationPreference)
+      .where(eq(schema.notificationPreference.userId, user.sub))
+      .limit(1);
+
+    return ok({
+      emailOptOut: row?.emailOptOut ?? [],
+      /** What the screen may offer. Security and disputes are not in it. */
+      optOutable: EMAIL_OPT_OUT_ALLOWED,
+    });
+  }
+
+  /**
+   * Replace the opt-out set.
+   *
+   * A whole-set PUT rather than a per-toggle POST, because the screen shows
+   * every switch at once and a partial update would make two tabs disagree
+   * about the ones not mentioned.
+   *
+   * The DTO already refuses a category outside the allowed list, so a
+   * request to silence security alerts is a 400 and not a silent no-op — the
+   * caller is told the control does not exist rather than left believing it
+   * worked.
+   */
+  @Put('preferences')
+  async setPreferences(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: SetNotificationPreferencesDto,
+  ) {
+    const emailOptOut = [...new Set(dto.emailOptOut)];
+
+    await this.db
+      .insert(schema.notificationPreference)
+      .values({ userId: user.sub, emailOptOut })
+      .onConflictDoUpdate({
+        target: schema.notificationPreference.userId,
+        set: { emailOptOut, updatedAt: new Date() },
+      });
+
+    return ok({ emailOptOut, optOutable: EMAIL_OPT_OUT_ALLOWED });
   }
 
   @Post(':id/read')

@@ -246,6 +246,13 @@
       "when": 1798206552535,
       "tag": "0034_support_ticket_display_id",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798211882465,
+      "tag": "0035_notification_preference",
+      "breakpoints": true
     }
   ]
 }

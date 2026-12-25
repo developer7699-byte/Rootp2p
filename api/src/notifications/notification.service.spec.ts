@@ -122,3 +122,121 @@ describe('the email leg', () => {
     });
   });
 });
+
+/**
+ * The email copy, after the user's own choice.
+ *
+ * The in-app row is never affected: it is the durable record written inside
+ * the transaction that moved the money, so there is nothing here that can
+ * delete it.
+ */
+describe('email opt-outs', () => {
+  async function optOut(types: string[]) {
+    await t.pool.query(
+      `INSERT INTO notification_preference (user_id, email_opt_out)
+       VALUES ($1, $2)
+       ON CONFLICT (user_id) DO UPDATE SET email_opt_out = $2`,
+      [userId, types],
+    );
+  }
+
+  async function emailStateOf(type: string): Promise<string> {
+    const r = await t.pool.query<{ email_state: string }>(
+      `SELECT email_state FROM notification WHERE type = $1`,
+      [type],
+    );
+    return r.rows[0].email_state;
+  }
+
+  it('queues the email copy when nothing is opted out', async () => {
+    await notifications.post({
+      userId,
+      type: 'SETTLEMENT',
+      title: 'Order settled',
+      body: 'You received 97.00 USDT.',
+      email: true,
+    });
+
+    expect(await emailStateOf('SETTLEMENT')).toBe('PENDING');
+  });
+
+  it('suppresses the email copy for an opted-out category', async () => {
+    await optOut(['SETTLEMENT']);
+
+    await notifications.post({
+      userId,
+      type: 'SETTLEMENT',
+      title: 'Order settled',
+      body: 'You received 97.00 USDT.',
+      email: true,
+    });
+
+    expect(await emailStateOf('SETTLEMENT')).toBe('NONE');
+  });
+
+  /** Opting out of one category must not silence another. */
+  it('leaves other categories alone', async () => {
+    await optOut(['SETTLEMENT']);
+
+    await notifications.post({
+      userId,
+      type: 'WITHDRAWAL',
+      title: 'Withdrawal sent',
+      body: '20.00 USDT sent.',
+      email: true,
+    });
+
+    expect(await emailStateOf('WITHDRAWAL')).toBe('PENDING');
+  });
+
+  /** The in-app row is the durable record; no setting removes it. */
+  it('still writes the in-app row for an opted-out category', async () => {
+    await optOut(['SETTLEMENT']);
+
+    await notifications.post({
+      userId,
+      type: 'SETTLEMENT',
+      title: 'Order settled',
+      body: 'You received 97.00 USDT.',
+      email: true,
+    });
+
+    const r = await t.pool.query<{ count: string }>(
+      `SELECT count(*)::text FROM notification WHERE type = 'SETTLEMENT'`,
+    );
+    expect(r.rows[0].count).toBe('1');
+  });
+
+  /**
+   * The point of storing opt-outs rather than opt-ins: a row that somehow
+   * lists SECURITY still cannot silence a security alert. A thief with a
+   * session must not be able to switch off the email the real owner reads.
+   */
+  it('never suppresses a security alert, even if the row names it', async () => {
+    await optOut(['SECURITY', 'SETTLEMENT']);
+
+    await notifications.post({
+      userId,
+      type: 'SECURITY',
+      title: 'New withdrawal address added',
+      body: 'If this was not you, contact support.',
+      email: true,
+    });
+
+    expect(await emailStateOf('SECURITY')).toBe('PENDING');
+  });
+
+  it('never suppresses a dispute message', async () => {
+    await optOut(['DISPUTE']);
+
+    await notifications.post({
+      userId,
+      type: 'DISPUTE',
+      title: 'Your dispute was decided',
+      body: 'See the order for the outcome.',
+      email: true,
+    });
+
+    expect(await emailStateOf('DISPUTE')).toBe('PENDING');
+  });
+});
