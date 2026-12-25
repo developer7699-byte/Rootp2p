@@ -7,7 +7,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { and, desc, eq, isNotNull } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { hasRole } from '../auth/v1/roles';
 import * as schema from '../db/schema';
@@ -71,6 +71,23 @@ export interface PayPaymentView {
   vpa: string | null;
   amountInr: string;
   usdtAmount: string;
+}
+
+/** A row in the customer's own list of QR payments (Task 8). */
+export interface PayPaymentListItem extends PayPaymentView {
+  createdAt: Date;
+}
+
+/**
+ * One QR payment, in full (Task 8). The engine underneath is an ordinary
+ * sell order; nothing here says so. `paidBy` is who the shop soundbox will
+ * announce — filled in only once a merchant has accepted and declared which
+ * of their own accounts they are paying from, and `null` until then.
+ */
+export interface PayPaymentDetail extends PayPaymentListItem {
+  paidBy: { holderName: string; upiVpa: string | null } | null;
+  utr: string | null;
+  hasEvidence: boolean;
 }
 
 /**
@@ -171,6 +188,145 @@ export class PayService {
     }
 
     return this.viewFor(order, quote);
+  }
+
+  /**
+   * The customer's own list of QR payments (Task 8, PRD design §7.8). The
+   * engine sees a sell order; this never says so — "an order whose PAYEE
+   * instruction has `payee_user_id IS NULL`" is the only signal a QR payment
+   * carries, and the inner join on that exact condition is both the filter
+   * and the proof that an ordinary sell (whose PAYEE row names a platform
+   * customer) can never appear here.
+   */
+  async listPayments(userId: string): Promise<PayPaymentListItem[]> {
+    const rows = await this.db
+      .select({
+        id: schema.p2pOrder.id,
+        displayId: schema.p2pOrder.displayId,
+        status: schema.p2pOrder.status,
+        payeeName: schema.orderPaymentInstruction.holderName,
+        vpa: schema.orderPaymentInstruction.upiVpa,
+        amountInr: schema.p2pQuote.inrAmount,
+        usdtAmount: schema.p2pQuote.usdtAmount,
+        createdAt: schema.p2pOrder.createdAt,
+      })
+      .from(schema.p2pOrder)
+      .innerJoin(
+        schema.orderPaymentInstruction,
+        and(
+          eq(schema.orderPaymentInstruction.orderId, schema.p2pOrder.id),
+          eq(schema.orderPaymentInstruction.role, 'PAYEE'),
+          isNull(schema.orderPaymentInstruction.payeeUserId),
+        ),
+      )
+      .innerJoin(
+        schema.p2pQuote,
+        eq(schema.p2pQuote.id, schema.p2pOrder.quoteId),
+      )
+      .where(eq(schema.p2pOrder.customerId, userId))
+      .orderBy(desc(schema.p2pOrder.createdAt));
+
+    return rows;
+  }
+
+  /**
+   * One QR payment, for its own customer only (Task 8). Scoped to the same
+   * QR-pay join `listPayments` uses, so a stranger's payment — or an
+   * ordinary sell, which this join can never match — is a plain 404, not a
+   * 403 that would confirm something exists. `paidBy` and the evidence
+   * fields are read separately: they describe state that may not exist yet
+   * (no merchant has accepted, or nothing has been uploaded), where the
+   * PAYEE join above describes state that always does.
+   */
+  async paymentDetail(
+    userId: string,
+    orderId: string,
+  ): Promise<PayPaymentDetail> {
+    const [row] = await this.db
+      .select({
+        id: schema.p2pOrder.id,
+        displayId: schema.p2pOrder.displayId,
+        status: schema.p2pOrder.status,
+        payeeName: schema.orderPaymentInstruction.holderName,
+        vpa: schema.orderPaymentInstruction.upiVpa,
+        amountInr: schema.p2pQuote.inrAmount,
+        usdtAmount: schema.p2pQuote.usdtAmount,
+        createdAt: schema.p2pOrder.createdAt,
+      })
+      .from(schema.p2pOrder)
+      .innerJoin(
+        schema.orderPaymentInstruction,
+        and(
+          eq(schema.orderPaymentInstruction.orderId, schema.p2pOrder.id),
+          eq(schema.orderPaymentInstruction.role, 'PAYEE'),
+          isNull(schema.orderPaymentInstruction.payeeUserId),
+        ),
+      )
+      .innerJoin(
+        schema.p2pQuote,
+        eq(schema.p2pQuote.id, schema.p2pOrder.quoteId),
+      )
+      .where(
+        and(
+          eq(schema.p2pOrder.id, orderId),
+          eq(schema.p2pOrder.customerId, userId),
+        ),
+      )
+      .limit(1);
+
+    if (!row) throw new NotFoundException('That payment does not exist.');
+
+    // Who the shop soundbox will announce — the PAYER row a merchant
+    // declares at accept (Task 5), filtered by role for the same reason
+    // every other read of this table is: a PAYEE row sits beside it.
+    const [payer] = await this.db
+      .select({
+        holderName: schema.orderPaymentInstruction.holderName,
+        upiVpa: schema.orderPaymentInstruction.upiVpa,
+      })
+      .from(schema.orderPaymentInstruction)
+      .where(
+        and(
+          eq(schema.orderPaymentInstruction.orderId, orderId),
+          eq(schema.orderPaymentInstruction.role, 'PAYER'),
+        ),
+      )
+      .limit(1);
+
+    // The payment reference specifically (Task 6 review finding 2): an
+    // evidence screenshot can land its own `payment_proof` row, with `utr`
+    // null, beside the one `submitUtr` writes.
+    const [utrRow] = await this.db
+      .select({ utr: schema.paymentProof.utr })
+      .from(schema.paymentProof)
+      .where(
+        and(
+          eq(schema.paymentProof.orderId, orderId),
+          isNotNull(schema.paymentProof.utr),
+        ),
+      )
+      .orderBy(desc(schema.paymentProof.createdAt))
+      .limit(1);
+
+    const [evidenceRow] = await this.db
+      .select({ url: schema.paymentProof.url })
+      .from(schema.paymentProof)
+      .where(
+        and(
+          eq(schema.paymentProof.orderId, orderId),
+          isNotNull(schema.paymentProof.url),
+        ),
+      )
+      .limit(1);
+
+    return {
+      ...row,
+      paidBy: payer
+        ? { holderName: payer.holderName, upiVpa: payer.upiVpa }
+        : null,
+      utr: utrRow?.utr ?? null,
+      hasEvidence: !!evidenceRow,
+    };
   }
 
   /**

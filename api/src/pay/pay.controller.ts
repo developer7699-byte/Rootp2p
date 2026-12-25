@@ -60,6 +60,29 @@ export class PayController {
   }
 
   /**
+   * The customer's own QR payments (Task 8). `PayService.listPayments` is
+   * the only place that decides what counts as one — an ordinary sell can
+   * never match its join — so this handler just forwards who is asking.
+   */
+  @Get('payments')
+  async listPayments(@CurrentUser() user: AuthUser) {
+    return ok(await this.pay.listPayments(user.sub));
+  }
+
+  /**
+   * One QR payment, for its own customer only (Task 8). A stranger's
+   * payment is a 404 from `PayService.paymentDetail` itself, not a guard
+   * here — see that method's own docs on why.
+   */
+  @Get('payments/:id')
+  async paymentDetail(
+    @CurrentUser() user: AuthUser,
+    @Param('id') orderId: string,
+  ) {
+    return ok(await this.pay.paymentDetail(user.sub, orderId));
+  }
+
+  /**
    * The screenshot proof, when the customer asked for one (PRD design §7.5).
    * Multipart, not JSON — image bytes never belong in a request body this
    * route would otherwise log or retry as text. `PayService.uploadEvidence`

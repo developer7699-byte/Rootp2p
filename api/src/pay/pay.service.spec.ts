@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import verifyUPI from 'validate-upi-id';
@@ -11,10 +12,14 @@ import { RateService } from '../rates/rate.service';
 import {
   makeTestDb,
   seedAsset,
+  seedMerchant,
   seedUser,
   type TestDb,
 } from '../ledger/test-db';
 import { AbandonmentService } from '../p2p/abandonment.service';
+import { AssignmentService } from '../p2p/assignment.service';
+import { CapabilityService } from '../capability/capability.service';
+import { EligibilityService } from '../p2p/eligibility.service';
 import { OrderService } from '../p2p/order.service';
 import { QuoteService } from '../p2p/quote.service';
 import { AuditService } from '../audit/audit.service';
@@ -337,5 +342,177 @@ describe('PayService.createPayment', () => {
 
     expect(second.id).toBe(first.id);
     expect(second.status).toBe('AWAITING_MERCHANT');
+  });
+});
+
+/**
+ * Task 8: the customer's own read model. The engine sees a sell order; the
+ * customer must never see one — not an ordinary sell leaking into the list,
+ * and not a field name borrowed from the engine's own vocabulary.
+ */
+describe('PayService.listPayments / PayService.paymentDetail (Task 8)', () => {
+  let capabilities: CapabilityService;
+  let eligibility: EligibilityService;
+  let assignments: AssignmentService;
+
+  beforeEach(() => {
+    capabilities = new CapabilityService(t.db);
+    eligibility = new EligibilityService(
+      t.db,
+      quotes,
+      balances,
+      capabilities,
+      accounts,
+    );
+    // The payee binder (Task 5), so an accepted QR payment's PAYER row —
+    // which `paidBy` reads — actually gets written, not just the assignment.
+    assignments = new AssignmentService(
+      t.db,
+      quotes,
+      eligibility,
+      posting,
+      accounts,
+      undefined,
+      new PaymentInstructionService(t.db),
+    );
+  });
+
+  async function fundAccount(
+    targetAccountId: string,
+    amount: string,
+    key: string,
+  ): Promise<void> {
+    await posting.post({
+      idempotencyKey: key,
+      memo: 'opening balance',
+      lines: [
+        {
+          accountId: targetAccountId,
+          accountType: 'AVAILABLE',
+          direction: 'CREDIT',
+          amount,
+          assetSymbol: 'USDT',
+        },
+        {
+          accountType: 'EXTERNAL',
+          direction: 'DEBIT',
+          amount,
+          assetSymbol: 'USDT',
+        },
+      ],
+    });
+  }
+
+  /** A merchant who can accept a QR pay order and pay from a bank account. */
+  async function merchantWithCapability(email: string): Promise<string> {
+    const { userId } = await seedMerchant(t.pool, email);
+    const merchantAccountId = await accounts.ensureAccount(userId, 'USDT');
+    await fundAccount(merchantAccountId, '200', `fund-${email}`);
+    await capabilities.grant(userId, 'P2P_SELL', {
+      actorId: null,
+      reason: 'merchant onboarding',
+    });
+    await methods.add(userId, {
+      type: 'BANK',
+      label: 'HDFC',
+      holderName: 'Payer',
+      accountNumber: '50100198765432',
+      ifsc: 'HDFC0005678',
+    });
+    return userId;
+  }
+
+  /** Recursively every key a JSON response carries, nested objects included. */
+  function allKeys(value: unknown, acc: string[] = []): string[] {
+    if (value && typeof value === 'object') {
+      for (const [key, nested] of Object.entries(value)) {
+        acc.push(key);
+        allKeys(nested, acc);
+      }
+    }
+    return acc;
+  }
+
+  it("the list contains only this user's QR payments and no ordinary sells", async () => {
+    await fund('5000');
+    const qr = await pay.createPayment(
+      customerId,
+      { vpa: 'shop@okaxis', amountInr: '500' },
+      'list-qr-1',
+    );
+
+    // An ordinary sell, same customer: needs a payment method of its own
+    // (QR pay needs none), and goes through the engine directly — it is not
+    // something a customer created through `PayService`.
+    await methods.add(customerId, {
+      type: 'UPI',
+      label: 'Mine',
+      holderName: 'Customer',
+      upiVpa: 'customer@okhdfcbank',
+    });
+    const sellQuote = await quotes.create({
+      userId: customerId,
+      side: 'SELL',
+      usdtAmount: '10',
+    });
+    await orders.confirm(sellQuote.id, customerId, 'list-sell-1');
+
+    const list = await pay.listPayments(customerId);
+
+    expect(list).toHaveLength(1);
+    expect(list[0].id).toBe(qr.id);
+  });
+
+  it('the detail exposes paidBy only once a merchant has accepted', async () => {
+    await fund('1000');
+    const qr = await pay.createPayment(
+      customerId,
+      { vpa: 'shop@okaxis', amountInr: '500' },
+      'detail-1',
+    );
+
+    const before = await pay.paymentDetail(customerId, qr.id);
+    expect(before.paidBy).toBeNull();
+
+    const merchantId = await merchantWithCapability(
+      'merchant-detail@example.test',
+    );
+    await assignments.accept(qr.id, merchantId, 'accept-detail-1');
+
+    const after = await pay.paymentDetail(customerId, qr.id);
+    expect(after.paidBy).toEqual({ holderName: 'Payer', upiVpa: null });
+  });
+
+  it("a stranger's payment is a 404", async () => {
+    await fund('1000');
+    const qr = await pay.createPayment(
+      customerId,
+      { vpa: 'shop@okaxis', amountInr: '500' },
+      'detail-stranger-1',
+    );
+    const strangerId = await seedUser(t.pool, 'stranger@example.test');
+
+    await expect(
+      pay.paymentDetail(strangerId, qr.id),
+    ).rejects.toThrow(NotFoundException);
+  });
+
+  it('no field name in the response contains merchant, escrow or sell', async () => {
+    await fund('1000');
+    const qr = await pay.createPayment(
+      customerId,
+      { vpa: 'shop@okaxis', amountInr: '500' },
+      'detail-vocab-1',
+    );
+    const merchantId = await merchantWithCapability(
+      'merchant-vocab@example.test',
+    );
+    await assignments.accept(qr.id, merchantId, 'accept-vocab-1');
+
+    const detail = await pay.paymentDetail(customerId, qr.id);
+
+    for (const key of allKeys(detail)) {
+      expect(key).not.toMatch(/merchant|escrow|sell/i);
+    }
   });
 });
