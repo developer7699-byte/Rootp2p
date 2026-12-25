@@ -28,7 +28,6 @@ import { TelegramAppIcon, XAppIcon } from '@/components/brand/SocialIcons'
 import { useAuth } from '@/lib/auth'
 import { useTheme } from '@/lib/theme'
 import { useLanguage } from '@/lib/language'
-import { useMerchantStore } from '@/lib/merchant-store'
 import {
   fetchDesk,
   fetchMerchantStats,
@@ -47,12 +46,6 @@ export function MerchantProfile() {
   const navigate = useNavigate()
   const { theme, toggle } = useTheme()
   const { language, setLanguage, t } = useLanguage()
-  // Only the trade count still comes from the local store. The desk's own
-  // order limits are the engine's now (`PATCH /p2p/merchant/desk/limits`),
-  // and they are in USDT: the screen used to ask for rupees, which no check
-  // anywhere compared against.
-  const { totalTrades } = useMerchantStore()
-
   const qc = useQueryClient()
   const { data: desk, isError: deskError } = useQuery({
     queryKey: ['merchant-desk'],
