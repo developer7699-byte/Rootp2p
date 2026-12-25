@@ -402,8 +402,11 @@ export class PayService {
 
     const assignment = await this.assignmentFor(orderId);
     if (!assignment || assignment.userId !== actorId) {
+      // No "merchant" in this message (PRD design §4 vocabulary rule): the
+      // route has no role gate of its own, so a customer who calls it by
+      // mistake or on purpose reads this same refusal.
       throw new ForbiddenException(
-        'Only the merchant handling this payment can attach a screenshot.',
+        'You are not assigned to handle this payment, so you cannot attach a screenshot.',
       );
     }
   }
