@@ -113,6 +113,13 @@ export const PLATFORM_SETTINGS = {
     max: '1000000',
     description: 'Largest order the engine will quote.',
   },
+  'upiPay.minInr': {
+    kind: 'MONEY_INR',
+    default: '100',
+    min: '1',
+    max: '100000',
+    description: 'Smallest QR payment a customer may make.',
+  },
   'eligibility.bufferBps': {
     kind: 'INTEGER',
     default: 1000,
