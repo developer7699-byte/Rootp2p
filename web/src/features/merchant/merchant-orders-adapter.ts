@@ -22,6 +22,13 @@ export type MerchantDesk = {
   status: string
   buyEnabled: boolean
   sellEnabled: boolean
+  /** Null means this desk has no opinion; the platform's bounds apply. */
+  minOrderUsdt: string | null
+  maxOrderUsdt: string | null
+  /** What the platform itself allows, so the screen can show the range
+   *  the desk is narrowing. A desk can never widen past these. */
+  platformMinUsdt: string
+  platformMaxUsdt: string
 }
 
 export async function fetchMerchantFeed(): Promise<FeedOrder[]> {
@@ -84,6 +91,26 @@ export async function setDeskAvailability(sides: {
   return api<MerchantDesk>('/p2p/merchant/desk/availability', {
     method: 'PATCH',
     body: JSON.stringify(sides),
+  })
+}
+
+/**
+ * The order sizes this desk takes (`PATCH /p2p/merchant/desk/limits`).
+ *
+ * In USDT, because that is what the engine compares and what the desk bonds.
+ * The screen used to ask for rupees, which no check anywhere used.
+ *
+ * `null` clears a limit back to the platform's own bound; omitting a field
+ * leaves it as it is. A bound wider than the platform's is refused rather
+ * than stored — no quote outside that range can exist to match it.
+ */
+export async function setDeskLimits(limits: {
+  minOrderUsdt?: string | null
+  maxOrderUsdt?: string | null
+}): Promise<MerchantDesk> {
+  return api<MerchantDesk>('/p2p/merchant/desk/limits', {
+    method: 'PATCH',
+    body: JSON.stringify(limits),
   })
 }
 

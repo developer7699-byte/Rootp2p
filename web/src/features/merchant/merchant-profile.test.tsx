@@ -22,6 +22,10 @@ const desk = {
   status: 'ACTIVE',
   buyEnabled: true,
   sellEnabled: true,
+  minOrderUsdt: null,
+  maxOrderUsdt: null,
+  platformMinUsdt: '10.000000000000000000',
+  platformMaxUsdt: '5000.000000000000000000',
 }
 
 const auth = {
@@ -119,13 +123,63 @@ it('cannot be resumed from here when the platform paused the desk', async () => 
   expect(screen.getByRole('button', { name: /resume/i })).toBeDisabled()
 })
 
-it('does not claim trading limits were saved', async () => {
+/**
+ * Limits are a real route now, and they are in USDT. The screen used to ask
+ * for rupees, which no check anywhere compared against.
+ */
+it('saves the desk order limits through the engine', async () => {
   mount()
   await screen.findByText('Orbit Desk')
   await userEvent.click(screen.getByText(/Trading Ticket Limits/i))
-  await userEvent.click(await screen.findByRole('button', { name: /save/i }))
 
-  expect(await screen.findByText(/not wired/i)).toBeInTheDocument()
+  await userEvent.type(
+    await screen.findByLabelText(/smallest order you take/i),
+    '25',
+  )
+  await userEvent.type(screen.getByLabelText(/largest order you take/i), '500')
+  await userEvent.click(screen.getByRole('button', { name: /save limits/i }))
+
+  await waitFor(() =>
+    expect(mockApi).toHaveBeenCalledWith('/p2p/merchant/desk/limits', {
+      method: 'PATCH',
+      body: JSON.stringify({ minOrderUsdt: '25', maxOrderUsdt: '500' }),
+    }),
+  )
+})
+
+/** Empty means "use the platform's bound", which is not the same as zero. */
+it('clears a limit when the field is left empty', async () => {
+  mount()
+  await screen.findByText('Orbit Desk')
+  await userEvent.click(screen.getByText(/Trading Ticket Limits/i))
+
+  await userEvent.type(
+    await screen.findByLabelText(/largest order you take/i),
+    '500',
+  )
+  await userEvent.click(screen.getByRole('button', { name: /save limits/i }))
+
+  await waitFor(() =>
+    expect(mockApi).toHaveBeenCalledWith('/p2p/merchant/desk/limits', {
+      method: 'PATCH',
+      body: JSON.stringify({ minOrderUsdt: null, maxOrderUsdt: '500' }),
+    }),
+  )
+})
+
+it("shows the platform default when the desk has set no limits", async () => {
+  mount()
+  expect(await screen.findByText(/Platform default/i)).toBeInTheDocument()
+})
+
+it("shows the desk's own range once it has one", async () => {
+  mount({
+    ...desk,
+    minOrderUsdt: '25.000000000000000000',
+    maxOrderUsdt: '500.000000000000000000',
+  })
+
+  expect(await screen.findByText(/25\.00 - 500\.00 USDT/)).toBeInTheDocument()
 })
 
 it('shows no desk rating the engine does not hold', async () => {

@@ -34,8 +34,10 @@ import {
   isDeskOpen,
   openDesk,
   setDeskAvailability,
+  setDeskLimits,
 } from './merchant-orders-adapter'
 import { fetchPaymentMethods } from '@/features/customer/payment-methods-adapter'
+import { dp2 } from '@/features/customer/wallet-adapter'
 import { cn } from '@/lib/utils'
 import { ToastNotification } from '@/components/ui/ToastNotification'
 
@@ -44,10 +46,11 @@ export function MerchantProfile() {
   const navigate = useNavigate()
   const { theme, toggle } = useTheme()
   const { language, setLanguage, t } = useLanguage()
-  // Trade limits are still local mock: the engine has no per-desk limit, only
-  // the platform-wide `order.minUsdt` / `order.maxUsdt` settings. Pausing is
-  // no longer mock -- see `pauseMut` below.
-  const { totalTrades, minLimit, maxLimit } = useMerchantStore()
+  // Only the trade count still comes from the local store. The desk's own
+  // order limits are the engine's now (`PATCH /p2p/merchant/desk/limits`),
+  // and they are in USDT: the screen used to ask for rupees, which no check
+  // anywhere compared against.
+  const { totalTrades } = useMerchantStore()
 
   const qc = useQueryClient()
   const { data: desk, isError: deskError } = useQuery({
@@ -95,8 +98,8 @@ export function MerchantProfile() {
   const [isLimitsModalOpen, setIsLimitsModalOpen] = useState(false)
   const [isLanguageModalOpen, setIsLanguageModalOpen] = useState(false)
   const [isSupportModalOpen, setIsSupportModalOpen] = useState(false)
-  const [newMin, setNewMin] = useState(String(minLimit))
-  const [newMax, setNewMax] = useState(String(maxLimit))
+  const [newMin, setNewMin] = useState('')
+  const [newMax, setNewMax] = useState('')
 
   const showToast = (msg: string) => {
     setToastMessage(msg)
@@ -106,12 +109,28 @@ export function MerchantProfile() {
   // Per-desk limits are a platform setting in the engine (`order.minUsdt`,
   // `order.maxUsdt`), not a desk column, so there is nothing to save. The
   // control stays and says so, rather than toasting a change nobody made.
+  const limitsMut = useMutation({
+    mutationFn: setDeskLimits,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['merchant-desk'] })
+      // A narrower desk is offered fewer orders, so a stale feed would list
+      // work it can no longer accept.
+      void qc.invalidateQueries({ queryKey: ['merchant-feed'] })
+      setIsLimitsModalOpen(false)
+      showToast('Limits saved.')
+    },
+    onError: (e: unknown) =>
+      showToast(e instanceof Error ? e.message : 'Could not save those limits.'),
+  })
+
   const handleSaveLimits = (e: React.FormEvent) => {
     e.preventDefault()
-    setIsLimitsModalOpen(false)
-    showToast(
-      'Trading limits are a platform-wide setting, so this control is not wired to a route yet — nothing was saved.',
-    )
+    // An empty field clears that bound back to the platform's own, which is
+    // a different intent from leaving it untouched.
+    limitsMut.mutate({
+      minOrderUsdt: newMin.trim() === '' ? null : newMin.trim(),
+      maxOrderUsdt: newMax.trim() === '' ? null : newMax.trim(),
+    })
   }
 
   return (
@@ -244,8 +263,8 @@ export function MerchantProfile() {
           <button
             type="button"
             onClick={() => {
-              setNewMin(String(minLimit))
-              setNewMax(String(maxLimit))
+              setNewMin(desk?.minOrderUsdt ? dp2(desk.minOrderUsdt) : '')
+              setNewMax(desk?.maxOrderUsdt ? dp2(desk.maxOrderUsdt) : '')
               setIsLimitsModalOpen(true)
             }}
             className="w-full px-3.5 sm:px-4 py-3.5 flex items-center justify-between gap-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors group cursor-pointer text-left"
@@ -255,7 +274,11 @@ export function MerchantProfile() {
               <span className="font-bold text-slate-900 dark:text-white truncate">{t('merchantProfile.tradingLimits')}</span>
             </div>
             <div className="flex items-center gap-1.5 text-slate-400 shrink-0 whitespace-nowrap">
-              <span className="font-mono text-[11px] sm:text-xs">₹{minLimit.toLocaleString()} - ₹{maxLimit.toLocaleString()}</span>
+              <span className="font-mono text-[11px] sm:text-xs">
+                {desk?.minOrderUsdt || desk?.maxOrderUsdt
+                  ? `${dp2(desk.minOrderUsdt ?? desk.platformMinUsdt)} - ${dp2(desk.maxOrderUsdt ?? desk.platformMaxUsdt)} USDT`
+                  : 'Platform default'}
+              </span>
               <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
             </div>
           </button>
@@ -365,10 +388,14 @@ export function MerchantProfile() {
 
             <div className="space-y-3 text-xs">
               <div className="space-y-1">
-                <label className="text-slate-500 font-bold">Minimum Order Value (INR)</label>
+                <label htmlFor="desk-min" className="text-slate-500 font-bold">
+                  Smallest order you take (USDT)
+                </label>
                 <input
-                  type="number"
-                  required
+                  id="desk-min"
+                  type="text"
+                  inputMode="decimal"
+                  placeholder={`Platform minimum: ${desk ? dp2(desk.platformMinUsdt) : '—'}`}
                   value={newMin}
                   onChange={(e) => setNewMin(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold text-slate-900 dark:text-white"
@@ -376,10 +403,14 @@ export function MerchantProfile() {
               </div>
 
               <div className="space-y-1">
-                <label className="text-slate-500 font-bold">Maximum Order Value (INR)</label>
+                <label htmlFor="desk-max" className="text-slate-500 font-bold">
+                  Largest order you take (USDT)
+                </label>
                 <input
-                  type="number"
-                  required
+                  id="desk-max"
+                  type="text"
+                  inputMode="decimal"
+                  placeholder={`Platform maximum: ${desk ? dp2(desk.platformMaxUsdt) : '—'}`}
                   value={newMax}
                   onChange={(e) => setNewMax(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold text-slate-900 dark:text-white"
@@ -387,11 +418,17 @@ export function MerchantProfile() {
               </div>
             </div>
 
+            <p className="text-[10px] text-slate-400 leading-relaxed">
+              Leave a field empty to use the platform's own bound. You can
+              narrow the range your desk takes, not widen it.
+            </p>
+
             <button
               type="submit"
-              className="w-full py-2.5 rounded-xl bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 font-black text-xs shadow-md shadow-amber-500/20 cursor-pointer"
+              disabled={limitsMut.isPending}
+              className="w-full py-2.5 rounded-xl bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 font-black text-xs shadow-md shadow-amber-500/20 cursor-pointer disabled:opacity-50"
             >
-              Save Limits
+              {limitsMut.isPending ? 'Saving…' : 'Save Limits'}
             </button>
           </form>
         </div>
