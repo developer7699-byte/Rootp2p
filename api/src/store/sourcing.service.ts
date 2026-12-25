@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, lte, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { AuditService } from '../audit/audit.service';
 import { CapabilityService } from '../capability/capability.service';
@@ -51,6 +51,27 @@ export interface SourcingRow {
   packLabel: string;
   /** What this desk will be paid, in USDT, and what it must bond to take it. */
   payoutUsdt: string;
+  secondsLeft: number;
+}
+
+/**
+ * A job this desk has already taken and must still deliver a code into.
+ *
+ * Separate from `SourcingRow` because the two answer different questions and
+ * the clocks are different clocks: on the feed the countdown is "how long to
+ * decide", here it is "how long to deliver before the bond is at risk".
+ */
+export interface AcceptedSourcingRow {
+  id: string;
+  brandSlug: string;
+  productName: string;
+  faceValueInr: string;
+  packLabel: string;
+  /** Frozen at accept — a commission change must not move it. */
+  payoutUsdt: string;
+  bondUsdt: string;
+  acceptedAt: Date;
+  /** Seconds until the deliver deadline; 0 once it has passed. */
   secondsLeft: number;
 }
 
@@ -145,6 +166,61 @@ export class SourcingService {
    * established: serialise first, then refuse the ones that cost nothing to
    * check, and only then move money.
    */
+  /**
+   * What this desk has accepted and not yet delivered.
+   *
+   * Without this the accept was a one-way door: the row left the feed, the
+   * desk's USDT was bonded against it, and nothing on any surface showed the
+   * job it now owed a code for. Scoped to the caller, like every other read
+   * here — no desk id is accepted from the client.
+   */
+  async mine(
+    merchantUserId: string,
+    now: number,
+  ): Promise<AcceptedSourcingRow[]> {
+    const rows = await this.db
+      .select({
+        id: schema.giftCardSourcing.displayId,
+        brandSlug: schema.giftCardOrder.productKeyword,
+        productName: schema.giftCardOrder.productName,
+        faceValueInr: schema.giftCardOrder.faceValueInr,
+        packLabel: schema.giftCardOrder.packLabel,
+        payoutUsdt: schema.giftCardSourcing.payoutUsdt,
+        bondUsdt: schema.giftCardSourcing.bondUsdt,
+        acceptedAt: schema.giftCardSourcing.acceptedAt,
+        deliverDeadlineAt: schema.giftCardSourcing.deliverDeadlineAt,
+      })
+      .from(schema.giftCardSourcing)
+      .innerJoin(
+        schema.giftCardOrder,
+        eq(schema.giftCardOrder.id, schema.giftCardSourcing.orderId),
+      )
+      .where(
+        and(
+          eq(schema.giftCardSourcing.merchantUserId, merchantUserId),
+          eq(schema.giftCardSourcing.status, 'ACCEPTED'),
+        ),
+      )
+      .orderBy(asc(schema.giftCardSourcing.deliverDeadlineAt));
+
+    return rows.map((row) => ({
+      id: row.id,
+      brandSlug: row.brandSlug,
+      productName: row.productName,
+      faceValueInr: row.faceValueInr,
+      packLabel: row.packLabel,
+      payoutUsdt: row.payoutUsdt ?? '0',
+      bondUsdt: row.bondUsdt ?? '0',
+      acceptedAt: row.acceptedAt!,
+      secondsLeft: row.deliverDeadlineAt
+        ? Math.max(
+            0,
+            Math.ceil((row.deliverDeadlineAt.getTime() - now) / 1000),
+          )
+        : 0,
+    }));
+  }
+
   async accept(
     sourcingId: string,
     merchantUserId: string,

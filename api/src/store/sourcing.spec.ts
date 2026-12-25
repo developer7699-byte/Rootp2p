@@ -284,6 +284,72 @@ describe('the feed', () => {
   });
 });
 
+/**
+ * What a desk has taken on.
+ *
+ * Before this read existed, accept was a one-way door: the row left the
+ * feed, the desk's USDT was bonded against it, and no surface showed the
+ * job it now owed a code for.
+ */
+describe('a desk\'s accepted jobs', () => {
+  it('lists a job this desk accepted, with its bond and payout', async () => {
+    const id = await broadcast();
+    await sourcing.accept(id, deskId, 'accept-mine', t0);
+
+    const [row] = await sourcing.mine(deskId, t0);
+
+    expect(row).toMatchObject({
+      brandSlug: 'amazon',
+      faceValueInr: '500.00',
+      payoutUsdt: USDT,
+    });
+    expect(row.secondsLeft).toBeGreaterThan(0);
+  });
+
+  it('shows nothing before anything is accepted', async () => {
+    await broadcast();
+    expect(await sourcing.mine(deskId, t0)).toEqual([]);
+  });
+
+  it("never shows another desk's job", async () => {
+    const id = await broadcast();
+    await sourcing.accept(id, deskId, 'accept-other', t0);
+
+    const otherDesk = await seedUser(t.pool, 'other-desk@example.test');
+    await capabilities.grant(otherDesk, 'GIFT_CARD_SOURCE', {
+      actorId: null,
+      reason: 'second desk',
+    });
+
+    expect(await sourcing.mine(otherDesk, t0)).toEqual([]);
+  });
+
+  it('drops the job once the code is delivered', async () => {
+    const id = await broadcast();
+    await sourcing.accept(id, deskId, 'accept-deliver', t0);
+    expect(await sourcing.mine(deskId, t0)).toHaveLength(1);
+
+    await sourcing.deliver(
+      id,
+      deskId,
+      { code: 'AMZN-1234-5678', pin: null, expiresAt: null },
+      'deliver-mine',
+      t0 + 1000,
+    );
+
+    expect(await sourcing.mine(deskId, t0 + 1000)).toEqual([]);
+  });
+
+  /** A passed deadline reads as 0, never as a negative countdown. */
+  it('never reports a negative countdown', async () => {
+    const id = await broadcast();
+    await sourcing.accept(id, deskId, 'accept-late', t0);
+
+    const [row] = await sourcing.mine(deskId, t0 + 86_400_000);
+    expect(row.secondsLeft).toBe(0);
+  });
+});
+
 describe('the race', () => {
   it('gives one sourcing to exactly one of two desks', async () => {
     const id = await broadcast();

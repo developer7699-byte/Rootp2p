@@ -321,6 +321,17 @@ export class StoreController {
     return ok(await this.sourcing.feed(user.sub, Date.now()));
   }
 
+  /**
+   * What this desk accepted and still owes a code for. Declared before the
+   * `:id` routes so the literal path is never parsed as a display id.
+   */
+  @Get('v1/merchant/giftcard/accepted')
+  @UseGuards(MoneyGateGuard)
+  @RequiresMoneyGate()
+  async acceptedSourcing(@CurrentUser() user: AuthUser) {
+    return ok(await this.sourcing.mine(user.sub, Date.now()));
+  }
+
   @Post('v1/merchant/giftcard/:id/accept')
   @UseGuards(MoneyGateGuard)
   @RequiresMoneyGate()
