@@ -961,15 +961,12 @@ export function RechargePage({ service }: { service: TelecomService }) {
 
           {service === 'MOBILE' && plans.isSuccess && plans.data.length > 0 && (
             <div className="space-y-2.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <h2 className="text-[13px] font-black text-slate-900 dark:text-white">
-                  {operator ? `${operator.name} plans` : 'Plans'}
-                </h2>
-                <span className="text-[10.5px] font-semibold text-slate-400">
-                  Tap a plan to review
-                </span>
-              </div>
+              {/* The heading goes through PlanBrowser so it pins with the
+                  search box and the tab rail instead of scrolling away above
+                  them. */}
               <PlanBrowser
+                title={operator ? `${operator.name} plans` : 'Plans'}
+                hint="Tap a plan to review"
                 categories={plans.data}
                 selectedAmount={amount}
                 onPick={(rupees, plan) => {

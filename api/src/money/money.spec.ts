@@ -6,6 +6,7 @@ import {
   payableUp,
   payoutDown,
   usdt,
+  usdtShortfall,
   usdtString,
 } from './money';
 
@@ -103,5 +104,40 @@ describe('conservative rounding (PRD §5.1)', () => {
     const v = new Decimal('55.555');
     expect(payoutDown(v, 2).value.lte(v)).toBe(true);
     expect(payableUp(v, 2).value.gte(v)).toBe(true);
+  });
+});
+
+describe('usdtShortfall', () => {
+  it('cuts eighteen ledger decimals down to two', () => {
+    // The figures a customer was actually shown on 2026-12-25.
+    expect(usdtShortfall(new Decimal('0.032948902865925817'), 'have')).toBe(
+      '0.03',
+    );
+    expect(usdtShortfall(new Decimal('3.064466536845341805'), 'need')).toBe(
+      '3.07',
+    );
+  });
+
+  it('rounds a balance down, so it never claims more than is there', () => {
+    expect(usdtShortfall(new Decimal('5.999999999999999999'), 'have')).toBe(
+      '5.99',
+    );
+  });
+
+  it('rounds a requirement up, so topping up to the printed figure is enough', () => {
+    // 3.064… printed as "3.06" would refuse a customer who funded exactly
+    // 3.06, with nothing on screen explaining why.
+    expect(usdtShortfall(new Decimal('3.061'), 'need')).toBe('3.07');
+  });
+
+  it('keeps two decimals on a whole figure', () => {
+    expect(usdtShortfall(new Decimal('12'), 'have')).toBe('12.00');
+    expect(usdtShortfall(new Decimal('0'), 'have')).toBe('0.00');
+  });
+
+  it('shows a dust balance as 0.00 rather than a wall of digits', () => {
+    expect(usdtShortfall(new Decimal('0.000000000000000001'), 'have')).toBe(
+      '0.00',
+    );
   });
 });

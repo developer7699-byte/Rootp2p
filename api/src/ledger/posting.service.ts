@@ -9,7 +9,7 @@ import { eq, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../db/schema';
 import { isUniqueViolation } from '../db/pg-errors';
-import { Decimal, usdt, usdtString } from '../money/money';
+import { Decimal, usdt, usdtShortfall, usdtString } from '../money/money';
 import { AccountService, DRIZZLE } from './account.service';
 import { BalanceService } from './balance.service';
 import type { Bucket, PostingRequest, PostingResult } from './ledger.types';
@@ -133,8 +133,14 @@ export class PostingService {
           await this.balances.balance(accountId, bucket, tx),
         );
         if (current.lt(wanted)) {
+          // Written for the person who hit it, not for the ledger. The
+          // bucket name is ours — a customer has never heard of AVAILABLE —
+          // and eighteen decimals is a storage detail, not a readable
+          // figure. The comparison above is still full precision.
           throw new BadRequestException(
-            `Insufficient ${bucket} balance: have ${current.toFixed()}, need ${wanted.toFixed()}.`,
+            bucket === 'AVAILABLE'
+              ? `Your balance is ${usdtShortfall(current, 'have')} USDT, but this needs ${usdtShortfall(wanted, 'need')} USDT.`
+              : `This needs ${usdtShortfall(wanted, 'need')} USDT held, and only ${usdtShortfall(current, 'have')} USDT is.`,
           );
         }
 

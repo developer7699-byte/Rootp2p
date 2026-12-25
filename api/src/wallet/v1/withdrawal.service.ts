@@ -17,7 +17,7 @@ import { AccountService, DRIZZLE } from '../../ledger/account.service';
 import { BalanceService } from '../../ledger/balance.service';
 import { PostingService } from '../../ledger/posting.service';
 import type { PostingLine } from '../../ledger/ledger.types';
-import { Decimal, usdt, usdtString } from '../../money/money';
+import { Decimal, usdt, usdtShortfall, usdtString } from '../../money/money';
 import {
   fixedSettings,
   type SettingsReader,
@@ -129,8 +129,8 @@ export class WithdrawalService {
     if (available.lt(total)) {
       throw new BadRequestException(
         fee.gt(0)
-          ? `Insufficient AVAILABLE balance: have ${available.toFixed()} USDT, need ${total.toFixed()} USDT (including ${fee.toFixed()} USDT fee).`
-          : `Insufficient AVAILABLE balance: have ${available.toFixed()} USDT, need ${total.toFixed()} USDT.`,
+          ? `Your balance is ${usdtShortfall(available, 'have')} USDT, but this withdrawal needs ${usdtShortfall(total, 'need')} USDT including the ${usdtShortfall(fee, 'need')} USDT fee.`
+          : `Your balance is ${usdtShortfall(available, 'have')} USDT, but this withdrawal needs ${usdtShortfall(total, 'need')} USDT.`,
       );
     }
 
