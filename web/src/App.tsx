@@ -227,6 +227,13 @@ export function AppRoutes() {
           <Route path="performance" element={<MerchantEarnings view="performance" />} />
           <Route path="payment-methods" element={<MerchantPaymentMethods />} />
           <Route path="notifications" element={<MerchantNotices />} />
+          {/* The same ticket surface the customer panel uses: one support
+              inbox, not two. Only the panel's own back-links differ. */}
+          <Route path="support" element={<SupportDesk basePath="/merchant" />} />
+          <Route
+            path="support/:ticketId"
+            element={<TicketDetail basePath="/merchant" />}
+          />
           <Route path="profile" element={<MerchantProfile />} />
           <Route path="settings" element={<MerchantProfile />} />
         </Route>

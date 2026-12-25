@@ -20,6 +20,7 @@ import {
   Mail,
   Copy,
   Send,
+  MessageSquare,
   Bell,
 } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
@@ -444,12 +445,25 @@ export function MerchantProfile() {
             <div className="space-y-3 text-xs">
               <div className="p-3.5 rounded-2xl bg-[#f7a83b]/15 border border-[#f7a83b]/30 space-y-1.5">
                 <span className="text-[10px] uppercase font-bold text-amber-800 dark:text-[#f7a83b] block">
-                  Dedicated Desk SLA: &lt; 15 Minutes
+                  Desk support
                 </span>
                 <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Fast-track dispute resolution and trade arbitration for verified OTC liquidity partners.
+                  A ticket is the tracked route — support sees your desk and its
+                  orders alongside it. Email and Telegram below are for anything
+                  that cannot wait for one.
                 </p>
               </div>
+
+              {/* The same tickets the customer panel reads, so a desk problem
+                  lands in the queue rather than an inbox. */}
+              <Link
+                to="/merchant/support"
+                onClick={() => setIsSupportModalOpen(false)}
+                className="w-full py-2.5 rounded-xl bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-amber-500/20"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>Open a Support Ticket</span>
+              </Link>
 
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-2">
                 <span className="font-mono font-bold text-slate-800 dark:text-slate-200 truncate">
@@ -470,7 +484,7 @@ export function MerchantProfile() {
 
               <a
                 href={`mailto:support@rootp2p.com?subject=${encodeURIComponent(`Merchant Desk Dispute - ${deskName || 'RootP2P Desk'}`)}`}
-                className="w-full py-2.5 rounded-xl bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-amber-500/20"
+                className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold text-xs flex items-center justify-center gap-2 transition-colors"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>Email Arbitrator Desk</span>

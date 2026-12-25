@@ -51,6 +51,16 @@ import { BackButton } from '@/components/ui/BackButton'
 import { useNotifications } from '@/lib/notifications'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import {
+  TICKET_CATEGORIES,
+  TICKET_STATUS_LABEL,
+  fetchTicket,
+  fetchTickets,
+  isTicketClosed,
+  openTicket,
+  replyToTicket,
+  type TicketCategory,
+} from './support-adapter'
+import {
   deviceName,
   fetchSessions,
   revokeOtherSessions,
@@ -1916,155 +1926,206 @@ export function NoticeCenter() {
 /* =========================================================================
    9. SUPPORT DESK & TICKETS (/customer/support)
    ========================================================================= */
-export function SupportDesk() {
+/**
+ * The support desk (`/v1/support/tickets`).
+ *
+ * The two hardcoded tickets this screen used to show — an escrow delay and a
+ * gift-voucher query — are gone, and so is the form that pretended to submit
+ * one. The tables behind this have existed since the first schema; nothing
+ * read them until now, which is why both panels shipped with a conversation
+ * no agent could see.
+ *
+ * The FAQ stays as written copy. It answers nothing from the engine and is
+ * not pretending to.
+ */
+export function SupportDesk({ basePath = '/customer' }: { basePath?: string } = {}) {
+  const qc = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
+  const [category, setCategory] = useState<TicketCategory>('ORDER')
   const [subject, setSubject] = useState('')
   const [message, setMessage] = useState('')
-  const [createdMsg, setCreatedMsg] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-  const tickets = [
-    { id: 't-101', subject: 'Escrow payment verification delay', status: 'IN_REVIEW', lastReply: 'Agent assigned (5m ago)' },
-    { id: 't-98', subject: 'Query on Amazon gift voucher code redemption', status: 'RESOLVED', lastReply: 'Resolved on Oct 25' },
-  ]
+  const tickets = useQuery({
+    queryKey: ['support-tickets'],
+    queryFn: fetchTickets,
+    retry: false,
+  })
+
+  const create = useMutation({
+    mutationFn: () =>
+      openTicket({ category, subject: subject.trim(), body: message.trim() }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['support-tickets'] })
+      setShowCreate(false)
+      setSubject('')
+      setMessage('')
+      setError(null)
+    },
+    onError: (e: unknown) =>
+      setError(e instanceof Error ? e.message : 'Could not open the ticket.'),
+  })
 
   const faqs = [
-    { q: 'How does RootP2P USDT Escrow protect me?', a: 'When a trade begins, the sellers USDT is locked in a cryptographic multi-sig vault. Rupee transfers are verified before release, guaranteeing zero fraud risk.' },
-    { q: 'How fast do UPI & QR payments settle?', a: 'Instant! In under 45 seconds, the merchant receives verified rupees while your USDT vault is safely debited.' },
-    { q: 'Can I redeem Gift Cards anywhere?', a: 'Yes, all digital vouchers are 100% genuine codes redeemable directly on the official apps like Amazon, Flipkart, Swiggy, etc.' },
+    { q: 'How does the USDT escrow protect me?', a: 'When an order is accepted, the seller’s USDT is locked by the platform and cannot be moved by either side. It is released only once the person receiving the rupees confirms they arrived.' },
+    { q: 'What happens if the rupees never arrive?', a: 'Do not confirm receipt. The order times out into a dispute and the escrow stays locked — it is never released on a timer.' },
+    { q: 'Why does a new withdrawal address have a waiting period?', a: 'A newly added address waits out a cooldown before it can be paid to, so that if someone else adds one to your account you have time to see the alert and stop it.' },
   ]
 
   const handleCreateTicket = (e: React.FormEvent) => {
     e.preventDefault()
-    setCreatedMsg(true)
-    setTimeout(() => {
-      setShowCreate(false)
-      setCreatedMsg(false)
-      setSubject('')
-      setMessage('')
-    }, 1500)
+    if (!subject.trim() || !message.trim()) return
+    create.mutate()
   }
+
+  const rows = tickets.data ?? []
 
   return (
     <div className="space-y-4 max-w-lg mx-auto w-full pb-4">
       {/* Top Header */}
       <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
         <div className="flex items-center gap-2.5">
-          <BackButton fallback="/customer/dashboard" />
+          <BackButton fallback={`${basePath}/dashboard`} />
           <div>
-            <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-1.5">
-              <span>Help &amp; Support</span>
-              <DemoBadge />
+            <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+              Help &amp; Support
             </h1>
-            <p className="text-[11px] text-slate-500">Simulated ticket desk &amp; FAQ preview</p>
+            <p className="text-[11px] text-slate-500">Your tickets and their replies</p>
           </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-black border border-emerald-500/20">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-          <span>Live 24×7</span>
         </div>
       </div>
 
-      {/* 24/7 Live Chat Hero */}
-      <div className="rounded-[28px] bg-gradient-to-tr from-[#0a2316] via-[#0d3420] to-[#0a2316] p-4.5 text-white shadow-xl border border-emerald-500/30 flex items-center justify-between">
-        <div className="space-y-1">
-          <span className="text-[10px] font-bold uppercase text-emerald-400 tracking-wider">
-            Average Response: &lt; 2 mins
-          </span>
-          <h2 className="text-sm font-black">Chat with Escrow Arbitrator</h2>
-          <p className="text-[11px] text-emerald-200/80">Available right now for order disputes & guidance.</p>
+      {/* Open a ticket */}
+      <div className="rounded-[28px] bg-gradient-to-tr from-[#0a2316] via-[#0d3420] to-[#0a2316] p-4.5 text-white shadow-xl border border-emerald-500/30 flex items-center justify-between gap-3">
+        <div className="space-y-1 min-w-0">
+          <h2 className="text-sm font-black">Something wrong with an order?</h2>
+          <p className="text-[11px] text-emerald-200/80">
+            Open a ticket and support can see your account alongside it.
+          </p>
         </div>
         <button
           type="button"
-          onClick={() => setShowCreate(true)}
+          onClick={() => setShowCreate((v) => !v)}
           className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-black text-xs shrink-0 cursor-pointer shadow-md transition-transform active:scale-95"
         >
-          Open Ticket
+          {showCreate ? 'Close' : 'Open Ticket'}
         </button>
       </div>
 
-      {/* Create Ticket Modal / Form */}
       {showCreate && (
         <form
           onSubmit={handleCreateTicket}
           className="p-4 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3 shadow-md animate-in fade-in"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-black text-slate-900 dark:text-white">Create Support Ticket</span>
-            <button
-              type="button"
-              onClick={() => setShowCreate(false)}
-              className="text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
+          <span className="text-xs font-black text-slate-900 dark:text-white">
+            Create Support Ticket
+          </span>
+
+          <div className="space-y-1">
+            <label htmlFor="ticket-category" className="text-[11px] font-bold text-slate-500">
+              What is this about?
+            </label>
+            <select
+              id="ticket-category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value as TicketCategory)}
+              className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none text-slate-900 dark:text-white"
             >
-              Cancel
-            </button>
+              {TICKET_CATEGORIES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           <input
             type="text"
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
-            placeholder="Subject / Issue summary"
+            placeholder="Subject / issue summary"
             required
-            className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none"
+            minLength={4}
+            maxLength={120}
+            className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none text-slate-900 dark:text-white"
           />
 
           <textarea
             value={message}
             onChange={(e) => setMessage(e.target.value)}
-            placeholder="Describe your issue with order ID or transaction details..."
+            placeholder="Describe the problem. Include the order or transaction number if you have one."
             rows={3}
             required
-            className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none resize-none"
+            maxLength={4000}
+            className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none resize-none text-slate-900 dark:text-white"
           />
 
-          {createdMsg && (
-            <div className="text-xs font-bold text-emerald-600 flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Ticket submitted! An agent will respond shortly.</span>
-            </div>
-          )}
+          {error && <p className="text-[11px] font-bold text-rose-500">{error}</p>}
 
           <button
             type="submit"
-            className="w-full py-2.5 rounded-xl bg-[#0a2316] text-white font-bold text-xs cursor-pointer"
+            disabled={create.isPending || !subject.trim() || !message.trim()}
+            className="w-full py-2.5 rounded-xl bg-[#0a2316] text-white font-bold text-xs cursor-pointer disabled:opacity-50"
           >
-            Submit Support Request
+            {create.isPending ? 'Submitting…' : 'Submit Support Request'}
           </button>
         </form>
       )}
 
-      {/* Your Active Tickets */}
+      {/* Your tickets */}
       <div className="space-y-2">
         <h3 className="text-xs font-black uppercase tracking-wider text-slate-400">
-          Your Recent Tickets
+          Your Tickets
         </h3>
-        <div className="space-y-2">
-          {tickets.map((t) => (
-            <Link
-              key={t.id}
-              to={`/customer/support/${t.id}`}
-              className="p-3 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 flex items-center justify-between hover:border-emerald-500/40 transition-all shadow-2xs group block"
-            >
-              <div className="min-w-0">
-                <span className="text-xs font-black text-slate-900 dark:text-white truncate block">
-                  {t.subject}
-                </span>
-                <span className="text-[10px] text-slate-400 font-mono">{t.lastReply}</span>
-              </div>
-              <span
-                className={cn(
-                  'text-[9px] font-black px-2 py-0.5 rounded-full shrink-0',
-                  t.status === 'RESOLVED'
-                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                    : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                )}
+
+        {tickets.isLoading ? (
+          <p className="p-6 text-center text-xs text-slate-400">Loading your tickets…</p>
+        ) : tickets.isError ? (
+          <p className="p-4 rounded-2xl bg-rose-500/5 border border-rose-500/20 text-xs font-bold text-rose-600 dark:text-rose-400">
+            Could not load your tickets.
+          </p>
+        ) : rows.length === 0 ? (
+          <p className="p-6 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-900/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
+            You have not opened any tickets.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {rows.map((t) => (
+              <Link
+                key={t.id}
+                to={`${basePath}/support/${t.id}`}
+                className="p-3 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 hover:border-emerald-500/40 transition-all shadow-2xs group block"
               >
-                {t.status}
-              </span>
-            </Link>
-          ))}
-        </div>
+                <div className="min-w-0">
+                  <span className="text-xs font-black text-slate-900 dark:text-white truncate block">
+                    {t.subject}
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    {t.displayId} · {t.messageCount}{' '}
+                    {t.messageCount === 1 ? 'message' : 'messages'}
+                    {t.lastMessageAt &&
+                      ` · ${new Date(t.lastMessageAt).toLocaleDateString([], {
+                        day: 'numeric',
+                        month: 'short',
+                      })}`}
+                  </span>
+                </div>
+                <span
+                  className={cn(
+                    'text-[9px] font-black px-2 py-0.5 rounded-full shrink-0',
+                    isTicketClosed(t.status)
+                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                      : t.status === 'WAITING_FOR_USER'
+                        ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                        : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                  )}
+                >
+                  {TICKET_STATUS_LABEL[t.status]}
+                </span>
+              </Link>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Instant FAQ Accordion */}
@@ -2096,80 +2157,151 @@ export function SupportDesk() {
 /* =========================================================================
    10. TICKET DETAIL (/customer/support/:ticketId)
    ========================================================================= */
-export function TicketDetail() {
+/**
+ * One ticket's conversation (`/v1/support/tickets/:id`).
+ *
+ * The scripted agent is gone. This screen used to answer the user itself:
+ * 1.2 seconds after any message it appended "UTR received and verified with
+ * banking switch! Your escrow has been marked complete." — a sentence about
+ * money, written by the browser, that no agent had said and no escrow had
+ * acted on.
+ *
+ * A closed ticket shows its history with no composer, because the engine
+ * refuses the reply and a box that always errors is worse than no box.
+ */
+export function TicketDetail({ basePath = '/customer' }: { basePath?: string } = {}) {
   const { ticketId } = useParams()
-  const navigate = useNavigate()
-  const [messages, setMessages] = useState([
-    { id: '1', from: 'agent', text: 'Hello! I am your RootP2P dispute supervisor. How can I assist you with your escrow order?', time: '14:22' },
-    { id: '2', from: 'user', text: 'I transferred ₹4,575 via UPI to the merchant, but the status is still showing Awaiting Payment.', time: '14:24' },
-    { id: '3', from: 'agent', text: 'Thank you for sharing. Please provide the 12-digit bank UTR reference number so we can auto-verify with the banking switch.', time: '14:25' },
-  ])
+  const qc = useQueryClient()
   const [inputVal, setInputVal] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  const ticket = useQuery({
+    queryKey: ['support-ticket', ticketId],
+    queryFn: () => fetchTicket(ticketId ?? ''),
+    enabled: Boolean(ticketId),
+    retry: false,
+  })
+
+  const send = useMutation({
+    mutationFn: (body: string) => replyToTicket(ticketId ?? '', body),
+    onSuccess: () => {
+      setInputVal('')
+      setError(null)
+      void qc.invalidateQueries({ queryKey: ['support-ticket', ticketId] })
+      void qc.invalidateQueries({ queryKey: ['support-tickets'] })
+    },
+    onError: (e: unknown) =>
+      setError(e instanceof Error ? e.message : 'Could not send that message.'),
+  })
 
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!inputVal) return
-    const newMsg = { id: `${Date.now()}`, from: 'user', text: inputVal, time: 'Just now' }
-    setMessages((prev) => [...prev, newMsg])
-    setInputVal('')
-
-    setTimeout(() => {
-      setMessages((prev) => [
-        ...prev,
-        { id: `${Date.now() + 1}`, from: 'agent', text: 'UTR received and verified with banking switch! Your escrow has been marked complete.', time: 'Just now' },
-      ])
-    }, 1200)
+    const body = inputVal.trim()
+    if (!body || send.isPending) return
+    send.mutate(body)
   }
+
+  if (ticket.isLoading) {
+    return (
+      <div className="max-w-lg mx-auto w-full p-8 text-center text-xs text-slate-400">
+        Loading the conversation…
+      </div>
+    )
+  }
+
+  if (ticket.isError || !ticket.data) {
+    return (
+      <div className="space-y-4 max-w-lg mx-auto w-full pb-4">
+        <div className="flex items-center gap-2.5 pb-2 border-b border-slate-100 dark:border-slate-800">
+          <BackButton fallback={`${basePath}/support`} />
+          <h1 className="text-base font-black text-slate-900 dark:text-white">Ticket</h1>
+        </div>
+        <p className="p-4 rounded-2xl bg-rose-500/5 border border-rose-500/20 text-xs font-bold text-rose-600 dark:text-rose-400">
+          No such ticket.
+        </p>
+      </div>
+    )
+  }
+
+  const t = ticket.data
+  const closed = isTicketClosed(t.status)
 
   return (
     <div className="space-y-4 max-w-lg mx-auto w-full pb-4 flex flex-col h-[700px] max-h-[80vh]">
       <div className="flex items-center gap-2.5 pb-2 border-b border-slate-100 dark:border-slate-800 shrink-0">
-        <BackButton fallback="/customer/support" />
-        <div>
-          <h1 className="text-base font-black text-slate-900 dark:text-white">Ticket #{ticketId}</h1>
-          <p className="text-[11px] text-slate-500">Live Escrow Arbitrator Chat</p>
+        <BackButton fallback={`${basePath}/support`} />
+        <div className="min-w-0">
+          <h1 className="text-base font-black text-slate-900 dark:text-white truncate">
+            {t.subject}
+          </h1>
+          <p className="text-[11px] text-slate-500 font-mono">
+            {t.displayId} · {TICKET_STATUS_LABEL[t.status]}
+          </p>
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto space-y-2.5 p-1 no-scrollbar">
-        {messages.map((m) => (
+        {t.messages.map((m) => (
           <div
             key={m.id}
             className={cn(
               'max-w-[80%] rounded-2xl p-3 text-xs leading-relaxed space-y-1',
-              m.from === 'user'
+              m.mine
                 ? 'ml-auto bg-[#0a2316] text-white rounded-br-xs'
                 : 'mr-auto bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white rounded-bl-xs'
             )}
           >
-            <p>{m.text}</p>
+            <p className="whitespace-pre-wrap break-words">{m.body}</p>
             <span
               className={cn(
                 'text-[9px] block text-right font-mono',
-                m.from === 'user' ? 'text-emerald-300' : 'text-slate-400'
+                m.mine ? 'text-emerald-300' : 'text-slate-400'
               )}
             >
-              {m.time}
+              {m.fromSupport && 'Support · '}
+              {new Date(m.createdAt).toLocaleString([], {
+                day: 'numeric',
+                month: 'short',
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
             </span>
           </div>
         ))}
       </div>
 
-      <form onSubmit={handleSend} className="flex gap-2 shrink-0 pt-2 border-t border-slate-100 dark:border-slate-800">
-        <input
-          type="text"
-          value={inputVal}
-          onChange={(e) => setInputVal(e.target.value)}
-          placeholder="Type message or paste UTR number..."
-          className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none"
-        />
-        <button
-          type="submit"
-          className="p-2.5 rounded-xl bg-[#0a2316] text-white hover:bg-emerald-950 transition-colors cursor-pointer"
+      {error && (
+        <p className="text-[11px] font-bold text-rose-500 shrink-0">{error}</p>
+      )}
+
+      {closed ? (
+        <p className="text-[11px] text-slate-500 shrink-0 pt-2 border-t border-slate-100 dark:border-slate-800">
+          This ticket is {TICKET_STATUS_LABEL[t.status].toLowerCase()}. Open a new
+          one and mention {t.displayId} if the problem comes back.
+        </p>
+      ) : (
+        <form
+          onSubmit={handleSend}
+          className="flex gap-2 shrink-0 pt-2 border-t border-slate-100 dark:border-slate-800"
         >
-          <Send className="w-4 h-4" />
-        </button>
-      </form>
+          <input
+            type="text"
+            value={inputVal}
+            onChange={(e) => setInputVal(e.target.value)}
+            placeholder="Type your message…"
+            maxLength={4000}
+            className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none text-slate-900 dark:text-white"
+          />
+          <button
+            type="submit"
+            disabled={send.isPending || !inputVal.trim()}
+            aria-label="Send message"
+            className="p-2.5 rounded-xl bg-[#0a2316] text-white hover:bg-emerald-950 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <Send className="w-4 h-4" />
+          </button>
+        </form>
+      )}
     </div>
   )
 }
