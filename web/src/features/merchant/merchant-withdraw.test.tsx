@@ -47,9 +47,16 @@ function openModal() {
   )
 }
 
-/** The crypto tab, which opens on BANK by default. */
+/**
+ * The USDT tab. It is the default now — the Bank tab stopped offering an
+ * action once the fake INR payout was removed — but this still clicks it, so
+ * the test does not silently depend on which tab opens first.
+ *
+ * Addressed by `role="tab"` rather than by button text: the panel it opens
+ * also contains the word USDT.
+ */
 async function cryptoTab() {
-  await userEvent.click(await screen.findByRole('button', { name: /crypto|usdt/i }))
+  await userEvent.click(await screen.findByRole('tab', { name: /usdt/i }))
 }
 
 beforeEach(() => {

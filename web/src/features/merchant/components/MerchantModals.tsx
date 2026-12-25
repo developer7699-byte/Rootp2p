@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { QRCodeSVG } from 'qrcode.react'
 import { fetchAddress, fetchWallet, networkLabel } from '@/features/customer/wallet-adapter'
@@ -24,7 +25,6 @@ import {
   ArrowRight,
   TrendingUp,
 } from 'lucide-react'
-import { useMerchantStore, type SettlementAccount } from '@/lib/merchant-store'
 import { UsdtLogo } from '@/components/brand/UsdtLogo'
 import { cn } from '@/lib/utils'
 import { dp2, grp2 } from '@/features/customer/wallet-adapter'
@@ -472,25 +472,16 @@ export function WithdrawPayoutModal({
   onClose: () => void
   onSuccess: (msg: string) => void
 }) {
-  const { availableUsdt, accounts, settleToBank } = useMerchantStore()
-  const [tab, setTab] = useState<'BANK' | 'CRYPTO'>('BANK')
-  const [amount, setAmount] = useState('25000')
-  const [selectedAccount, setSelectedAccount] = useState<string>(accounts[0]?.id || '')
+  const [tab, setTab] = useState<'BANK' | 'CRYPTO'>('CRYPTO')
+  // The desk's real balance. The header used to read a hardcoded 5,420 from
+  // the browser-local store.
+  const walletSnap = useQuery({
+    queryKey: ['wallet'],
+    queryFn: () => fetchWallet(),
+    retry: false,
+  })
 
   if (!isOpen) return null
-
-  const handleSettleBank = () => {
-    const val = parseFloat(amount)
-    if (!val || val <= 0) return
-    const acc = accounts.find((a) => a.id === selectedAccount) || accounts[0]
-    const ok = settleToBank(val, acc?.label || 'Bank')
-    if (ok) {
-      onSuccess(`₹${val.toLocaleString('en-IN')} successfully settled to ${acc?.label}!`)
-      onClose()
-    } else {
-      alert('Insufficient available liquidity to settle this amount.')
-    }
-  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200">
@@ -507,7 +498,9 @@ export function WithdrawPayoutModal({
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                 Available:{' '}
                 <span className="font-semibold text-slate-700 dark:text-slate-200">
-                  {grp2(availableUsdt.toFixed(2))} USDT
+                  {walletSnap.data?.wallet?.availableUsdt
+                    ? `${grp2(walletSnap.data.wallet.availableUsdt)} USDT`
+                    : '—'}
                 </span>
               </p>
             </div>
@@ -527,6 +520,8 @@ export function WithdrawPayoutModal({
             <button
               type="button"
               onClick={() => setTab('BANK')}
+              role="tab"
+              aria-selected={tab === 'BANK'}
               className={cn(
                 'flex-1 h-9 px-2.5 rounded-lg font-semibold text-xs transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap',
                 tab === 'BANK'
@@ -535,11 +530,13 @@ export function WithdrawPayoutModal({
               )}
             >
               <Building2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Settle to Bank (INR)</span>
+              <span>Getting rupees</span>
             </button>
             <button
               type="button"
               onClick={() => setTab('CRYPTO')}
+              role="tab"
+              aria-selected={tab === 'CRYPTO'}
               className={cn(
                 'flex-1 h-9 px-2.5 rounded-lg font-semibold text-xs transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap',
                 tab === 'CRYPTO'
@@ -553,60 +550,53 @@ export function WithdrawPayoutModal({
           </div>
 
           {tab === 'BANK' ? (
+            /*
+             * There is no INR payout to make, and this tab used to pretend
+             * otherwise: a hardcoded 5,420 USDT balance, three invented bank
+             * accounts, and a button that decremented a number in the
+             * browser while no money moved anywhere.
+             *
+             * The platform never holds rupees (PRD §1, §16) — that is the
+             * constraint the whole design follows from, not an unfinished
+             * feature. Rupees move bank-to-bank between a customer and a
+             * merchant; the platform records the UTR and moves the USDT.
+             * So a desk converts USDT to rupees by *selling* it, and both
+             * ways of doing that are live.
+             */
             <div className="space-y-4">
-              <div className="space-y-2">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Select Bank Account
-                </label>
-                <div className="space-y-2">
-                  {accounts.map((acc) => (
-                    <div
-                      key={acc.id}
-                      onClick={() => setSelectedAccount(acc.id)}
-                      className={cn(
-                        'p-3 rounded-2xl border text-xs cursor-pointer flex items-center justify-between transition-all',
-                        selectedAccount === acc.id
-                          ? 'border-blue-500 bg-blue-500/10 ring-1 ring-blue-500/25'
-                          : 'border-slate-200 dark:border-white/[0.08] bg-slate-50/60 dark:bg-white/[0.025] hover:border-slate-300 dark:hover:border-white/[0.16]'
-                      )}
-                    >
-                      <div className="space-y-0.5">
-                        <p className="font-semibold text-slate-900 dark:text-white">{acc.label}</p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">{acc.details}</p>
-                      </div>
-                      {selectedAccount === acc.id && (
-                        <CheckCircle2 className="w-4 h-4 text-blue-500 shrink-0" />
-                      )}
-                    </div>
-                  ))}
-                </div>
+              <div className="p-3.5 rounded-2xl bg-blue-500/10 border border-blue-500/25 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                The platform never holds rupees, so there is no INR payout it
+                can send you. Your desk turns USDT into rupees in one of two
+                ways, and both are live.
               </div>
 
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Settlement Amount (INR)
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    placeholder="25000"
-                    className="w-full h-11 pl-8 pr-12 rounded-xl border border-slate-200 dark:border-white/[0.09] bg-slate-50/70 dark:bg-white/[0.03] font-semibold tabular-nums text-sm text-slate-900 dark:text-white transition-colors focus:outline-none focus:bg-white dark:focus:bg-white/[0.05] focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
-                  />
-                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-semibold">₹</span>
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-0.5 tabular-nums">
-                  Estimated deduction: ≈ {(parseFloat(amount || '0') / 91.5).toFixed(2)} USDT
+              <Link
+                to="/merchant/available-orders"
+                onClick={onClose}
+                className="block p-3.5 rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/60 dark:bg-white/[0.025] hover:border-blue-500/50 transition-colors"
+              >
+                <p className="text-xs font-bold text-slate-900 dark:text-white">
+                  Take buy orders
                 </p>
-              </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed pt-0.5">
+                  A customer pays rupees straight into your bank and the
+                  platform releases their USDT to you. This is how a desk
+                  earns its spread.
+                </p>
+              </Link>
 
               <button
                 type="button"
-                onClick={handleSettleBank}
-                className="w-full h-11 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-lg shadow-blue-500/20 active:scale-[0.99] transition-all cursor-pointer"
+                onClick={() => setTab('CRYPTO')}
+                className="w-full text-left p-3.5 rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/60 dark:bg-white/[0.025] hover:border-blue-500/50 transition-colors cursor-pointer"
               >
-                Instant Bank Settlement
+                <p className="text-xs font-bold text-slate-900 dark:text-white">
+                  Withdraw USDT on-chain
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed pt-0.5">
+                  Send it to your own allowlisted address and off-ramp it
+                  wherever you already do. That is the USDT Transfer tab.
+                </p>
               </button>
             </div>
           ) : (
