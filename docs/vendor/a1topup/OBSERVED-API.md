@@ -283,11 +283,111 @@ token answers `Authentication fail` here; these are separate credentials.
 first thing to do once the credential lands is pull it and `operatorList` and
 check both against `operators.ts`.
 
-**Bill fetch and KYC are out of scope and stay out** (PRD §3; the 2026-12-15
-design's non-goals). Recorded here only because this file previously said no
-bill fetch exists anywhere in the vendor's surface, which was true of the
-recharge host and false of this one. The KYC set is a standing temptation for
-the verification tiers PRD §3 excludes from v1 — note it, do not build it.
+**Bill fetch is now built** (round `a1plan-full-surface-2026-12-25` Q1,
+answered "build all the available api in the vendor side and integrate it",
+with the PRD scope line explicitly set aside). **KYC is not**, and stays that
+way: it is the verification tiers PRD §3 excludes, and nothing about this
+vendor changes that reasoning.
+
+---
+
+## The plan host, observed live — 2026-12-25
+
+The whitelist was opened for this machine and the **whole surface was called
+with the real credential**. Everything below was read off the wire. Four
+findings changed code, and the first two overturn earlier decisions.
+
+### `dthPlanFetch` returns prices. The sandbox was lying.
+
+Round `recharge-plan-api-2026-12-24` Q3 concluded this vendor prices no DTH
+pack, so DTH would keep a bare amount box. That was read off the sandbox,
+which answers a language and a pack count and stops. Live:
+
+```json
+{ "PlanName": "Hindi Family Kids Sports HD",
+  "Channels": "100 Channels", "PaidChannels": "100 Paid Channels",
+  "HdChannels": "1 HD Channels", "last_update": "03-03-2025",
+  "PricingList": [ { "Amount": "₹449",  "Month": "1 Months" },
+                   { "Amount": "₹2449", "Month": "6 Months" },
+                   { "Amount": "₹4899", "Month": "12 Months" } ] }
+```
+
+`Amount` is a **string with the rupee sign glued on**, unlike `planFetch`'s
+`rs` (a JSON number) and `rofferCheck`'s `price` (a bare string). Three
+conventions on one host. The symbol is stripped before `provider-money.ts`
+sees it.
+
+### `dthInfoWithLastRecharge` does not return a last recharge
+
+Run against the same card, it and `dthInfoCheck` answer **byte-identical**
+payloads. The endpoint is named for a field it does not have. What exists is
+`Next Recharge Date`, plus `Monthly` (the standing rental):
+
+```
+VC, Name, Rmn, Balance, Monthly, Next Recharge Date, Plan,
+Address, City, District, State, PIN Code
+```
+
+It already carries `Rmn`, which is why the separate `dthBasicInfo` call was
+dropped — it was a billed hit per DTH number for a field we already had.
+
+**This payload is a real third party's identity** and is masked at the
+boundary before anything downstream sees it. See `api/src/recharge/pii.ts`.
+`Address`, `City`, `District`, `State` and `PIN Code` are not read at all.
+
+### `rofferCheck` serves three brands only
+
+```
+operatorcode=RC → {"ERROR":"11","STATUS":"3","MESSAGE":"Only Check Airtel ,Idea And Voda"}
+operatorcode=A  → {"ERROR":"0","STATUS":"2","RDATA":null,"MESSAGE":"Offer not available on this number N"}
+```
+
+Note the second: `ERROR` is `0`, so it passes the success gate, and the
+meaning sits in `STATUS` and a null `RDATA`. Jio and both BSNL products are
+refused outright, so `operators.ts` gates them and the button is hidden.
+
+### DTH card formats are per-brand and the vendor enforces them
+
+Sending each brand the other's number:
+
+| Operator | Answer |
+|---|---|
+| `ATV` + a `1…` card | `Customer Id Starts with 3 and is 10 digits long` |
+| `TTV` + a `3…` card | `Customer Id Starts with 1 and is 10 digits long` |
+| `TTV` + an unknown card | `{"error":"3","Message":"DOWN"}` — the operator's own system |
+
+`dthOperatorCheck` resolves both correctly and is consistent with the rules.
+The recharge host enforces none of this, so without the check in
+`resolveNumber` the money moves on a number the brand never recognises.
+
+### Bill fetch: a second meter, and it is empty
+
+```
+electricityBillFetch / postpaidBillFetch / fastagBillFetch
+  → {"ERROR":"1","STATUS":"0","Message":"Insufficient wallet balance."}
+```
+
+**Two meters, not one.** The subscription quota was healthy throughout
+(`Starter`, 5500/day, ~5400 left). These three debit a separate **prepaid
+wallet**, which is at zero. Measured: three `operatorList` calls moved
+`HitsUsedToday` not at all, confirming the vendor's claim that the reference
+endpoints are free and unmetered.
+
+So the bill-fetch **response shape is still unobserved** and
+`a1plan.adapter.ts` parses `BILLDEATILS ?? BILLDETAILS` from documentation
+alone. On this vendor that is exactly the commission-block situation. Funding
+the wallet is the only way to close it.
+
+The vendor's text is never shown to a customer: it names a supplier they have
+no relationship with and describes an accounting job on our side. The API
+sends `code: VENDOR_WALLET_EMPTY` and its own wording.
+
+### The whitelist is per-IP and will bite
+
+Mid-session, every endpoint began answering `This IP address is not
+whitelisted for your account` — the machine's dynamic address had rotated.
+Production needs a fixed egress IP registered with A1Plan;
+`plan-fallback.ts` exists for exactly this and marks its answers `sample`.
 
 ### Shapes to respect
 

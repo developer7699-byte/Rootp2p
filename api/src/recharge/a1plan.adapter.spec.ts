@@ -220,36 +220,46 @@ describe('detectMobile', () => {
 
 describe('detectDth', () => {
   it('detects the brand and the subscriber’s standing balance', async () => {
+    // Live shape, 2026-12-25: one call carries the name, the balance, the
+    // registered mobile, the rental and the next due date together.
     const fn = stubFetch([
       DTH_OPERATOR,
-      refused('Unknown sandbox endpoint'),
-      DTH_INFO,
       JSON.stringify({
         error: '0',
         DATA: {
           VC: '3012763522',
           Name: 'MR Milind .',
           Rmn: '98XXXXXX10',
+          Balance: '278.25',
+          Monthly: '168',
+          'Next Recharge Date': '2026-10-26',
           Address: 'Sample address',
+          'PIN Code': '845420',
         },
       }),
     ]);
     const detected = await new A1PlanAdapter().detectDth('3012763522');
 
+    // Every identifying field is masked here, at the boundary, so nothing
+    // downstream can leak what the vendor sent. See `pii.ts`.
     expect(detected).toEqual({
       operatorCode: 'ATV',
       operatorName: 'AIRTEL DTH',
-      subscriberName: 'MR Milind .',
+      subscriberName: 'Milind',
       // Their balance with their DTH operator, not with us.
       balanceInr: '278.25',
-      registeredMobile: '98XXXXXX10',
-      address: 'Sample address',
-      lastRechargeDate: null,
+      registeredMobile: 'XXXXXXXX10',
+      monthlyRentInr: '168.00',
+      nextRechargeDate: '2026-10-26',
     });
+    // The street address is not masked, it is never read: a third party's
+    // address confirms nothing about a viewing card.
+    expect(JSON.stringify(detected)).not.toContain('Sample address');
+    // Two calls, not four. `dthInfoWithLastRecharge` already carries `Rmn`,
+    // so the separate `dthBasicInfo` hit it used to cost was buying nothing.
+    expect(fn).toHaveBeenCalledTimes(2);
     expect(urlOf(fn, 0).pathname).toContain('dthOperatorCheck');
     expect(urlOf(fn, 1).pathname).toContain('dthInfoWithLastRecharge');
-    expect(urlOf(fn, 2).pathname).toContain('dthInfoCheck');
-    expect(urlOf(fn, 3).pathname).toContain('dthBasicInfo');
   });
 
   it('keeps the brand when the account lookup fails', async () => {

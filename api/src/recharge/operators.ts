@@ -42,6 +42,61 @@ export interface RechargeOperator {
   numberLabel: string;
 }
 
+/**
+ * Operators A1Plan will run an R-Offer lookup for.
+ *
+ * Observed live on 2026-12-25: `rofferCheck` with `operatorcode=RC` answers
+ * `ERROR:"11"`, `STATUS:"3"`, `"Only Check Airtel ,Idea And Voda"`. The
+ * vendor reads subscriber offers from HLR and only has the three. Asking for
+ * Jio or either BSNL product is a guaranteed refusal, so the route rejects it
+ * before spending a hit and the screen hides the button rather than offering
+ * a customer something that cannot work.
+ */
+const ROFFER_OPERATORS: ReadonlySet<string> = new Set(['A', 'I', 'V']);
+
+export function supportsROffer(code: string): boolean {
+  return ROFFER_OPERATORS.has(code.trim().toUpperCase());
+}
+
+/**
+ * How a DTH brand's customer id is shaped, in the operator's own words.
+ *
+ * The vendor validates this itself and refuses before looking anything up —
+ * `ATV` answers "Customer Id Starts with 3 and is 10 digits long" and `TTV`
+ * answers "Starts with 1". Both were observed live on 2026-12-25 by sending
+ * each brand the other's number. Checking here turns a raw vendor string into
+ * a message written for a customer, and saves a billed hit on a number that
+ * was never going to resolve.
+ *
+ * Only the two brands confirmed first-hand are listed. A brand that is not
+ * here is not guessed at — it goes to the vendor as typed, exactly as before.
+ */
+const DTH_NUMBER_RULES: ReadonlyMap<
+  string,
+  { pattern: RegExp; hint: string }
+> = new Map([
+  [
+    'ATV',
+    {
+      pattern: /^3\d{9}$/,
+      hint: 'An Airtel Digital TV customer ID starts with 3 and is 10 digits long.',
+    },
+  ],
+  [
+    'TTV',
+    {
+      pattern: /^1\d{9}$/,
+      hint: 'A Tata Play subscriber ID starts with 1 and is 10 digits long.',
+    },
+  ],
+]);
+
+export function dthNumberRule(
+  code: string,
+): { pattern: RegExp; hint: string } | null {
+  return DTH_NUMBER_RULES.get(code.trim().toUpperCase()) ?? null;
+}
+
 const op = (
   code: string,
   name: string,

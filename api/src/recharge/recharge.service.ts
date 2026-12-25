@@ -24,6 +24,7 @@ import {
   findOperator,
   isKnownCircle,
   MIN_RECHARGE_INR,
+  dthNumberRule,
   numberRule,
   usesCircle,
   type RechargeOperator,
@@ -478,6 +479,17 @@ export class RechargeService {
         `${operator.numberLabel} for ${operator.name} should be ${rule.hint}.`,
       );
     }
+
+    // A DTH brand that states its own card format gets checked against it.
+    // A1Plan refuses these itself — an Airtel card sent as Tata Play comes
+    // back "Customer Id Starts with 1 and is 10 digits long" — and the
+    // recharge host does not, so without this the money moves on a number
+    // the brand was never going to recognise.
+    const brandRule = dthNumberRule(operator.code);
+    if (brandRule && !brandRule.pattern.test(number)) {
+      throw new BadRequestException(brandRule.hint);
+    }
+
     return number;
   }
 

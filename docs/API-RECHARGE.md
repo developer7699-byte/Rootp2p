@@ -328,13 +328,47 @@ never hide a float that is about to run out.
 amount; our margin is the vendor's commission and never crosses the boundary.
 There is nothing to hide on the client because nothing is sent.
 
-**No bill fetch.** A1Topup's *recharge* host has no "what do I owe?" call,
-which is why this slice is mobile and DTH — both are amounts the customer
-chooses — and not electricity or gas, which are amounts the customer would
-have to already know. Corrected 2026-12-24: the vendor's **plan** host does
-serve electricity, postpaid and FASTag bill fetch, billed per hit against the
-wallet. It is out of scope (PRD §3) and deliberately unbuilt — no route here
-reaches it.
+**No KYC.** The vendor sells PAN, GST, bank-account and voter checks on the
+same login, billed per verification. Nothing here reaches them.
 
-**No `value1`/`value2`.** The vendor's bill tiles need extra fields (STD
-codes, bill group numbers). No in-scope operator does, so they do not exist.
+---
+
+## Bill payment — electricity, postpaid and FASTag
+
+**Added 2026-12-25**, superseding the "No bill fetch" note this file used to
+carry. The plan host fetches the bill and the ordinary recharge host pays it:
+a biller is just another operator code through `POST /v1/recharge/orders`.
+
+| Route | What it does |
+|---|---|
+| `GET /v1/recharge/billers?service=electricity\|postpaid\|fastag` | The vendor's own list — 71 boards, 9 postpaid, 15 FASTag issuers. Each row carries `value1Label` / `value2Label` when that biller needs an extra field |
+| `GET /v1/recharge/bill` | `?service=`, `?operatorCode=`, `?consumerNumber=`, plus `optional1..3` for electricity |
+
+`POST /v1/recharge/orders` takes `value1` and `value2` for the boards that ask
+(MSEDC's billing unit, Reliance's cycle number). They are frozen onto the
+order because settlement calls the vendor later and has nowhere else to read
+them from.
+
+**Bill amounts may carry paise.** Mobile and DTH stay whole rupees. The
+minimum is still ₹10.
+
+### The 503 you will see today
+
+The vendor bills these three against a **prepaid wallet**, separate from the
+daily hit quota that everything else draws on, and **that wallet is currently
+empty**. Until it is funded, every bill fetch is:
+
+```json
+{ "statusCode": 503, "code": "VENDOR_WALLET_EMPTY",
+  "message": "The bill could not be fetched right now." }
+```
+
+**Never show the vendor's own text.** Its literal answer is `Insufficient
+wallet balance.`, which names a supplier the customer has no relationship with
+and describes an accounting job on our side. The API already strips it — only
+the `code` crosses — and the screen turns that code into "temporarily
+unavailable, try again later". The branch stops being reached the moment the
+wallet is topped up; no deploy is involved.
+
+Codes worth branching on: `VENDOR_WALLET_EMPTY`, `DAILY_LIMIT`,
+`IP_NOT_WHITELISTED`, `OPERATOR_DOWN`. Everything else is a generic outage.

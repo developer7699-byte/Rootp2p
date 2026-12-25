@@ -268,14 +268,32 @@ describe('what is refused before any money moves', () => {
 
   it('accepts a DTH card number that would fail the mobile rule', async () => {
     // The five brands issue different shapes, so the DTH rule is loose where
-    // the mobile rule is strict.
-    const order = await buy({ operatorCode: 'TTV', number: '12345678901' });
+    // the mobile rule is strict. A brand that states its own format is held
+    // to it on top — Tata Play is ten digits from a leading 1.
+    const order = await buy({ operatorCode: 'TTV', number: '1234567890' });
     expect(order.serviceType).toBe('DTH');
+  });
+
+  it('refuses an Airtel card sent to Tata Play, before any money moves', async () => {
+    // A1Plan validates this itself and the recharge host does not. Observed
+    // live on 2026-12-25: ATV cards lead with 3, TTV cards with 1, and
+    // sending one brand the other's number is refused outright.
+    await expect(
+      buy({ operatorCode: 'TTV', number: '3001234567' }),
+    ).rejects.toThrow(/Tata Play subscriber ID starts with 1/);
+    await unchanged();
+  });
+
+  it('refuses a Tata Play card sent to Airtel Digital TV', async () => {
+    await expect(
+      buy({ operatorCode: 'ATV', number: '1234567890' }),
+    ).rejects.toThrow(/Airtel Digital TV customer ID starts with 3/);
+    await unchanged();
   });
 
   it('refuses a circle against a DTH operator rather than dropping it', async () => {
     await expect(
-      buy({ operatorCode: 'TTV', number: '12345678901', circleCode: '5' }),
+      buy({ operatorCode: 'TTV', number: '1234567890', circleCode: '5' }),
     ).rejects.toThrow(/no telecom circle/);
     await unchanged();
   });

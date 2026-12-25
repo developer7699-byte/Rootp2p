@@ -9,6 +9,8 @@ import {
   PlanLookupUnavailable,
   type DetectedDthOperator,
   type DetectedMobileOperator,
+  type DthPlanSummary,
+  type FetchedBill,
   type PlanApiUsage,
   type PlanCategory,
   type PlanProvider,
@@ -95,18 +97,39 @@ class StubPlans implements PlanProvider {
     this.calls.push(`roffers:${operatorCode}:${mobile}`);
     return this.answer([{ priceInr: '29.00', text: '2GB data' }]);
   }
-  dthPlans(operatorCode: string): Promise<{
-    operatorName: string;
-    packs: Array<{ language: string; packCount: string }>;
-  }> {
+  dthPlans(operatorCode: string): Promise<DthPlanSummary> {
     this.calls.push(`dthPlans:${operatorCode}`);
     return this.answer({
       operatorName: 'AIRTEL DTH',
-      packs: [{ language: 'Hindi', packCount: '1' }],
+      packs: [
+        {
+          language: 'Hindi',
+          packCount: '1',
+          packs: [
+            {
+              name: 'Hindi Family Kids Sports HD',
+              channels: '100 Channels',
+              hdChannels: '1 HD Channels',
+              pricing: [{ amountInr: '449.00', duration: '1 Months' }],
+            },
+          ],
+        },
+      ],
     });
   }
-  fetchBill(): Promise<never> {
-    return Promise.reject(new Error('not used'));
+  fetchBill(): Promise<FetchedBill> {
+    this.calls.push('fetchBill');
+    return this.answer({
+      operatorCode: 'MSEDC',
+      consumerNumber: '000012345678',
+      customerName: 'Raj C.',
+      dueAmountInr: '1240.00',
+      dueDate: '2027-01-10',
+      billDate: '2026-12-20',
+      balanceInr: null,
+      billNumber: 'MS-99812',
+      billPeriod: 'Dec 2026',
+    });
   }
 
   private answer<T>(value: T): Promise<T> {
@@ -331,12 +354,27 @@ describe('GET /v1/recharge/roffers', () => {
 });
 
 describe('GET /v1/recharge/dth-plans', () => {
-  it('serves the language and pack-count summary', async () => {
+  it('serves the priced packs the live host returns', async () => {
     const res = await controller.dthPlans('ATV');
 
+    // Round `recharge-plan-api-2026-12-24` Q3 said DTH has no prices. That
+    // was the sandbox talking; live carries a `PricingList`.
     expect(data(res)).toEqual({
       operatorName: 'AIRTEL DTH',
-      packs: [{ language: 'Hindi', packCount: '1' }],
+      packs: [
+        {
+          language: 'Hindi',
+          packCount: '1',
+          packs: [
+            {
+              name: 'Hindi Family Kids Sports HD',
+              channels: '100 Channels',
+              hdChannels: '1 HD Channels',
+              pricing: [{ amountInr: '449.00', duration: '1 Months' }],
+            },
+          ],
+        },
+      ],
     });
     expect(plans.calls).toEqual(['dthPlans:ATV']);
   });
@@ -346,5 +384,53 @@ describe('GET /v1/recharge/dth-plans', () => {
       BadRequestException,
     );
     expect(plans.calls).toEqual([]);
+  });
+});
+
+describe('what the screen is told when a lookup fails', () => {
+  it('names an empty vendor wallet as its own reason, not a generic outage', async () => {
+    // The live message is `Insufficient wallet balance.` — the prepaid wallet
+    // bill fetch debits, which is a different meter from the daily quota.
+    // The screen needs the difference: this one clears on a top-up, with no
+    // deploy, and everything else needs someone on call.
+    plans.failWith = new PlanLookupUnavailable(
+      'A1Topup refused the plan lookup: Insufficient wallet balance.',
+      'VENDOR_WALLET_EMPTY',
+    );
+
+    await expect(
+      controller.bill('electricity', 'MSEDC', '000012345678'),
+    ).rejects.toMatchObject({
+      response: { code: 'VENDOR_WALLET_EMPTY' },
+    });
+  });
+
+  it('still refuses to pass the vendor’s own words through', async () => {
+    plans.failWith = new PlanLookupUnavailable(
+      'Authentication fail for username=fundfusion&pwd=hunter2',
+      'INVALID_CREDENTIALS',
+    );
+
+    await expect(
+      controller.bill('electricity', 'MSEDC', '000012345678'),
+    ).rejects.not.toThrow(/hunter2/);
+  });
+});
+
+describe('GET /v1/recharge/roffers', () => {
+  it('refuses Jio before spending a vendor hit on a guaranteed refusal', async () => {
+    // Live: `rofferCheck` with `operatorcode=RC` answers
+    // "Only Check Airtel ,Idea And Voda".
+    await expect(controller.roffers('RC', '9876543210')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(plans.calls).toEqual([]);
+  });
+
+  it('allows the three brands the vendor actually serves', async () => {
+    for (const code of ['A', 'I', 'V']) {
+      await expect(controller.roffers(code, '9876543210')).resolves.toBeDefined();
+    }
+    expect(plans.calls).toHaveLength(3);
   });
 });

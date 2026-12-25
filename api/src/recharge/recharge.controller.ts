@@ -24,8 +24,10 @@ import {
   CIRCLES,
   MIN_RECHARGE_INR,
   OPERATORS,
+  dthNumberRule,
   findOperator,
   numberRule,
+  supportsROffer,
 } from './operators';
 import {
   PLAN_PROVIDER,
@@ -91,7 +93,12 @@ export class RechargeController {
   @Get('v1/recharge/operators')
   operators() {
     return ok({
-      operators: OPERATORS,
+      // `supportsROffer` rides along so a screen never has to hardcode which
+      // three brands A1Plan serves offers for. See `operators.ts`.
+      operators: OPERATORS.map((operator) => ({
+        ...operator,
+        supportsROffer: supportsROffer(operator.code),
+      })),
       circles: CIRCLES,
       /**
        * Echoed so a caller never has to hardcode it either. The vendor
@@ -354,6 +361,14 @@ export class RechargeController {
         'Offers are available for mobile operators only.',
       );
     }
+    // Refused here rather than at the vendor: `rofferCheck` answers
+    // "Only Check Airtel ,Idea And Voda" for anything else, and that costs a
+    // billed hit to be told something we already know.
+    if (!supportsROffer(operator.code)) {
+      throw new BadRequestException(
+        `${operator.name} does not publish subscriber offers. Offers are available for Airtel, Vi and Idea.`,
+      );
+    }
     const mobile = (number ?? '').trim();
     if (!numberRule('MOBILE').pattern.test(mobile)) {
       throw new BadRequestException(numberRule('MOBILE').hint);
@@ -482,7 +497,21 @@ export class RechargeController {
         if (err.reason === 'INVALID_OPERATOR') {
           throw new BadRequestException('Pick a biller from the list.');
         }
-        throw new ServiceUnavailableException(unavailable);
+        // The reason rides out on the 503 so a screen can tell a vendor
+        // outage apart from our own A1Plan account being out of wallet or
+        // off the whitelist. All three are "no bill today" to the customer
+        // and three different jobs for whoever is on call; without this the
+        // UI cannot say which, and an empty wallet looks like a board being
+        // down. `VENDOR_WALLET_EMPTY` is the one that clears the moment the
+        // wallet is topped up, with no deploy.
+        throw new ServiceUnavailableException({
+          statusCode: 503,
+          error: 'Service Unavailable',
+          code: err.reason,
+          // Ours, never the vendor's: a refusal from this host echoes the
+          // query string back, credentials included.
+          message: unavailable,
+        });
       }
       throw err;
     }

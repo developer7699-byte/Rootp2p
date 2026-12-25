@@ -3,6 +3,7 @@ import {
   inrFromProviderString,
 } from '../store/provider-money';
 import { findOperator } from './operators';
+import { maskRegisteredMobile, maskSubscriberName } from './pii';
 import {
   PlanLookupNotFound,
   PlanLookupUnavailable,
@@ -10,6 +11,8 @@ import {
   type DetectedMobileOperator,
   type BillOperator,
   type BillService,
+  type DthPack,
+  type DthPackPrice,
   type DthPlanSummary,
   type FetchedBill,
   type PlanApiUsage,
@@ -94,6 +97,12 @@ const UNAVAILABLE_MESSAGES: ReadonlyArray<{ match: string; reason: string }> = [
   { match: 'paramenter is missing', reason: 'MISSING_PARAMETER' },
   { match: 'parameter is missing', reason: 'MISSING_PARAMETER' },
   { match: 'daily limit reached', reason: 'DAILY_LIMIT' },
+  // Two different meters, two different meanings. The subscription quota
+  // running out is `daily limit reached`; this is the prepaid **wallet** that
+  // bill fetch and KYC debit per call, and it is empty while the quota is
+  // untouched. Observed live on 2026-12-25, and it must be matched before the
+  // shorter string below or it reads as the wrong fault.
+  { match: 'insufficient wallet balance', reason: 'VENDOR_WALLET_EMPTY' },
   { match: 'insufficient balance', reason: 'LOW_BALANCE' },
   { match: 'invalid circle code', reason: 'INVALID_CIRCLE' },
   { match: 'not enabled on the plan api', reason: 'OPERATOR_NOT_ENABLED' },
@@ -109,6 +118,10 @@ const NOT_FOUND_MESSAGES: readonly string[] = [
   'invalid dth number',
   'invalid mobile number',
   'record not found',
+  // The vendor validates a DTH card against the brand's own format and says
+  // so in the customer's terms: `Customer Id Starts with 3 and is 10 digits
+  // long`. Theirs to fix, so it is a 404 and not a 503.
+  'customer id starts with',
 ];
 
 export interface A1PlanAdapterOptions {
@@ -199,13 +212,22 @@ export class A1PlanAdapter implements PlanProvider {
   }
 
   /**
-   * The subscriber's name and standing balance, or nulls.
+   * What the vendor knows about a card, or nulls.
    *
-   * A second call, and a failing one must not take the brand down with it:
-   * the brand is what the recharge needs and the balance is what the panel
-   * would merely like. Needs a code we recognise, because the vendor requires
-   * `operatorcode` here and the detection may have named a brand we do not
-   * sell.
+   * **One call, not two.** This used to ask `dthInfoWithLastRecharge` and
+   * then `dthBasicInfo`, on the belief that the registered mobile only came
+   * from the second. Probed live on 2026-12-25, the first already carries
+   * `Rmn` — along with `Monthly` and `Next Recharge Date` — so the second was
+   * a billed hit per DTH number for a field we already had.
+   *
+   * **There is no last-recharge date on this host.** The endpoint is named
+   * for one and does not return one: run against the same card,
+   * `dthInfoWithLastRecharge` and `dthInfoCheck` answer byte-identical
+   * payloads. What exists is `Next Recharge Date`, which is a different and
+   * more useful fact, and it is what the screen now shows.
+   *
+   * A failing lookup must not take the brand down with it: the brand is what
+   * the recharge needs and the rest is what the panel would merely like.
    */
   private async dthAccount(
     number: string,
@@ -214,72 +236,54 @@ export class A1PlanAdapter implements PlanProvider {
     subscriberName: string | null;
     balanceInr: string | null;
     registeredMobile: string | null;
-    address: string | null;
-    lastRechargeDate: string | null;
+    monthlyRentInr: string | null;
+    nextRechargeDate: string | null;
   }> {
     const empty = {
       subscriberName: null,
       balanceInr: null,
       registeredMobile: null,
-      address: null,
-      lastRechargeDate: null,
+      monthlyRentInr: null,
+      nextRechargeDate: null,
     };
     if (!operatorCode) return empty;
 
-    let subscriberName: string | null = null;
-    let balanceInr: string | null = null;
-    let lastRechargeDate: string | null = null;
-    let registeredMobile: string | null = null;
-    let address: string | null = null;
-
-    try {
-      // Live-only. The sandbox answers `Unknown sandbox endpoint`, and a
-      // failed extra call must not hide the brand we already know.
-      const json = await this.get('dthInfoWithLastRecharge', {
+    const read = async (endpoint: string) => {
+      const json = await this.get(endpoint, {
         mobileno: number,
         operatorcode: operatorCode,
       });
-      const data = (json.DATA ?? {}) as Record<string, unknown>;
-      subscriberName = named(data.Name);
-      balanceInr = balanceText(data.Balance);
-      lastRechargeDate =
-        dated(data.LastRechargeDate) ||
-        dated(data['Last Recharge']) ||
-        dated(data.LastRecharge) ||
-        null;
+      return (json.DATA ?? {}) as Record<string, unknown>;
+    };
+
+    let data: Record<string, unknown>;
+    try {
+      // Live-only; the sandbox answers `Unknown sandbox endpoint`, which is
+      // the whole reason the second attempt exists rather than a richer body.
+      data = await read('dthInfoWithLastRecharge');
     } catch {
       try {
-        const json = await this.get('dthInfoCheck', {
-          mobileno: number,
-          operatorcode: operatorCode,
-        });
-        const data = (json.DATA ?? {}) as Record<string, unknown>;
-        subscriberName = named(data.Name);
-        balanceInr = balanceText(data.Balance);
+        data = await read('dthInfoCheck');
       } catch {
-        // Quota exhausted or the card was refused. The brand still stands.
+        // Quota exhausted, the card refused, or the operator's own system
+        // down (`error:"3"`). The brand still stands.
+        return empty;
       }
     }
 
-    try {
-      const json = await this.get('dthBasicInfo', {
-        mobileno: number,
-        operatorcode: operatorCode,
-      });
-      const data = (json.DATA ?? {}) as Record<string, unknown>;
-      subscriberName = subscriberName ?? named(data.Name);
-      registeredMobile = named(data.Rmn);
-      address = named(data.Address);
-    } catch {
-      // Same rule: basic info is extra, not the detection.
-    }
-
     return {
-      subscriberName,
-      balanceInr,
-      registeredMobile,
-      address,
-      lastRechargeDate,
+      // Masked here, at the boundary, so no caller downstream ever holds the
+      // real values. `pii.ts` says why this is not the controller's job.
+      subscriberName: maskSubscriberName(named(data.Name)),
+      balanceInr: balanceText(data.Balance),
+      registeredMobile: maskRegisteredMobile(named(data.Rmn)),
+      // The standing monthly rental. Money, so it crosses the same boundary
+      // the balance does rather than being printed as sent.
+      monthlyRentInr: balanceText(data.Monthly),
+      nextRechargeDate: dated(data['Next Recharge Date']),
+      // `data.Address`, `City`, `District`, `State` and `PIN Code` are read
+      // deliberately nowhere: see `pii.ts`. A third party's address confirms
+      // nothing about a viewing card.
     };
   }
 
@@ -349,7 +353,7 @@ export class A1PlanAdapter implements PlanProvider {
     return {
       operatorCode,
       consumerNumber,
-      customerName: named(details.Name),
+      customerName: maskSubscriberName(named(details.Name)),
       dueAmountInr: moneyText(details.DueAmount),
       dueDate: dated(details.DueDate),
       billDate: dated(details.BillDate),
@@ -430,7 +434,15 @@ export class A1PlanAdapter implements PlanProvider {
               ? String(record.PackCount)
               : '');
           if (!language || !packCount) continue;
-          packs.push({ language, packCount });
+          // `Details` is absent on the sandbox and present live. A language
+          // group with no priced pack is still carried: the count is what the
+          // screen showed before prices existed, and losing it would make a
+          // sandbox deploy worse than it is today.
+          packs.push({
+            language,
+            packCount,
+            packs: toDthPacks(record.Details),
+          });
         }
       }
     }
@@ -539,6 +551,14 @@ export class A1PlanAdapter implements PlanProvider {
 
     if (errorFlag(json) !== '0') {
       const message = str(json.Message) || str(json.MESSAGE) || body.trim();
+      // `error:"3"` with `DOWN` is the DTH operator's own system, not ours and
+      // not the customer's. Observed live for Tata Play on 2026-12-25.
+      if (/^down$/i.test(message.trim())) {
+        throw new PlanLookupUnavailable(
+          'That operator is not answering right now.',
+          'OPERATOR_DOWN',
+        );
+      }
       const lowered = message.toLowerCase();
 
       if (NOT_FOUND_MESSAGES.some((m) => lowered.includes(m))) {
@@ -643,6 +663,60 @@ function toPlan(row: unknown): RechargePlan | null {
     validity: str(validity) || null,
     description: str(desc) || null,
   };
+}
+
+/**
+ * `Details` into priced packs.
+ *
+ * A pack whose every price fails the money check is dropped rather than shown
+ * priceless: a DTH pack with no rupee figure is exactly what Q3 rejected, and
+ * one malformed row must not cost the customer the other fourteen.
+ */
+function toDthPacks(details: unknown): DthPack[] {
+  if (!Array.isArray(details)) return [];
+
+  const packs: DthPack[] = [];
+  for (const row of details) {
+    if (!row || typeof row !== 'object') continue;
+    const record = row as Record<string, unknown>;
+    const name = str(record.PlanName);
+    if (!name) continue;
+
+    const pricing = toDthPricing(record.PricingList);
+    if (pricing.length === 0) continue;
+
+    packs.push({
+      name,
+      channels: named(record.Channels),
+      hdChannels: named(record.HdChannels),
+      pricing,
+    });
+  }
+  return packs;
+}
+
+function toDthPricing(list: unknown): DthPackPrice[] {
+  if (!Array.isArray(list)) return [];
+
+  const pricing: DthPackPrice[] = [];
+  for (const row of list) {
+    if (!row || typeof row !== 'object') continue;
+    const record = row as Record<string, unknown>;
+    const duration = str(record.Month);
+    // Observed live as `"\u20b9449"` — the rupee sign is glued to the figure,
+    // so it is stripped before the money boundary sees it rather than after.
+    const amount = str(record.Amount).replace(/[^0-9.]/g, '');
+    if (!duration || !amount) continue;
+    try {
+      pricing.push({
+        amountInr: inrFromProviderString(amount, 'A1Topup'),
+        duration,
+      });
+    } catch {
+      // Not money, so not a price we can put a customer in front of.
+    }
+  }
+  return pricing;
 }
 
 function str(value: unknown): string {

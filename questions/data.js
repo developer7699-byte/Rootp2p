@@ -4473,3 +4473,80 @@ answer('recharge-plan-api-2026-12-24', {
   Q4: [1, 'cache for every 2 hours put this in env in hours'],
   Q5: [0],
 });
+
+round({
+  id: 'a1plan-full-surface-2026-12-25',
+  title: 'The rest of the A1plan surface — what to build',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'Bill fetch is the big one. Lookup only, or a real bill-pay product?',
+      ctx: `I probed the vendor this morning. Your live A1plan credential works: plan Starter, 5500 hits a day, 5462 left, runs to 2027-01-24. The endpoint surface splits three ways. Free in the sandbox and already built: operatorCircleFetch, planFetch, dthOperatorCheck, dthInfoCheck. Free in the sandbox and NOT built: rofferCheck, dthBasicInfo, dthPlanFetch. Live only but free: operatorList and circleList, both of which answered. Live only and billed straight off your wallet per call, with no sandbox at all: electricityBillFetch, postpaidBillFetch, fastagBillFetch. The reason none of the bill ones exist is PRD section 3, which puts utilities out of v1, and CLAUDE.md tells every agent not to leave routes for them lying around. Here is the part that changes the question: the A1Topup RECHARGE host already accepts these same biller codes on its ordinary /api call, with value1 and value2 for biller-specific fields like a landline STD code. So fetch-the-bill and pay-the-bill are both reachable today. operatorList names 71 electricity boards, 9 postpaid and landline operators, and 15 FASTag issuers.`,
+      o: [
+        'Only the in-scope reads now — R-Offer, the DTH extras, operator and circle reference. Leave bill fetch alone until utilities are a decided product',
+        'Bill fetch as lookup-only routes now. Customer sees what they owe; no way to pay it yet. PRD section 3 gets amended',
+        'The whole utilities product: bill fetch plus payment through the existing recharge order machinery. PRD section 3 gets amended, built one category at a time',
+        'Everything the vendor sells, KYC and verification endpoints included',
+      ],
+      r: 2,
+      why: `Option 1 is the one I would argue against hardest. A bill fetch call is a direct wallet debit, so it costs you real money every time, and it hands a customer a figure they cannot act on. You pay to show someone a number and then show them a dead end. Option 0 is safe and is what the PRD says today, but it is not what you asked for and it leaves the three bill endpoints exactly where they have been for a month. Option 2 is the one that is coherent: the money path already exists, the recharge order machinery already locks funds, settles and refunds, and a biller is just another operator code going through it. It is a project rather than a slice, so I would do electricity first because it is the biggest table and the clearest need, then postpaid, then FASTag. Option 3 drags in KYC, which is the verification tiers PRD section 3 excludes for reasons that have nothing to do with this vendor, and I would keep that a separate conversation.`,
+    },
+    {
+      id: 'Q2',
+      t: 'R-Offer Check — show a customer the offers that are theirs alone?',
+      ctx: `rofferCheck takes an operator code and a mobile number and answers that specific subscriber offers, read live from HLR. I called it in the sandbox and it answered two: 29 rupees for 2GB over 2 days, 99 rupees for 5GB over 7 days. This is different from the plan list in a way that matters for cost. A plan list is the same for everyone in a circle, which is why we cache it per operator and circle for two hours and pay the vendor roughly once per pair per window. An R-Offer is one person offer, so it cannot be cached across customers at all, and every lookup is a fresh hit against the 5500 daily quota.`,
+      o: [
+        'Show them automatically next to the plan list, under a heading like Offers for your number',
+        'Only when the customer taps Check my offers, so a hit is spent when someone actually wants one',
+        'Skip R-Offer entirely',
+      ],
+      r: 1,
+      why: `The quota is comfortable at 5500 and a detect already costs one hit per number typed, so this is not about whether you can afford it today. It is that this is the one call whose cost grows one-for-one with traffic and never amortises, so it is the first thing that breaks on a good day. A tap ties the spend to intent and it also makes a better screen: a prominent Check my offers that returns two personal prices reads as something for them, whereas a third list sitting under two others gets ignored. If you would rather it be automatic I would still ship the tap first and watch the hit count for a week.`,
+    },
+    {
+      id: 'Q3',
+      t: 'The vendor now publishes its own operator and circle tables. Do we switch to them?',
+      ctx: `operatorList and circleList are new, free, and do not count against the daily quota. I pulled both just now with your credential: 106 operators across mobile, DTH, electricity, postpaid and FASTag, and 31 circles. Our mobile and DTH codes match the vendor exactly, which is the first time our hand-transcribed table has been confirmed against the source. The reason to be careful: operators.ts is currently the only guard we have, because the A1Topup recharge sandbox accepts operatorcode ZZZ and answers Success, so a wrong code is a recharge paid to the wrong product with no error from anyone.`,
+      o: [
+        'Keep operators.ts as the authority, and add a startup check against operatorList that logs any drift',
+        'Replace operators.ts with the vendor list, fetched and cached',
+        'Both: keep operators.ts, and also expose the vendor list on an admin route for reference',
+      ],
+      r: 0,
+      why: `A hardcoded table is reviewable in a diff and a fetched one is not, and this is the table that decides where money goes. If the vendor ever answers a changed or truncated list, option 1 would quietly start selling whatever arrived. The startup check gives you the real benefit of the new endpoint, which is being told when our table and theirs disagree, without handing a remote list authority over the money path. That said, if Q1 goes to option 2, the 71 electricity boards are a different case: 71 rows copied by hand is 71 chances to mistype a code that pays the wrong board, so I would fetch those at build time and commit the generated file, which keeps the diff and loses the typing.`,
+    },
+    {
+      id: 'Q4',
+      t: 'The DTH screen can know more than it does. How much more?',
+      ctx: `We call dthInfoCheck, which gives the subscriber name and their current balance with the DTH operator. Two neighbours exist. dthInfoWithLastRecharge is documented as the same call plus the date of their last recharge, at the same cost, one hit. dthBasicInfo is a separate call that adds the registered address, and I confirmed it in the sandbox: it answered a name, a masked registered mobile number and an address. That one is a second hit per number.`,
+      o: [
+        'Swap dthInfoCheck for dthInfoWithLastRecharge — same cost, one more useful field',
+        'That swap, plus dthBasicInfo for the address and registered mobile',
+        'Leave the DTH screen as it is',
+      ],
+      r: 0,
+      why: `Last recharged on 3 December sits naturally beside balance 278 rupees and helps someone judge whether they are about to run out. It costs nothing extra because it replaces a call rather than adding one, so there is no reason not to take it. The address is different. It is the one field here that is personal data rather than account state, it costs a second hit on every DTH number typed, and I cannot think of what a customer does with their own address on a recharge screen. If it is wanted for fraud checks later that is a real reason, but it is an admin reason and belongs on an admin screen, not this one.`,
+    },
+    {
+      id: 'Q5',
+      t: 'If bill fetch gets built, may I spend a few rupees learning its real shape?',
+      ctx: `Only relevant if Q1 goes to option 1 or 2. The three bill endpoints are not in the sandbox at all, and the vendor is explicit that they are billed per call straight off the wallet. So unlike every other endpoint here, there is no free way to find out what they actually return. We have the documented shape, and the documented shape has been wrong before on this vendor: the A1Topup integration guide shows a commission block in its response that has never once arrived, and relying on it is why successful recharges currently hang at PROCESSING.`,
+      o: [
+        'Probe each of the three once against live, write the observed shapes into the vendor file, and build from those',
+        'Build from the published documentation only and discover the real shape in production',
+        'Hold bill fetch until the vendor supplies a sandbox for it',
+      ],
+      r: 0,
+      why: `Three calls is a handful of rupees and it buys the one thing documentation on this vendor has repeatedly failed to give us, which is what the wire actually carries. The commission block is the precedent and it is not a cheap one: a field the guide promised and the host never sent is the reason money sits locked today. I would probe electricity first with a real consumer number if you have one, since a bill fetch against a number that does not exist tells us the error shape but not the success shape, and the success shape is the one the code has to parse.`,
+    },
+  ],
+});
+
+answer('a1plan-full-surface-2026-12-25', {
+  Q1: [2, 'Ignore the PRD now. Build all the available api in the vendor side and integrate it also they should be recharged from A1topup'],
+  Q2: [1],
+  Q3: [0, 'how many times we fetch the operator a day we fetch'],
+  Q4: [0, 'also include plan api as well. https://a1planapi.com/planapi/dthPlanFetch?username=demo&pwd=demo&operatorcode=ATV'],
+  Q5: [0, 'hit any apis from A1 plan nonoe stops you'],
+});

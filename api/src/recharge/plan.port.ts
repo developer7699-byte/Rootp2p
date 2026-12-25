@@ -57,14 +57,22 @@ export interface DetectedMobileOperator {
 export interface DetectedDthOperator {
   operatorCode: string | null;
   operatorName: string;
+  /** Already masked — `Raj C.`, never the full name. See `pii.ts`. */
   subscriberName: string | null;
   /** The subscriber's balance *with their DTH operator*, not with us. */
   balanceInr: string | null;
-  /** From `dthBasicInfo`, when the vendor returns it. */
+  /** Already masked to `XXXXXXX514`. See `pii.ts`. */
   registeredMobile?: string | null;
-  address?: string | null;
-  /** From `dthInfoWithLastRecharge`, when that live-only call answers. */
-  lastRechargeDate?: string | null;
+  /** The subscriber's standing monthly rental with their DTH operator. */
+  monthlyRentInr?: string | null;
+  /**
+   * When their operator next expects payment.
+   *
+   * Not a *last* recharge date: `dthInfoWithLastRecharge` is named for one
+   * and does not return one — probed live on 2026-12-25, it answers the same
+   * payload as `dthInfoCheck`.
+   */
+  nextRechargeDate?: string | null;
   /** See `DetectedMobileOperator.sample`. */
   sample?: boolean;
 }
@@ -115,6 +123,7 @@ export interface BillOperator {
 export interface FetchedBill {
   operatorCode: string;
   consumerNumber: string;
+  /** Already masked, the same as `DetectedDthOperator.subscriberName`. */
   customerName: string | null;
   dueAmountInr: string | null;
   dueDate: string | null;
@@ -140,6 +149,38 @@ export interface ROffer {
 export interface DthPackSummary {
   language: string;
   packCount: string;
+  /** Empty when the vendor served only a count, as the sandbox does. */
+  packs: DthPack[];
+}
+
+/**
+ * One DTH pack, as the live host actually serves it.
+ *
+ * Round `recharge-plan-api-2026-12-24` Q3 concluded this vendor has no DTH
+ * prices and DTH must keep a bare amount box. **That was read off the
+ * sandbox, and the sandbox is a stub**: it answers a language and a pack
+ * count and stops. Probed live on 2026-12-25, `dthPlanFetch` returns named
+ * packs with a channel count and a `PricingList` of real rupee figures at
+ * one, three, six and twelve months. The Q3 decision rested on a false
+ * premise and this type is the correction.
+ */
+export interface DthPack {
+  name: string;
+  channels: string | null;
+  hdChannels: string | null;
+  /** One row per duration. Never empty — a pack with no price is dropped. */
+  pricing: DthPackPrice[];
+}
+
+export interface DthPackPrice {
+  /**
+   * Rupees as a string, the house rule. The vendor sends `"₹449"` — a symbol
+   * glued to a number — so this crosses `provider-money.ts` like every other
+   * figure rather than being printed as sent.
+   */
+  amountInr: string;
+  /** The vendor's own wording, `1 Months`. Rendered, never parsed. */
+  duration: string;
 }
 
 export interface DthPlanSummary {
