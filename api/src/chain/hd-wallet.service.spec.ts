@@ -126,14 +126,20 @@ describe('the financial gate', () => {
     await expect(wallets.addressFor(stranger)).rejects.toThrow(/email/i);
   });
 
-  it('refuses an address until an authenticator is enrolled', async () => {
+  it('refuses an address until a security factor is set up', async () => {
     const half = await seedUser(t.pool, 'half@example.test');
+    // Verified, but no factor — `seedUser` seeds an onboarded account, and the
+    // half-onboarded one is the subject here.
     await t.pool.query(
-      `UPDATE "user" SET email_verified_at = now() WHERE id = $1`,
+      `UPDATE "user"
+       SET email_verified_at = now(), security_method = NULL, mfa_enrolled_at = NULL
+       WHERE id = $1`,
       [half],
     );
 
-    await expect(wallets.addressFor(half)).rejects.toThrow(/authenticator/i);
+    await expect(wallets.addressFor(half)).rejects.toThrow(
+      /2FA verification method/i,
+    );
   });
 });
 

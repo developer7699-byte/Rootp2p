@@ -34,6 +34,13 @@ beforeEach(async () => {
   await t.reset();
   mfa = new MfaService(t.db);
   userId = await seedUser(t.pool, 'person@example.test');
+  // The subject here is the gate, so the account starts *without* a factor.
+  // `seedUser` seeds an onboarded one, which is what every other spec needs
+  // and is precisely the state this suite must not begin in.
+  await t.pool.query(
+    `UPDATE "user" SET security_method = NULL, mfa_enrolled_at = NULL WHERE id = $1`,
+    [userId],
+  );
 });
 
 afterAll(async () => {
@@ -65,11 +72,13 @@ describe('the financial gate', () => {
     await expect(guard.canActivate(ctx(userId))).resolves.toBe(true);
   });
 
-  it('refuses an account with no authenticator', async () => {
+  it('refuses an account with no security factor', async () => {
     await verifyEmail();
 
+    // Not "authenticator" any more: EMAIL_OTP and PASSCODE satisfy the gate
+    // too, so the refusal names the requirement rather than one way to meet it.
     await expect(guard.canActivate(ctx(userId))).rejects.toThrow(
-      /authenticator/i,
+      /2FA verification method/i,
     );
   });
 
@@ -90,16 +99,19 @@ describe('the financial gate', () => {
   });
 
   /** Removing the second factor must close the gate again, immediately. */
-  it('refuses once the authenticator is removed', async () => {
+  it('refuses once the security factor is removed', async () => {
     await verifyEmail();
     await enrol();
+    // Both columns: confirming an enrolment also stores TOTP as the account's
+    // method, so clearing the enrolment alone leaves a factor standing and the
+    // gate rightly keeps admitting.
     await t.pool.query(
-      `UPDATE "user" SET mfa_enrolled_at = NULL WHERE id = $1`,
+      `UPDATE "user" SET mfa_enrolled_at = NULL, security_method = NULL WHERE id = $1`,
       [userId],
     );
 
     await expect(guard.canActivate(ctx(userId))).rejects.toThrow(
-      /authenticator/i,
+      /2FA verification method/i,
     );
   });
 });

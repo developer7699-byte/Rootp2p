@@ -388,9 +388,10 @@ describe('the purchase moves money (PRD §5)', () => {
       reason: 'customer onboarding',
     });
 
+    // The refusal names both figures rather than saying "insufficient".
     await expect(
       purchase.buy(base({ userId: strangerId, idempotencyKey: 'broke' })),
-    ).rejects.toThrow(/insufficient/i);
+    ).rejects.toThrow(/balance is .* USDT, but this needs .* USDT/i);
     await expect(countOrders()).resolves.toBe(0);
   });
 });

@@ -118,6 +118,7 @@ export class HdWalletService {
       .select({
         emailVerifiedAt: schema.user.emailVerifiedAt,
         mfaEnrolledAt: schema.user.mfaEnrolledAt,
+        securityMethod: schema.user.securityMethod,
       })
       .from(schema.user)
       .where(eq(schema.user.id, userId))
@@ -126,6 +127,18 @@ export class HdWalletService {
     if (!row?.emailVerifiedAt) {
       throw new ForbiddenException(
         'Verify your email address before receiving a deposit address.',
+      );
+    }
+
+    // The second of the two conditions this method's comment has always
+    // claimed to enforce. It selected `mfa_enrolled_at` and never read it, so
+    // a verified account with no security factor was handed a deposit address
+    // — an address whose funds the money gate would then refuse to move.
+    // `securityMethod` counts as well, the same way `MoneyGateGuard` counts
+    // it: EMAIL_OTP and PASSCODE are factors too, not just an authenticator.
+    if (!row.mfaEnrolledAt && !row.securityMethod) {
+      throw new ForbiddenException(
+        'Set up a 2FA verification method before receiving a deposit address.',
       );
     }
   }

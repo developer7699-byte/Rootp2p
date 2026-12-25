@@ -74,14 +74,27 @@ export function makeTestDb(options: { max?: number } = {}): TestDb {
   };
 }
 
-/** A user row is the minimum context a wallet needs. */
+/**
+ * A user row is the minimum context a wallet needs.
+ *
+ * ACTIVE **and carrying a security factor**, because that is what an
+ * onboarded account is: PRD §9.1 requires one before any money operation,
+ * and `OrderService.confirm` enforces it on the sell side. Seeding a user
+ * without one modelled an account that cannot exist past onboarding, and
+ * every spec that confirmed a sell order failed on a precondition it was not
+ * written to be about.
+ *
+ * A spec whose subject *is* that gate clears the column itself — see
+ * `order.service.spec.ts`. Seeding the normal case and opting out for the
+ * exception keeps the precondition from drowning out 113 other subjects.
+ */
 export async function seedUser(
   pool: Pool,
   email = 'ledger@example.test',
 ): Promise<string> {
   const res = await pool.query(
-    `INSERT INTO "user" (email, password_hash, display_name, status)
-     VALUES ($1, 'x', 'Ledger Test', 'ACTIVE') RETURNING id`,
+    `INSERT INTO "user" (email, password_hash, display_name, status, security_method)
+     VALUES ($1, 'x', 'Ledger Test', 'ACTIVE', 'TOTP') RETURNING id`,
     [email],
   );
   return (res.rows[0] as { id: string }).id;

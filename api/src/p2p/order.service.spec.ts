@@ -162,9 +162,12 @@ describe('confirming an order (PRD §6.3, §6.4)', () => {
     await fund('99');
     const quote = await sellQuote();
 
+    // The refusal names both figures rather than saying "insufficient": the
+    // message is what the customer reads, and two numbers tell them how much
+    // more to deposit.
     await expect(
       orders.confirm(quote.id, customerId, 'confirm-5'),
-    ).rejects.toThrow(/insufficient/i);
+    ).rejects.toThrow(/balance is 99.00 USDT, but this needs 100.00 USDT/i);
     expect(await balances.balance(accountId, 'AVAILABLE')).toBe(
       '99.000000000000000000',
     );
@@ -188,6 +191,65 @@ describe('confirming an order (PRD §6.3, §6.4)', () => {
 });
 
 /** PRD §6.6. */
+/**
+ * PRD §9.1: a money operation needs a verified email and an enrolled
+ * security factor. `confirm` checks it on the sell side, before the lock.
+ *
+ * Nothing asserted this. `seedUser` now seeds an onboarded account, which
+ * is what every other spec here is about, so the gate itself is proven by
+ * clearing the column rather than by 113 specs failing on it.
+ */
+describe('the security factor a sell order needs', () => {
+  it('refuses to lock customer USDT without one', async () => {
+    await fund('100');
+    const quote = await sellQuote();
+    await t.pool.query(
+      `UPDATE "user" SET security_method = NULL, mfa_enrolled_at = NULL WHERE id = $1`,
+      [customerId],
+    );
+
+    await expect(
+      orders.confirm(quote.id, customerId, 'confirm-no-2fa'),
+    ).rejects.toThrow(/2FA verification method/i);
+
+    // Refused before the lock, so the money has not moved.
+    expect(await balances.balance(accountId, 'AVAILABLE')).toBe(
+      '100.000000000000000000',
+    );
+  });
+
+  /** An enrolled authenticator satisfies it even with no stored preference. */
+  it('accepts an enrolled authenticator alone', async () => {
+    await fund('100');
+    const quote = await sellQuote();
+    await t.pool.query(
+      `UPDATE "user" SET security_method = NULL, mfa_enrolled_at = now() WHERE id = $1`,
+      [customerId],
+    );
+
+    await expect(
+      orders.confirm(quote.id, customerId, 'confirm-totp-only'),
+    ).resolves.toBeDefined();
+  });
+
+  /** A buy locks nothing of the customer's, so it is not gated here. */
+  it('does not gate a buy order, which locks nothing of theirs', async () => {
+    const quote = await quotes.create({
+      userId: customerId,
+      side: 'BUY',
+      usdtAmount: '97',
+    });
+    await t.pool.query(
+      `UPDATE "user" SET security_method = NULL, mfa_enrolled_at = NULL WHERE id = $1`,
+      [customerId],
+    );
+
+    await expect(
+      orders.confirm(quote.id, customerId, 'confirm-buy-no-2fa'),
+    ).resolves.toBeDefined();
+  });
+});
+
 describe('the state machine', () => {
   const legal: [string, string][] = [
     ['QUOTED', 'AWAITING_MERCHANT'],
