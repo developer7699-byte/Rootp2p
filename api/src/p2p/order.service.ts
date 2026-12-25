@@ -13,7 +13,10 @@ import { PostingService } from '../ledger/posting.service';
 import { canTransition, type OrderState } from './order.state';
 import { AbandonmentService } from './abandonment.service';
 import type { OrderBroadcaster } from './p2p.gateway';
-import type { PaymentInstructionBinder } from '../payment/payment-instruction.service';
+import type {
+  ExternalPayee,
+  PaymentInstructionBinder,
+} from '../payment/payment-instruction.service';
 import { QuoteService, type QuoteSnapshot } from './quote.service';
 
 type Db = NodePgDatabase<typeof schema>;
@@ -57,7 +60,15 @@ export class OrderService {
     quoteId: string,
     actorId: string,
     idempotencyKey: string,
-    options: { paymentMethodId?: string } = {},
+    options: {
+      paymentMethodId?: string;
+      /**
+       * UPI QR pay (PRD §7.8): pay a shop with no account here instead of
+       * the customer's own method. The customer receives nothing either
+       * way, so they need no payment method of their own to use this path.
+       */
+      externalPayee?: ExternalPayee;
+    } = {},
   ): Promise<Order> {
     const quote = await this.quotes.get(quoteId);
 
@@ -104,12 +115,16 @@ export class OrderService {
         );
       }
 
-      // The customer receives the rupees, so their payee is frozen here —
-      // before the lock, so "no payment method" (422) moves nothing and the
-      // order stays a recoverable QUOTED row.
+      // The rupees go to the customer's own payee, or — UPI QR pay (PRD
+      // §7.8) — straight to a shop that has no account here. Either way the
+      // destination is frozen before the lock, so "no payment method" (422)
+      // moves nothing and the order stays a recoverable QUOTED row. A shop
+      // destination needs no stored method: the customer receives nothing
+      // on this path, so there is nothing to resolve for them.
       if (this.payees) {
         await this.payees.bind(order.id, quote.userId, {
           methodId: options.paymentMethodId,
+          externalPayee: options.externalPayee,
         });
       }
       await this.lock(quote, order.id);

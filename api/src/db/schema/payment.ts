@@ -67,10 +67,16 @@ export const orderPaymentInstruction = pgTable('order_payment_instruction', {
     .notNull()
     .unique()
     .references(() => p2pOrder.id),
-  /** The party who receives the rupees and whose details these are. */
-  payeeUserId: uuid('payee_user_id')
-    .notNull()
-    .references(() => user.id),
+  /**
+   * The platform user who receives the rupees, when there is one.
+   *
+   * Null for a scan-and-pay order, where the rupees go to a shop that has
+   * no account here. The instruction still says exactly where to pay —
+   * `upiVpa` and `holderName` — which is all the merchant needs. What a
+   * null means is that nobody on this side can be asked to confirm receipt,
+   * and on a sell the confirmer is the customer anyway.
+   */
+  payeeUserId: uuid('payee_user_id').references(() => user.id),
   /** Trace back to the source; nullable because the method may later be removed. */
   sourceMethodId: uuid('source_method_id').references(() => paymentMethod.id),
   type: paymentMethodType('type').notNull(),

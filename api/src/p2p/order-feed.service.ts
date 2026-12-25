@@ -37,7 +37,13 @@ export interface FeedOrder {
 
 /** Where the rupees go, frozen onto the order (PRD §6.3/§6.4). */
 export interface PayeeInstruction {
-  payeeUserId: string;
+  /**
+   * Null for a shop with no account here (UPI QR pay, PRD §7.8) — `upiVpa`
+   * and `holderName` still say exactly where to pay. A null here means
+   * nobody on this side can be asked to confirm receipt; on a sell the
+   * confirmer is the customer regardless of who the rupees reach.
+   */
+  payeeUserId: string | null;
   type: 'BANK' | 'UPI';
   holderName: string;
   accountNumber: string | null;

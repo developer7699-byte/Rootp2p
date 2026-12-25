@@ -1,0 +1,1 @@
+ALTER TABLE "order_payment_instruction" ALTER COLUMN "payee_user_id" DROP NOT NULL;

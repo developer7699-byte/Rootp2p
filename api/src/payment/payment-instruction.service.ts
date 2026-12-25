@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Inject,
   Injectable,
   UnprocessableEntityException,
@@ -12,7 +13,8 @@ type Db = NodePgDatabase<typeof schema>;
 
 export interface PaymentInstructionView {
   orderId: string;
-  payeeUserId: string;
+  /** Null for a shop with no account here (UPI QR pay, PRD §7.8). */
+  payeeUserId: string | null;
   type: 'BANK' | 'UPI';
   holderName: string;
   accountNumber: string | null;
@@ -20,9 +22,21 @@ export interface PaymentInstructionView {
   upiVpa: string | null;
 }
 
+/** Where to pay a shop that has no account here (UPI QR pay, PRD §7.8). */
+export interface ExternalPayee {
+  upiVpa: string;
+  holderName: string;
+}
+
 export interface BindOptions {
   /** A specific method to bind; otherwise the payee's default is used. */
   methodId?: string;
+  /**
+   * Pay a shop directly instead of resolving a stored method. Mutually
+   * exclusive with `methodId` — a bind is either a platform user's method
+   * or a scan-and-pay destination, never both.
+   */
+  externalPayee?: ExternalPayee;
   /** Run inside the caller's transaction, so a bind and a bond commit together. */
   tx?: Db;
 }
@@ -56,21 +70,29 @@ export class PaymentInstructionService implements PaymentInstructionBinder {
     payeeUserId: string,
     opts: BindOptions = {},
   ): Promise<PaymentInstructionView> {
+    if (opts.methodId && opts.externalPayee) {
+      throw new BadRequestException(
+        'A bind is either a stored method or an external payee, never both.',
+      );
+    }
+
     const db = opts.tx ?? this.db;
-    const method = await this.resolve(db, payeeUserId, opts.methodId);
+    const values = opts.externalPayee
+      ? {
+          orderId,
+          payeeUserId: null,
+          sourceMethodId: null,
+          type: 'UPI' as const,
+          holderName: opts.externalPayee.holderName,
+          accountNumber: null,
+          ifsc: null,
+          upiVpa: opts.externalPayee.upiVpa,
+        }
+      : await this.fromStoredMethod(db, orderId, payeeUserId, opts.methodId);
 
     const [row] = await db
       .insert(schema.orderPaymentInstruction)
-      .values({
-        orderId,
-        payeeUserId,
-        sourceMethodId: method.id,
-        type: method.type,
-        holderName: method.holderName,
-        accountNumber: method.accountNumber,
-        ifsc: method.ifsc,
-        upiVpa: method.upiVpa,
-      })
+      .values(values)
       .onConflictDoNothing()
       .returning();
 
@@ -83,6 +105,25 @@ export class PaymentInstructionService implements PaymentInstructionBinder {
       .where(eq(schema.orderPaymentInstruction.orderId, orderId))
       .limit(1);
     return toView(existing);
+  }
+
+  private async fromStoredMethod(
+    db: Db,
+    orderId: string,
+    payeeUserId: string,
+    methodId?: string,
+  ): Promise<typeof schema.orderPaymentInstruction.$inferInsert> {
+    const method = await this.resolve(db, payeeUserId, methodId);
+    return {
+      orderId,
+      payeeUserId,
+      sourceMethodId: method.id,
+      type: method.type,
+      holderName: method.holderName,
+      accountNumber: method.accountNumber,
+      ifsc: method.ifsc,
+      upiVpa: method.upiVpa,
+    };
   }
 
   private async resolve(

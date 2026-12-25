@@ -123,3 +123,42 @@ it('is idempotent: binding twice keeps one instruction', async () => {
   );
   expect((count.rows[0] as { n: number }).n).toBe(1);
 });
+
+/**
+ * UPI QR pay (scan-and-pay): the rupees go to a shop that has no account
+ * here. There is no user to resolve a stored method against, so the
+ * instruction is built straight from what the QR said rather than from
+ * `payment_method` (PRD §7.8).
+ */
+it('binds an external payee — a shop with no account here', async () => {
+  const orderId = await seedOrder(t.pool, payeeId);
+
+  const bound = await instructions.bind(orderId, payeeId, {
+    externalPayee: {
+      upiVpa: 'shop@okhdfcbank',
+      holderName: 'Raj Kirana Store',
+    },
+  });
+
+  expect(bound.payeeUserId).toBeNull();
+  expect(bound.type).toBe('UPI');
+  expect(bound.upiVpa).toBe('shop@okhdfcbank');
+  expect(bound.holderName).toBe('Raj Kirana Store');
+  expect(bound.accountNumber).toBeNull();
+  expect(bound.ifsc).toBeNull();
+});
+
+it('refuses to bind both a stored method and an external payee', async () => {
+  await methods.add(payeeId, BANK);
+  const orderId = await seedOrder(t.pool, payeeId);
+
+  await expect(
+    instructions.bind(orderId, payeeId, {
+      methodId: 'does-not-matter',
+      externalPayee: {
+        upiVpa: 'shop@okhdfcbank',
+        holderName: 'Raj Kirana Store',
+      },
+    }),
+  ).rejects.toThrow();
+});
