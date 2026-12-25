@@ -2,7 +2,7 @@ import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { randomBytes, randomUUID } from 'crypto';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, ne } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { DRIZZLE } from '../../ledger/account.service';
@@ -95,18 +95,88 @@ export class SessionService {
       );
   }
 
-  async devices(userId: string) {
+  /**
+   * The devices that can currently act as this user.
+   *
+   * Keyed by family, not by row. Rotation writes a new row and revokes the
+   * old one every time an access token is refreshed, so one browser leaves a
+   * trail of rows across a week — listing rows would present a single laptop
+   * as dozens of devices. A family is the device; its one live row is the
+   * device's current state.
+   *
+   * `lastSeenAt` is that live row's creation, which is the last time the
+   * device refreshed — not when it first signed in. Named for what it is,
+   * because the sign-in instant is a different question and this list cannot
+   * answer it.
+   */
+  async devices(userId: string, now: Date = new Date()) {
     return this.db
-      .select({
-        id: schema.session.id,
+      .selectDistinctOn([schema.session.familyId], {
+        id: schema.session.familyId,
         userAgent: schema.session.userAgent,
         ipAddress: schema.session.ipAddress,
-        createdAt: schema.session.createdAt,
-        revokedAt: schema.session.revokedAt,
+        lastSeenAt: schema.session.createdAt,
+        expiresAt: schema.session.expiresAt,
       })
       .from(schema.session)
-      .where(eq(schema.session.userId, userId))
-      .orderBy(desc(schema.session.createdAt));
+      .where(
+        and(
+          eq(schema.session.userId, userId),
+          isNull(schema.session.revokedAt),
+          gt(schema.session.expiresAt, now),
+        ),
+      )
+      .orderBy(schema.session.familyId, desc(schema.session.createdAt));
+  }
+
+  /**
+   * End one device's session.
+   *
+   * Scoped by user id as well as family, so one user cannot sign another
+   * out. The refresh token dies immediately; the access token it already
+   * holds is a stateless JWT and stays valid until it expires, up to fifteen
+   * minutes later. Anything that must stop sooner than that belongs behind
+   * the money gate, which re-checks a security factor per operation.
+   */
+  async revokeDevice(
+    userId: string,
+    familyId: string,
+    now: Date = new Date(),
+  ): Promise<boolean> {
+    const revoked = await this.db
+      .update(schema.session)
+      .set({ revokedAt: now })
+      .where(
+        and(
+          eq(schema.session.userId, userId),
+          eq(schema.session.familyId, familyId),
+          isNull(schema.session.revokedAt),
+        ),
+      )
+      .returning({ id: schema.session.id });
+
+    return revoked.length > 0;
+  }
+
+  /** Sign out everywhere except the device making the request. */
+  async revokeOtherDevices(
+    userId: string,
+    keepFamilyId: string,
+    now: Date = new Date(),
+  ): Promise<number> {
+    const revoked = await this.db
+      .update(schema.session)
+      .set({ revokedAt: now })
+      .where(
+        and(
+          eq(schema.session.userId, userId),
+          ne(schema.session.familyId, keepFamilyId),
+          isNull(schema.session.revokedAt),
+        ),
+      )
+      .returning({ familyId: schema.session.familyId });
+
+    return new Set(revoked.map((r) => r.familyId)).size;
   }
 
   private async revokeFamily(familyId: string): Promise<void> {

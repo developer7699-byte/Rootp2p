@@ -118,3 +118,87 @@ describe('access token', () => {
     expect(claims.exp - claims.iat).toBe(15 * 60);
   });
 });
+
+/**
+ * The device list the account's owner reads, and the controls on it.
+ *
+ * The subject here is the grouping. Rotation writes a row and revokes the
+ * previous one on every refresh, so a device that has been signed in for a
+ * week is many rows; a list built from rows would tell the owner that one
+ * laptop is a crowd of strangers.
+ */
+describe('SessionService device list', () => {
+  it('counts a rotated session as one device, not one per refresh', async () => {
+    const first = await sessions.issue(userId, device);
+    const second = await sessions.rotate(first.refreshToken);
+    await sessions.rotate(second.refreshToken);
+
+    const list = await sessions.devices(userId);
+    expect(list).toHaveLength(1);
+    expect(list[0].userAgent).toBe('jest');
+  });
+
+  it('lists each device once', async () => {
+    await sessions.issue(userId, device);
+    await sessions.issue(userId, {
+      userAgent: 'other',
+      ipAddress: '10.0.0.1',
+    });
+
+    const list = await sessions.devices(userId);
+    expect(list.map((d) => d.userAgent).sort()).toEqual(['jest', 'other']);
+  });
+
+  it('omits a device whose refresh token has expired', async () => {
+    await sessions.issue(userId, device);
+    await t.pool.query(
+      `UPDATE session SET expires_at = now() - interval '1 day'`,
+    );
+
+    expect(await sessions.devices(userId)).toHaveLength(0);
+  });
+
+  it('revoking one device leaves the others signed in', async () => {
+    const a = await sessions.issue(userId, device);
+    const b = await sessions.issue(userId, {
+      userAgent: 'other',
+      ipAddress: '10.0.0.1',
+    });
+
+    const list = await sessions.devices(userId);
+    const target = list.find((d) => d.userAgent === 'jest');
+    expect(target).toBeDefined();
+
+    expect(await sessions.revokeDevice(userId, target!.id)).toBe(true);
+
+    await expect(sessions.rotate(a.refreshToken)).rejects.toThrow();
+    await expect(sessions.rotate(b.refreshToken)).resolves.toBeDefined();
+    expect(await sessions.devices(userId)).toHaveLength(1);
+  });
+
+  it('refuses to revoke a device belonging to another user', async () => {
+    const strangerId = await seedUser(t.pool, 'stranger@example.test');
+    await sessions.issue(strangerId, device);
+    const [stranger] = await sessions.devices(strangerId);
+
+    expect(await sessions.revokeDevice(userId, stranger.id)).toBe(false);
+    expect(await sessions.devices(strangerId)).toHaveLength(1);
+  });
+
+  it('revoking other devices keeps the caller signed in', async () => {
+    const keep = await sessions.issue(userId, device);
+    await sessions.issue(userId, { userAgent: 'other', ipAddress: '10.0.0.1' });
+    await sessions.issue(userId, { userAgent: 'third', ipAddress: '10.0.0.2' });
+
+    const keepFamily = (await sessions.devices(userId)).find(
+      (d) => d.userAgent === 'jest',
+    )!.id;
+
+    expect(await sessions.revokeOtherDevices(userId, keepFamily)).toBe(2);
+
+    const left = await sessions.devices(userId);
+    expect(left).toHaveLength(1);
+    expect(left[0].userAgent).toBe('jest');
+    await expect(sessions.rotate(keep.refreshToken)).resolves.toBeDefined();
+  });
+});

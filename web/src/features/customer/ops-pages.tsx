@@ -51,6 +51,12 @@ import { BackButton } from '@/components/ui/BackButton'
 import { useNotifications } from '@/lib/notifications'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import {
+  deviceName,
+  fetchSessions,
+  revokeOtherSessions,
+  revokeSession,
+} from './sessions-adapter'
+import {
   confirmReceipt,
   fetchOrder,
   fetchOrders,
@@ -2180,6 +2186,180 @@ export type AccountSection =
   | 'sessions'
   | 'verification'
 
+/**
+ * The devices signed in to this account (`GET /auth/sessions`).
+ *
+ * This screen used to assert "Current Browser" over the one session it could
+ * see, which was whichever browser was reading it — a user with a session
+ * left open on a shared machine was told nothing was there. The engine has
+ * always kept the rows; nothing read them.
+ *
+ * Signing a device out kills its refresh token at once. The access token it
+ * is holding is a stateless JWT and keeps working until it expires, up to
+ * fifteen minutes, which is why the screen says so rather than implying the
+ * device is locked out this instant.
+ */
+function SessionsSection() {
+  const { user, logout } = useAuth()
+  const qc = useQueryClient()
+  const [notice, setNotice] = useState<string | null>(null)
+
+  const sessions = useQuery({
+    queryKey: ['sessions'],
+    queryFn: fetchSessions,
+    retry: false,
+  })
+
+  const announce = (msg: string) => {
+    setNotice(msg)
+    setTimeout(() => setNotice(null), 4000)
+  }
+
+  const invalidate = () => {
+    void qc.invalidateQueries({ queryKey: ['sessions'] })
+  }
+
+  const revokeOne = useMutation({
+    mutationFn: (id: string) => revokeSession(id),
+    onSuccess: () => {
+      invalidate()
+      announce('That device has been signed out.')
+    },
+    onError: (e: unknown) =>
+      announce(e instanceof Error ? e.message : 'Could not sign that device out.'),
+  })
+
+  const revokeOthers = useMutation({
+    mutationFn: () => revokeOtherSessions(),
+    onSuccess: (count) => {
+      invalidate()
+      announce(
+        count === 0
+          ? 'No other devices were signed in.'
+          : `Signed out ${count} other device${count === 1 ? '' : 's'}.`,
+      )
+    },
+    onError: (e: unknown) =>
+      announce(e instanceof Error ? e.message : 'Could not sign the other devices out.'),
+  })
+
+  const devices = sessions.data ?? []
+  const others = devices.filter((d) => !d.current)
+  const busy = revokeOne.isPending || revokeOthers.isPending
+
+  return (
+    <div className="space-y-4 max-w-lg mx-auto w-full pb-4">
+      <div className="flex items-center gap-2.5 pb-2 border-b border-slate-100 dark:border-slate-800">
+        <BackButton fallback="/customer/dashboard" />
+        <div>
+          <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+            Signed-In Devices
+          </h1>
+          <p className="text-[11px] text-slate-500">
+            Every device holding a session for {user?.email ?? 'this account'}
+          </p>
+        </div>
+      </div>
+
+      {notice && (
+        <div className="p-3 rounded-2xl bg-slate-900 text-white text-[11px] font-bold dark:bg-white dark:text-slate-900">
+          {notice}
+        </div>
+      )}
+
+      {sessions.isLoading ? (
+        <div className="p-8 text-center text-xs text-slate-400">
+          Loading your devices…
+        </div>
+      ) : sessions.isError ? (
+        <div className="p-4 rounded-2xl bg-rose-500/5 border border-rose-500/20 text-xs text-rose-600 dark:text-rose-400 font-bold">
+          Could not load your signed-in devices.
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {devices.map((device) => (
+            <div
+              key={device.id}
+              className="p-4 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 flex items-start justify-between gap-3 shadow-2xs"
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
+                  <Smartphone className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-black text-slate-900 dark:text-white">
+                      {deviceName(device.userAgent)}
+                    </span>
+                    {device.current && (
+                      <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                        This device
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500 font-mono break-all">
+                    {device.ipAddress ?? 'IP not recorded'}
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Last active{' '}
+                    {new Date(device.lastSeenAt).toLocaleString([], {
+                      day: 'numeric',
+                      month: 'short',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </p>
+                </div>
+              </div>
+
+              {!device.current && (
+                <button
+                  type="button"
+                  onClick={() => revokeOne.mutate(device.id)}
+                  disabled={busy}
+                  className="text-[10px] font-black px-2.5 py-1.5 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 disabled:opacity-40 cursor-pointer shrink-0"
+                >
+                  Sign out
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="p-4 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 space-y-3 shadow-2xs">
+        <p className="text-[11px] text-slate-500">
+          Signing a device out ends its session immediately. A page it already
+          has open can stay usable for up to 15 minutes, until its access token
+          expires — every money operation re-checks your security factor
+          regardless.
+        </p>
+
+        <button
+          type="button"
+          onClick={() => revokeOthers.mutate()}
+          disabled={busy || others.length === 0}
+          className="w-full py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold text-xs disabled:opacity-40 cursor-pointer"
+        >
+          {others.length === 0
+            ? 'No other devices signed in'
+            : `Sign out ${others.length} other device${others.length === 1 ? '' : 's'}`}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            void logout()
+          }}
+          className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs cursor-pointer"
+        >
+          Sign Out of This Device
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function AccountLive({
   title,
   section,
@@ -2369,47 +2549,7 @@ export function AccountLive({
   }
 
   if (resolvedSection === 'sessions') {
-    return (
-      <div className="space-y-4 max-w-lg mx-auto w-full pb-4">
-        <div className="flex items-center gap-2.5 pb-2 border-b border-slate-100 dark:border-slate-800">
-          <BackButton fallback="/customer/dashboard" />
-          <div>
-            <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">Active Session</h1>
-            <p className="text-[11px] text-slate-500">Authenticated session &amp; token controls</p>
-          </div>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 space-y-3.5 shadow-2xs">
-          <div className="flex items-center justify-between py-2 border-b border-slate-100 dark:border-slate-800">
-            <div>
-              <span className="text-xs font-black text-slate-900 dark:text-white block">Signed-In Account</span>
-              <span className="text-[11px] text-slate-500 font-mono">{user?.email ?? '—'}</span>
-            </div>
-            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600">
-              Current Browser
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between py-2 border-b border-slate-100 dark:border-slate-800">
-            <div>
-              <span className="text-xs font-black text-slate-900 dark:text-white block">Assigned Roles</span>
-              <span className="text-[11px] text-slate-500 font-mono">{user?.roles.join(', ') || 'CUSTOMER'}</span>
-            </div>
-            <span className="text-[10px] font-bold text-slate-500">JWT + Refresh</span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              void logout()
-            }}
-            className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs cursor-pointer"
-          >
-            Sign Out of Current Session
-          </button>
-        </div>
-      </div>
-    )
+    return <SessionsSection />
   }
 
   // 'security' or 'verification' — strictly live account fields, no invented KYC tiers

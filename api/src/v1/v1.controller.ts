@@ -1,10 +1,13 @@
 import {
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Inject,
+  NotFoundException,
   Param,
+  ParseUUIDPipe,
   Post,
   Put,
   UseGuards,
@@ -15,7 +18,11 @@ import { ok } from '../common/http';
 import { CurrentUser, type AuthUser } from '../auth/current-user';
 import { MfaService } from '../auth/v1/mfa.service';
 import { SecurityFactorService } from '../auth/v1/security-factor.service';
-import { SessionService } from '../auth/v1/session.service';
+import {
+  SessionService,
+  type DeviceInfo,
+} from '../auth/v1/session.service';
+import { Device } from '../auth/device.decorator';
 import { MoneyGateGuard, RequiresMoneyGate } from '../auth/v1/money-gate.guard';
 import { AdminGuard, RequiresAdmin } from '../auth/v1/admin.guard';
 import { RequiresStaff, StaffGuard } from '../auth/v1/staff.guard';
@@ -88,8 +95,8 @@ export class V1Controller {
   /** The code sent at registration. Returns a session (PRD §9.1). */
   @Post('auth/register/verify')
   @Throttle(CREDENTIAL_LIMIT)
-  async verifyEmail(@Body() dto: EmailCodeDto) {
-    return ok(await this.v1.verifyEmail(dto.email, dto.code));
+  async verifyEmail(@Body() dto: EmailCodeDto, @Device() device: DeviceInfo) {
+    return ok(await this.v1.verifyEmail(dto.email, dto.code, device));
   }
 
   /** Step one: email and password. No session yet — a code goes out. */
@@ -102,8 +109,8 @@ export class V1Controller {
   /** Step two: the emailed code becomes a session. */
   @Post('auth/login/verify')
   @Throttle(CREDENTIAL_LIMIT)
-  async loginVerify(@Body() dto: EmailCodeDto) {
-    return ok(await this.v1.loginVerify(dto.email, dto.code));
+  async loginVerify(@Body() dto: EmailCodeDto, @Device() device: DeviceInfo) {
+    return ok(await this.v1.loginVerify(dto.email, dto.code, device));
   }
 
   /** Resend a fresh code for an already-open REGISTER / LOGIN / RESET_PASSWORD challenge. */
@@ -269,8 +276,8 @@ export class V1Controller {
    */
   @Post('auth/google')
   @Throttle(CREDENTIAL_LIMIT)
-  async google(@Body() dto: GoogleSignInDto) {
-    return ok(await this.v1.signInWithGoogle(dto.idToken));
+  async google(@Body() dto: GoogleSignInDto, @Device() device: DeviceInfo) {
+    return ok(await this.v1.signInWithGoogle(dto.idToken, device));
   }
 
   /**
@@ -292,6 +299,49 @@ export class V1Controller {
   @UseGuards(V1AuthGuard)
   async me(@CurrentUser() user: AuthUser) {
     return ok(await this.v1.me(user.sub));
+  }
+
+  /**
+   * The devices signed in to this account (PRD §19), newest refresh first.
+   * `current` marks the one asking, which is the device this list must not
+   * offer to sign out from under the user by accident.
+   */
+  @Get('auth/sessions')
+  @UseGuards(V1AuthGuard)
+  async sessions_(@CurrentUser() user: AuthUser) {
+    const devices = await this.sessions.devices(user.sub);
+    return ok(
+      devices.map((device) => ({
+        ...device,
+        current: device.id === user.sid,
+      })),
+    );
+  }
+
+  /**
+   * Sign out every other device. The caller's own stays, because a control
+   * that signs you out too is indistinguishable from Log out and is not what
+   * "revoke other devices" means.
+   */
+  @Post('auth/sessions/revoke-others')
+  @UseGuards(V1AuthGuard)
+  async revokeOtherSessions(@CurrentUser() user: AuthUser) {
+    return ok({
+      revoked: await this.sessions.revokeOtherDevices(user.sub, user.sid),
+    });
+  }
+
+  @Delete('auth/sessions/:id')
+  @UseGuards(V1AuthGuard)
+  async revokeSession(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const revoked = await this.sessions.revokeDevice(user.sub, id);
+    if (!revoked) {
+      throw new NotFoundException('That device is not signed in.');
+    }
+    return ok({ id });
   }
 
   /**

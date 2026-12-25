@@ -14,7 +14,7 @@ export class V1AuthGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
     const req = context.switchToHttp().getRequest<{
       headers: Record<string, string | undefined>;
-      user?: { sub: string };
+      user?: { sub: string; sid: string };
     }>();
 
     const header = String(req.headers.authorization ?? '');
@@ -22,7 +22,7 @@ export class V1AuthGuard implements CanActivate {
     if (!token) throw new UnauthorizedException('Sign in required.');
 
     try {
-      req.user = this.jwt.verify<{ sub: string }>(token, {
+      req.user = this.jwt.verify<{ sub: string; sid: string }>(token, {
         secret:
           process.env.JWT_ACCESS_SECRET ?? 'development_only_access_secret',
       });

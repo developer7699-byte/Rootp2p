@@ -13,7 +13,10 @@ import * as schema from '../db/schema';
 import { AccountService, DRIZZLE } from '../ledger/account.service';
 import { BalanceService } from '../ledger/balance.service';
 import { CapabilityService } from '../capability/capability.service';
-import { SessionService } from '../auth/v1/session.service';
+import {
+  SessionService,
+  type DeviceInfo,
+} from '../auth/v1/session.service';
 import { AuditService } from '../audit/audit.service';
 import { EmailOtpService } from '../auth/v1/email-otp.service';
 import { GoogleOauthService } from '../auth/v1/google-oauth.service';
@@ -169,7 +172,7 @@ export class V1Service {
   }
 
   /** The code proves the address exists and belongs to whoever registered. */
-  async verifyEmail(email: string, code: string) {
+  async verifyEmail(email: string, code: string, device: DeviceInfo = {}) {
     const user = await this.byEmail(email);
     await this.otp.consume(user.id, email, 'REGISTER', code);
 
@@ -182,7 +185,7 @@ export class V1Service {
       })
       .where(eq(schema.user.id, user.id));
 
-    const tokens = await this.sessions.issue(user.id, { userAgent: 'v1-api' });
+    const tokens = await this.sessions.issue(user.id, device);
     return { userId: user.id, ...tokens };
   }
 
@@ -289,7 +292,7 @@ export class V1Service {
   }
 
   /** Step two: the code becomes a session. */
-  async loginVerify(email: string, code: string) {
+  async loginVerify(email: string, code: string, device: DeviceInfo = {}) {
     const user = await this.byEmail(email);
     await this.otp.consume(user.id, email, 'LOGIN', code);
 
@@ -298,7 +301,7 @@ export class V1Service {
       .set({ lastLoginAt: new Date() })
       .where(eq(schema.user.id, user.id));
 
-    const tokens = await this.sessions.issue(user.id, { userAgent: 'v1-api' });
+    const tokens = await this.sessions.issue(user.id, device);
     return { userId: user.id, ...tokens };
   }
 
@@ -670,7 +673,7 @@ export class V1Service {
    *    looks from the inside.
    * 3. Nobody owns the address — create the account, already verified.
    */
-  async signInWithGoogle(idToken: string) {
+  async signInWithGoogle(idToken: string, device: DeviceInfo = {}) {
     const identity = await this.google.verifyIdToken(idToken);
     const email = identity.email.trim().toLowerCase();
 
@@ -795,9 +798,7 @@ export class V1Service {
       .set({ lastLoginAt: now })
       .where(eq(schema.user.id, result.id));
 
-    const tokens = await this.sessions.issue(result.id, {
-      userAgent: 'v1-api-google',
-    });
+    const tokens = await this.sessions.issue(result.id, device);
     return { userId: result.id, ...tokens };
   }
 
