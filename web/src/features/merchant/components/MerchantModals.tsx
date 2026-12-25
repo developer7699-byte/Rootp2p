@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
+import { fetchPaymentMethods, methodDetails } from '@/features/customer/payment-methods-adapter'
 import { QRCodeSVG } from 'qrcode.react'
 import { fetchAddress, fetchWallet, networkLabel } from '@/features/customer/wallet-adapter'
 import {
@@ -622,11 +623,34 @@ export function AcceptOrderModal({
   order: FeedOrder | null
   isOpen: boolean
   onClose: () => void
-  onConfirm: () => void
+  /** The merchant's own chosen payment method, on a SELL order only (below). */
+  onConfirm: (paymentMethodId?: string) => void
   pending: boolean
   error: string | null
 }) {
+  // A SELL merchant pays out of their own account. On an ordinary sell the
+  // engine ignores this (the customer's payee was already bound at
+  // confirm); on a QR pay sell it is the shop's PAYER row, and the name on
+  // whichever method is chosen is the name the customer reads back against
+  // the shop soundbox's announcement — so it is a choice, not a default, any
+  // time there is more than one account to pick from.
+  const isSell = order?.side === 'SELL'
+  const methodsQuery = useQuery({
+    queryKey: ['payment-methods'],
+    queryFn: fetchPaymentMethods,
+    enabled: isSell && isOpen,
+  })
+  const methods = methodsQuery.data ?? []
+  const [selectedMethodId, setSelectedMethodId] = useState('')
+
+  useEffect(() => {
+    setSelectedMethodId('')
+  }, [order?.orderId])
+
   if (!isOpen || !order) return null
+
+  const mustChoose = isSell && methods.length > 0
+  const canConfirm = !pending && (!mustChoose || !!selectedMethodId)
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/65 backdrop-blur-sm animate-in fade-in duration-200">
@@ -672,6 +696,27 @@ export function AcceptOrderModal({
             </div>
           </div>
 
+          {mustChoose && (
+            <div className="space-y-1.5">
+              <label htmlFor="accept-payment-method" className="text-[11px] font-bold text-slate-500 block">
+                Pay from
+              </label>
+              <select
+                id="accept-payment-method"
+                value={selectedMethodId}
+                onChange={(e) => setSelectedMethodId(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white"
+              >
+                <option value="">Choose a payment method</option>
+                {methods.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} · {methodDetails(m)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {error ? (
             <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs font-bold flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -685,8 +730,8 @@ export function AcceptOrderModal({
 
           <button
             type="button"
-            disabled={pending}
-            onClick={onConfirm}
+            disabled={!canConfirm}
+            onClick={() => onConfirm(selectedMethodId || undefined)}
             className="w-full py-3 rounded-2xl bg-[#f7a83b] hover:bg-[#f59e26] disabled:opacity-50 text-slate-950 font-black text-xs shadow-md shadow-amber-500/20 active:scale-95 transition-all cursor-pointer"
           >
             Accept Order & Lock Escrow

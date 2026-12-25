@@ -43,6 +43,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { CustomerProfilePage } from '@/features/customer/CustomerProfilePage'
 import { QrPayScanPage } from '@/features/pay/QrPayScanPage'
 import { QrPayConfirmPage } from '@/features/pay/QrPayConfirmPage'
+import { QrPayStatusPage } from '@/features/pay/QrPayStatusPage'
+import { QrPayListPage } from '@/features/pay/QrPayListPage'
 import { RequestMoneyPage } from '@/features/customer/RequestMoneyPage'
 import { GiftCardsPage } from '@/features/customer/GiftCardsPage'
 import { GameTopupPage } from '@/features/customer/GameTopupPage'
@@ -180,6 +182,8 @@ export function AppRoutes() {
           <Route path="pay" element={<PayHome />} />
           <Route path="pay/scan" element={<QrPayScanPage />} />
           <Route path="pay/confirm" element={<QrPayConfirmPage />} />
+          <Route path="pay/payments" element={<QrPayListPage />} />
+          <Route path="pay/payments/:paymentId" element={<QrPayStatusPage />} />
           <Route path="pay/request" element={<RequestMoneyPage />} />
           <Route path="request" element={<RequestMoneyPage />} />
           <Route path="orders" element={<OrdersList />} />

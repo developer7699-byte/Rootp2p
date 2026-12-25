@@ -11,6 +11,7 @@ import { dp2, grp2 } from '@/features/customer/wallet-adapter'
 import { isTerminal } from '../customer/order-actions'
 import { confirmReceipt, fetchOrder, openDispute, submitUtr } from '../customer/orders-adapter'
 import { canDisputeAsMerchant, merchantAction } from './merchant-actions'
+import { uploadQrPaymentEvidence } from '@/features/pay/pay-adapter'
 
 export function MerchantOrderDetail() {
   const { orderId = '' } = useParams()
@@ -34,6 +35,13 @@ export function MerchantOrderDetail() {
   const [isDisputeOpen, setIsDisputeOpen] = useState(false)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  // "I need proof of payment" (Task 7) has no field this page can read ahead
+  // of time — the generic order detail never carries it, by design. The one
+  // signal available is the engine's own refusal the first time a reference
+  // is submitted without one; once seen, the control stays disabled until a
+  // screenshot is attached.
+  const [needsEvidence, setNeedsEvidence] = useState(false)
+  const [evidenceFile, setEvidenceFile] = useState<File | null>(null)
 
   // One Idempotency-Key per confirm attempt, REUSED across retries of the same
   // order (a retried confirm is idempotent); fresh after a success.
@@ -74,6 +82,8 @@ export function MerchantOrderDetail() {
   // a dispute.
   useEffect(() => {
     setUtrInput('')
+    setNeedsEvidence(false)
+    setEvidenceFile(null)
   }, [id])
 
   const fail = (err: unknown) => setFormError(`Failed: ${err instanceof Error ? err.message : 'Request failed'}`)
@@ -101,9 +111,28 @@ export function MerchantOrderDetail() {
     onMutate: () => setFormError(null),
     onSuccess: () => {
       setUtrInput('')
+      setNeedsEvidence(false)
       showToast(`UTR submitted on Order #${id}. Waiting for the customer to confirm receipt.`)
       void qc.invalidateQueries({ queryKey: ['order', id] })
       void qc.invalidateQueries({ queryKey: ['merchant-orders'] })
+    },
+    onError: (err) => {
+      fail(err)
+      // The engine's own wording for "this payment asked for a screenshot
+      // and none has landed yet" (`SettlementService.evidenceMissing`) —
+      // matched on the one phrase that refusal always carries, since no
+      // field anywhere on this page's read model says so ahead of time.
+      const message = err instanceof Error ? err.message : ''
+      if (/screenshot/i.test(message)) setNeedsEvidence(true)
+    },
+  })
+  const evidenceMut = useMutation({
+    mutationFn: (file: File) => uploadQrPaymentEvidence(id, file),
+    onMutate: () => setFormError(null),
+    onSuccess: () => {
+      setNeedsEvidence(false)
+      setEvidenceFile(null)
+      showToast('Screenshot attached. You can submit the reference now.')
     },
     onError: fail,
   })
@@ -354,6 +383,28 @@ export function MerchantOrderDetail() {
               <strong className="font-black text-slate-900 dark:text-white">₹{grp2(d.inrAmount)}</strong> to the
               account above, then record the bank reference.
             </p>
+            {needsEvidence && (
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-900/50 space-y-2">
+                <p className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                  This customer asked for proof of payment. Attach a screenshot before you can submit a reference.
+                </p>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  aria-label="Attach screenshot"
+                  onChange={(e) => setEvidenceFile(e.target.files?.[0] ?? null)}
+                  className="block w-full text-[11px] text-slate-600 dark:text-slate-300"
+                />
+                <button
+                  type="button"
+                  disabled={!evidenceFile || evidenceMut.isPending}
+                  onClick={() => evidenceFile && evidenceMut.mutate(evidenceFile)}
+                  className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-slate-950 font-black text-[11px] cursor-pointer"
+                >
+                  Attach screenshot
+                </button>
+              </div>
+            )}
             <label htmlFor="merchant-utr" className="text-xs font-black text-slate-900 dark:text-white block">
               UTR reference
             </label>
@@ -368,7 +419,7 @@ export function MerchantOrderDetail() {
               />
               <button
                 type="button"
-                disabled={!utrInput.trim() || utrMut.isPending}
+                disabled={!utrInput.trim() || utrMut.isPending || needsEvidence}
                 onClick={() => utrMut.mutate(utrInput.trim())}
                 className="px-4 py-2 rounded-xl bg-[#f7a83b] hover:bg-[#f59e26] disabled:opacity-40 text-slate-950 font-black text-xs shadow-md shadow-amber-400/20 active:scale-95 transition-all cursor-pointer shrink-0"
               >

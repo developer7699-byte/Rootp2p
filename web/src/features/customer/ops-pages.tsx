@@ -88,6 +88,7 @@ import {
   type GiftCardOrder,
 } from '@/features/store/store-adapter'
 import { fetchMyRecharges } from '@/features/recharge/recharge-adapter'
+import { fetchQrPayments } from '@/features/pay/pay-adapter'
 import { brandAsset } from '@/features/store/brand-assets'
 
 type Order = {
@@ -135,6 +136,17 @@ export function OrdersList() {
     queryFn: fetchMyRecharges,
     retry: false,
   })
+  // QR payments are an ordinary sell order underneath, so they would
+  // otherwise show up in this same P2P join. They get their own list
+  // (PRD §7.8 vocabulary rule) and must never appear here beside a trade —
+  // this is the one signal available to tell them apart, since the P2P read
+  // model deliberately omits anything QR-pay-specific.
+  const qrQuery = useQuery({
+    queryKey: ['pay', 'payments'],
+    queryFn: fetchQrPayments,
+    retry: false,
+  })
+  const qrPaymentIds = new Set((Array.isArray(qrQuery.data) ? qrQuery.data : []).map((p) => p.id))
   const catQuery = useQuery({
     queryKey: ['store', 'catalogue'],
     queryFn: fetchCatalogue,
@@ -149,7 +161,7 @@ export function OrdersList() {
   )
 
   const p2pOrders: UnifiedOrderItem[] = (Array.isArray(q.data) ? q.data : [])
-    .filter((d) => d.role === 'CUSTOMER')
+    .filter((d) => d.role === 'CUSTOMER' && !qrPaymentIds.has(d.orderId))
     .map((d) => {
       const ts = (d as { createdAt?: string }).createdAt ?? d.updatedAt
       return {
