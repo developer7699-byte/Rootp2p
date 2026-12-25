@@ -79,6 +79,15 @@ export type SpecialOffersTab = {
 /** Pinned first, ahead of every vendor heading. */
 const SPECIAL_TAB = 'Special for you'
 
+/**
+ * Below this the list is not given its own scrollbar.
+ *
+ * A box shorter than a couple of cards shows nothing useful and traps the
+ * flick that was meant to scroll the page; letting the page scroll is the
+ * better failure on a short screen.
+ */
+const MIN_LIST_HEIGHT = 260
+
 export function PlanBrowser({
   categories,
   selectedAmount,
@@ -161,6 +170,132 @@ export function PlanBrowser({
    * already in memory — this paginates rendering, not fetching, and costs the
    * vendor nothing.
    */
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const railRef = useRef<HTMLDivElement | null>(null)
+  const headerRef = useRef<HTMLDivElement | null>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+
+  const stickRef = useRef<HTMLDivElement | null>(null)
+  const paneRef = useRef<HTMLElement | null>(null)
+
+  /**
+   * The list scrolls inside itself — but only once the header is actually
+   * pinned to the top (round `plan-list-scroll-2026-12-25` Q1: "when the top
+   * header comes to very top then the list start scrolling if list is going
+   * outside viewport").
+   *
+   * **The two halves are separate on purpose.** `listMaxHeight` is how much
+   * room there would be; `stuck` is whether that bound should apply yet.
+   * Binding it unconditionally truncates the list while the header is still
+   * halfway down the page, which is the screen that looks broken: three
+   * plans and then the footer, with the rest unreachable.
+   *
+   * **Measured, not a `vh` guess.** The scrolling ancestor is the layout's
+   * own pane, not the viewport — inside the phone simulator those are
+   * wildly different heights, so a `70vh` box would overflow the frame.
+   *
+   * **Why this cannot oscillate.** Capping the list shortens the page, and a
+   * shorter page can clamp `scrollTop`, which would unstick the header and
+   * uncap the list again. It is safe here because the cap is applied exactly
+   * when the header reaches the top: at that moment `scrollTop` is roughly
+   * the content above this component, and the capped layout is still a full
+   * pane tall below it, so the clamp never fires.
+   */
+  const [listMaxHeight, setListMaxHeight] = useState<number | null>(null)
+  const [stuck, setStuck] = useState(false)
+
+  useEffect(() => {
+    const header = headerRef.current
+    const root = rootRef.current
+    if (!header || !root) return
+
+    let pane: HTMLElement | null = root.parentElement
+    while (pane) {
+      const overflowY = getComputedStyle(pane).overflowY
+      if (overflowY === 'auto' || overflowY === 'scroll') break
+      pane = pane.parentElement
+    }
+    if (!pane) return
+    paneRef.current = pane
+    const scrollPane = pane
+
+    if (typeof ResizeObserver === 'undefined') return
+    const measure = () => {
+      // A little breathing room so the last card is not flush with the edge.
+      const room = scrollPane.clientHeight - header.offsetHeight - 12
+      setListMaxHeight(room > MIN_LIST_HEIGHT ? room : null)
+    }
+    measure()
+
+    const observer = new ResizeObserver(measure)
+    observer.observe(scrollPane)
+    observer.observe(header)
+    return () => observer.disconnect()
+  }, [])
+
+  /**
+   * Is the header pinned?
+   *
+   * A zero-height marker sits immediately above it. While that marker is
+   * still on screen the header is travelling with the page; the moment it
+   * scrolls out, the header has reached the top and is stuck. Reading
+   * `getBoundingClientRect` on every scroll frame would answer the same
+   * question and cost a layout each time.
+   */
+  useEffect(() => {
+    const marker = stickRef.current
+    const pane = paneRef.current
+    if (!marker || typeof IntersectionObserver === 'undefined') return
+
+    const observer = new IntersectionObserver(
+      ([entry]) => setStuck(!entry.isIntersecting),
+      { root: pane, threshold: 0 },
+    )
+    observer.observe(marker)
+    return () => observer.disconnect()
+  }, [listMaxHeight])
+
+  /** The bound only binds once the header has arrived. */
+  const listBound = stuck ? listMaxHeight : null
+
+  /**
+   * Switching tabs puts the list back at its own top.
+   *
+   * Two things drag the page away otherwise. The browser scrolls a freshly
+   * focused button into view, and the scroll offset is kept across the
+   * switch — so leaving a long tab for a short one lands you past the end of
+   * the new list, looking at nothing. Scrolling back is the correction, and
+   * it has to happen after the click's focus scroll rather than before it.
+   */
+  function openTab(index: number, special: boolean) {
+    setTab(index)
+    setTabTouched(true)
+    setVisibleCount(5)
+
+    // The lookup is billed, so it happens on the first open and never on render.
+    if (special && specialOffers?.status === 'idle') specialOffers.onOpen()
+
+    requestAnimationFrame(() => {
+      // Guarded because jsdom has no layout and so no `scrollIntoView`; this
+      // is an affordance, and it must never be the reason a tab fails to
+      // change.
+      const bring = (el: Element | null | undefined, into: ScrollIntoViewOptions) => {
+        if (typeof el?.scrollIntoView === 'function') el.scrollIntoView(into)
+      }
+      // `inline` only for the rail: it scrolls sideways, and a vertical nudge
+      // here would fight the one below.
+      bring(railRef.current?.children[index], {
+        inline: 'nearest',
+        block: 'nearest',
+        behavior: 'smooth',
+      })
+      // While pinned the list owns the scrolling, so the top to return to is
+      // the list's own, not the page's.
+      if (listBound && listRef.current) listRef.current.scrollTop = 0
+      else bring(rootRef.current, { block: 'start', behavior: 'smooth' })
+    })
+  }
+
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     const node = sentinelRef.current
@@ -173,16 +308,19 @@ export function PlanBrowser({
           setVisibleCount((n) => n + 8)
         }
       },
-      { rootMargin: '600px 0px' },
+      // Once the list has its own scrollbar the page no longer moves with
+      // it, so the sentinel has to be watched against the list box itself.
+      // Before that it is the page that scrolls, and `root: null` is right.
+      { root: listBound ? listRef.current : null, rootMargin: '600px 0px' },
     )
     observer.observe(node)
     return () => observer.disconnect()
-  }, [hasMore, activeTab, query])
+  }, [hasMore, activeTab, query, listBound])
 
   if (tabs.length === 0) return null
 
   return (
-    <div className="space-y-3">
+    <div ref={rootRef} className="space-y-3">
       {/* Heading, search and tabs pin as one block.
  
           Three separate sticky elements would land on top of each other as
@@ -191,7 +329,10 @@ export function PlanBrowser({
           `overflow-y-auto` pane and the app header sits outside it, and the
           negative margins bleed the backdrop to the card's edges so plan
           cards cannot scroll visibly past either side. */}
+      {/* Zero height, zero layout: it exists only to be watched. */}
+      <div ref={stickRef} aria-hidden className="h-px -mb-px" />
       <div
+        ref={headerRef}
         className={cn(
           'sticky top-0 z-10 -mx-3.5 min-[380px]:-mx-4 px-3.5 min-[380px]:px-4 pt-2 pb-0',
           'bg-white dark:bg-[#0B0F1A] space-y-2.5',
@@ -247,8 +388,11 @@ export function PlanBrowser({
           searching, which looks across all of them. */}
       {!searching && (
         <div
+          ref={railRef}
           role="tablist"
-          className="flex items-stretch gap-4 overflow-x-auto border-b border-slate-200 dark:border-[#24324D] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          // `scroll-px-4` keeps a scrolled-to tab off the hard edge, where a
+          // focus ring would otherwise be clipped into a half-rectangle.
+          className="flex items-stretch gap-4 overflow-x-auto scroll-px-4 border-b border-slate-200 dark:border-[#24324D] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {tabs.map((t, i) => {
             const active = i === activeTab
@@ -259,16 +403,7 @@ export function PlanBrowser({
                 role="tab"
                 type="button"
                 aria-selected={active}
-                onClick={() => {
-                  setTab(i)
-                  setTabTouched(true)
-                  setVisibleCount(5)
-                  // The lookup is billed, so it happens on the first open and
-                  // never on render.
-                  if (special && specialOffers?.status === 'idle') {
-                    specialOffers.onOpen()
-                  }
-                }}
+                onClick={() => openTab(i, special)}
                 className={cn(
                   'relative shrink-0 whitespace-nowrap pb-2 pt-1 text-[13px] font-bold transition-colors cursor-pointer rounded-md',
                   'focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60',
@@ -335,7 +470,26 @@ export function PlanBrowser({
           </p>
         ) : null
       ) : (
-        <div className="space-y-2">
+        <div
+          ref={listRef}
+          className={cn(
+            'space-y-2',
+            // Scroll chaining is deliberately left on. Round
+            // `plan-list-scroll-2026-12-25` Q1: "when it reached end then
+            // scroll to top we come to top then again we can scroll the
+            // header down" — the way back out of this box is to scroll it to
+            // its own top and keep going, which hands the scroll to the page
+            // and brings the header down with it.
+            //
+            // `overscroll-contain` would block precisely that. It refuses to
+            // chain for *any* gesture that starts inside the box, not just
+            // the one flick that ran past the end, so the header could only
+            // be recovered by catching the thin strip beside the cards. The
+            // scrollbar itself only exists while pinned.
+            listBound && 'overflow-y-auto pr-0.5',
+          )}
+          style={listBound ? { maxHeight: `${listBound}px` } : undefined}
+        >
           {shown.map((row) => (
             <PlanCard
               key={`${row.rupees}-${row.plan.validity ?? ''}-${row.plan.description ?? ''}`}

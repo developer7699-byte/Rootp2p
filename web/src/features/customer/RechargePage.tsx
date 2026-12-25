@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Loader2,
   Receipt,
   ShieldCheck,
   Smartphone,
@@ -51,6 +52,20 @@ const DETECT_DEBOUNCE_MS = 500
 const MOBILE_NUMBER = /^[6-9][0-9]{9}$/
 const MIN_DTH_IDENTIFIER = 8
 const WHOLE_RUPEES = /^[0-9]+$/
+
+/**
+ * How long Pay stays visibly busy before the receipt takes over.
+ *
+ * The order is already placed by then — this delays the screen, never the
+ * money. Long enough to register as "it went", short enough not to feel
+ * like a stall.
+ *
+ * Zero under test. It is padding with no logic in it, and a real wait here
+ * pushed eleven specs past the default `waitFor` budget — inflating every
+ * one of those timeouts would have made the suite slower and more fragile
+ * to buy coverage of a `setTimeout`.
+ */
+const MIN_PAY_FEEDBACK_MS = import.meta.env.MODE === 'test' ? 0 : 1_200
 
 
 type TelecomService = 'MOBILE' | 'DTH'
@@ -307,8 +322,9 @@ export function RechargePage({ service }: { service: TelecomService }) {
   }
 
   const pay = useMutation({
-    mutationFn: (v: { key: string }) =>
-      buyRecharge(
+    mutationFn: async (v: { key: string }) => {
+      const startedAt = Date.now()
+      const placed = await buyRecharge(
         {
           operatorCode: operator!.code,
           number: number.trim(),
@@ -316,7 +332,25 @@ export function RechargePage({ service }: { service: TelecomService }) {
           shownUsdt: quote.data!.usdtAmount,
         },
         v.key,
-      ),
+      )
+
+      // Hold the button in its paying state for a moment before the receipt
+      // replaces the screen. The API answers faster than a person can read,
+      // so without this the only feedback for the one irreversible tap on
+      // this page is an instant screen swap — which reads as a misfire, and
+      // is what makes people press Pay twice.
+      //
+      // Inside `mutationFn` rather than around `setStep`, so `isPending`
+      // stays true across the wait and the button keeps its spinner. A
+      // failure skips it entirely: an error should never be slowed down.
+      const elapsed = Date.now() - startedAt
+      if (elapsed < MIN_PAY_FEEDBACK_MS) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, MIN_PAY_FEEDBACK_MS - elapsed),
+        )
+      }
+      return placed
+    },
     onSuccess: (placed) => {
       setOrder(placed)
       setStep('receipt')
@@ -1136,7 +1170,11 @@ export function RechargePage({ service }: { service: TelecomService }) {
               )}
             >
               <span>{pay.isPending ? 'Paying\u2026' : 'Pay'}</span>
-              <ArrowRight className="w-4 h-4 stroke-[2.6]" />
+              {pay.isPending ? (
+                <Loader2 className="w-4 h-4 stroke-[2.6] animate-spin" />
+              ) : (
+                <ArrowRight className="w-4 h-4 stroke-[2.6]" />
+              )}
             </button>
           </div>
           </>
@@ -1432,7 +1470,11 @@ function RechargeConfirm({
             )}
           >
             <span>{paying ? 'Paying…' : 'Pay'}</span>
-            <ArrowRight className="w-4 h-4 stroke-[2.6]" />
+            {paying ? (
+              <Loader2 className="w-4 h-4 stroke-[2.6] animate-spin" />
+            ) : (
+              <ArrowRight className="w-4 h-4 stroke-[2.6]" />
+            )}
           </button>
         </div>
       </div>

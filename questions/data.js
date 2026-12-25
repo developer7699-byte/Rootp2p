@@ -4550,3 +4550,108 @@ answer('a1plan-full-surface-2026-12-25', {
   Q4: [0, 'also include plan api as well. https://a1planapi.com/planapi/dthPlanFetch?username=demo&pwd=demo&operatorcode=ATV'],
   Q5: [0, 'hit any apis from A1 plan nonoe stops you'],
 });
+
+round({
+  id: 'plan-list-scroll-2026-12-25',
+  title: 'How the plan list should scroll',
+  settled: true,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'Should the plan list get its own scrollbar back, or keep scrolling with the page?',
+      ctx: `Your screenshot shows the header stopped at the top with the list running under it, which is what the sticky header does today, so I want to be sure which part is wrong before I touch it. Two rounds ago the list had its own inner scroll — a fixed 26rem box with its own scrollbar — and you asked me to remove it, saying the plan list should not scroll but the screen should, and that once the tab header reached the top the plans should scroll. I built that as a sticky header: the whole page scrolls, the header stops when it reaches the top, and the plans keep going underneath it. Now you have said the upper tab should stop and the list should start scrolling, and that I already did that and then removed it. The thing I did and removed is the inner scrollbar. So either the sticky header is not actually holding on your screen and this is a bug I should chase, or it is holding and you want the inner scroll box back on top of it.`,
+      o: [
+        'It is working — the header holds and the page scrolls. Nothing to change',
+        'Put the inner scroll box back: the list gets its own scrollbar in a fixed-height area, and the page behind it stops moving',
+        'The header is NOT holding on my screen — it scrolls away. Treat it as a bug',
+      ],
+      r: 0,
+      why: `I would leave it as it is, and the screenshot is my reason: the header is parked at the top of the card and the list has scrolled to 185 underneath it, which is the behaviour you asked for. An inner scroll box costs something real — it puts a second scrollbar inside a page that already scrolls, so a flick near the plans moves one thing and a flick near the edge moves another, and on a phone that is the kind of difference people feel as the screen being stuck. It also caps the plan area at a fixed height, which wastes space on a tall screen and crowds it on a short one, and it is what the infinite scroll would then have to watch instead of the page. If the header is genuinely scrolling away on your screen, pick the third option rather than the second — that is a bug with a cause worth finding, not something to paper over with a scroll box.`,
+    },
+  ],
+});
+
+answer('plan-list-scroll-2026-12-25', {
+  Q1: [
+    1,
+    'When the top header comes to the very top it stays fixed there, and if the plan list is bigger than the screen the list starts scrolling inside itself. When it reaches the end and we scroll back to the top of the list, we carry on and the header comes down again.',
+  ],
+});
+
+round({
+  id: 'upi-scan-and-pay-2026-12-25',
+  title: 'UPI scan and pay — which rail actually pays the shop',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'Four of the five pieces are reachable today. Which rail pushes the rupees to the payee?',
+      ctx: `I audited what this feature actually needs against what exists. VPA verify is already built and live: POST /api/v1/wallet/payment-methods/validate-upi calls a real lookup, returns the payee's account name, and fails soft to "unavailable" on a timeout — payment-method.service.ts, with its own spec. QR parse needs no backend and no vendor at all; a UPI QR is a upi://pay?pa=&pn=&am= URI and parsing it is local string work. The quote is the rate engine you already have, the same one /v1/recharge/quote uses. So the only piece with nothing behind it is the payment itself, and it is the whole feature: somebody has to put rupees into a stranger's bank account. Three ways in. First, a payout vendor: A1Topup already debits your wallet to pay 71 electricity boards and 15 FASTag issuers, and if they also sell DMT or UPI payout then scan-and-pay is a second adapter behind the port the bill flow already uses — I would ask them the same way I asked about the bill endpoints. Second, the merchant rail, which is what PRD section 18 names as this feature's re-entry path: "sell-side with a third-party payee, INR denomination already exists". The customer sells USDT, the escrow and the matching engine run exactly as they do today, and the only change is that the merchant pays the shop's VPA instead of the customer's own account. Third, a licensed PSP of your own, which is the RBI payment-aggregator conversation the whole no-INR-custody design was built to avoid.`,
+      o: [
+        'The merchant rail — sell-side with a third-party payee, reusing the escrow and matching engine',
+        'Ask A1Topup for DMT / UPI payout first, and build it as a second adapter behind the recharge port if they sell it',
+        'A licensed PSP of our own',
+        'Shelve the feature and keep the screens on mock',
+      ],
+      r: 1,
+      why: `Option 1 costs one email and could collapse the whole feature into work you have already done twice. The bill flow is the proof: locking USDT, settling, refunding a denial and reconciling against a third-party INR fulfiller is machinery that exists and has been debugged. If they sell a payout endpoint, scan-and-pay is a biller code with a VPA in it. Ask before designing anything. Option 0 is where I would go if they do not, and it is the PRD's own stated path, but it has one hard problem I want you to see before choosing it: settlement proof. Today the INR recipient confirms, because the recipient is a platform user who can see their own bank. A shop is not a user and will never confirm anything, so the only evidence is the merchant's word plus a UTR — which is exactly the dispute shape section 6 was designed to avoid. It is solvable, but it is a real design round, not a slice. Option 2 changes what kind of company this is. Option 3 is honest and is what the PRD says today, and I would rather you reject it deliberately than drift past it.`,
+    },
+    {
+      id: 'Q2',
+      t: 'If it goes on the merchant rail: who confirms the shop was actually paid?',
+      ctx: `Only relevant if Q1 is option 0. Every settlement in the engine today ends with the INR recipient pressing confirm, and the UTR is evidence rather than proof. Section 16 records why: with no PSP there is no callback, and the recipient is the only party who can see their own bank. A shop breaks that. It is not a user, it has no screen, and the customer standing at the counter can see the shop's own confirmation — the beep, the printed slip — but the platform cannot.`,
+      o: [
+        'The customer confirms: they are standing there and can see the shop was paid',
+        'The merchant submits the UTR and the customer confirms against it, same two-sided shape as today',
+        'Auto-release on a timer once the merchant submits a UTR, with disputes as the only brake',
+      ],
+      r: 0,
+      why: `Option 0 keeps the invariant that the party who can see the money confirms it, which is the one rule that has kept the dispute surface small. The customer at the counter genuinely can see it, so nothing is being assumed. Option 1 adds a UTR step that proves less than it looks: a UTR shows a transfer happened, not that it reached this shop for this order, and collecting it invites the merchant to treat submission as release. Option 2 is the one I would argue hardest against — a timer that releases escrow without anyone seeing the money is how a merchant who did not pay gets paid, and the customer discovers it after the fact.`,
+    },
+    {
+      id: 'Q3',
+      t: 'Scope: an arbitrary shop QR, or only payees you can verify?',
+      ctx: `A UPI QR can carry a VPA, an amount, a merchant code and a signature. Static shop QRs usually carry only the VPA, so the customer types the amount. The verify lookup already returns the payee's registered account name, which is the one check available before money moves, and it is advisory — it tells you the VPA resolves to someone, not that they are the shop whose counter you are at.`,
+      o: [
+        'Any VPA the lookup resolves, showing the resolved name prominently before confirm',
+        'Only signed merchant QRs, refusing static personal VPAs',
+        'Any VPA, with no name check',
+      ],
+      r: 0,
+      why: `The resolved name is the only fraud control available at the point of payment and it is a good one — a QR sticker swapped on a shop counter shows a stranger's name, and a customer who is told "paying to RAJESH K" before confirming will catch what no backend check can. Option 1 sounds safer and mostly means the feature does not work: most small shops use static personal or basic merchant VPAs. Option 2 throws away a check you already paid to build.`,
+    },
+  ],
+});
+
+round({
+  id: 'merchant-tier-commission-2026-12-25',
+  title: 'Merchant tiers and commission — is there a flow here at all?',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'The desk screen advertised "Gold 1.50%". Who pays that, and out of what?',
+      ctx: `I built every other item on the merchant list and stopped at this one, because it is not an undecided number — it describes a direction of money the design says does not happen. PRD section 16 records it plainly: on a sell the merchant's margin is their own spread, realised in rupees bank-to-bank outside the system, and the platform never sees those rupees so it cannot pay a cut of them. On a buy the flow runs the other way: the merchant pays the platform a USDT fee, which is already in the settlement journal and already reported as platformFeesPaidUsdt on the earnings screen. So a 1.50% commission credited to a desk has no payer, no account and no posting rule, and the ledger has no revenue account it could come from. I have replaced the badge with the desk's settled volume, which is true and which the engine already computes. What I cannot invent is whether you want the thing the badge implied.`,
+      o: [
+        'Nothing to build — the merchant already earns their spread, and the row showing settled volume is the honest version',
+        'A real tier system: the platform pays desks a rebate out of its own fee revenue, rates by tier, posted to the ledger',
+        'Tiers that change the fee a desk pays rather than paying anything out — a better desk pays less on buys',
+        'Keep the idea but park it; revisit after mainnet',
+      ],
+      r: 2,
+      why: `Option 2 is the one that fits the money model without inventing a flow. The platform already collects a USDT fee from merchants on buys, so discounting that fee for a desk that settles more is a lever you genuinely hold: it needs one rate table and a change at the one place the fee is computed, no new revenue account, and nothing to fund. It also rewards the behaviour you actually want, which is volume and reliability. Option 1 is the version most people mean by "commission", and it is a real business decision rather than an engineering one: paying a rebate out of fee revenue means deciding what fraction of your own income you give back, and I would want that number from you rather than a default. Option 0 is honest and is what is deployed right now, and if tiers are a growth idea rather than a commitment I would rather ship nothing than ship a badge. Option 3 is the same as option 0 with a promise attached, and promises in a UI are what produced "Gold 1.50%" in the first place.`,
+    },
+    {
+      id: 'Q2',
+      t: 'If there are tiers, what decides which one a desk is in?',
+      ctx: `Only relevant if Q1 is option 1 or 2. The engine already computes, per desk and without any new tables: completed trades, settled USDT, settled INR, and platform fees paid. What it does not compute is anything about reliability — disputes resolved against a desk are counted by the dispute tracker for the auto-pause, but that count is not exposed as a desk statistic.`,
+      o: [
+        'Settled volume over a rolling window — the number you already have',
+        'Volume plus a clean-dispute requirement, so a high-volume desk that defaults does not keep its tier',
+        'Manual: an admin sets a desk tier, no formula',
+      ],
+      r: 1,
+      why: `Volume alone rewards the wrong desk eventually. A desk can run high volume and still be the one your support team spends its week on, and a tier is a public signal as much as a discount — giving your best rate to a desk with defaults against it is a message to the other desks about what you reward. The dispute tracker already counts defaults for the auto-pause, so the input exists; it needs exposing, not building. Option 0 is simpler and I would accept it as a first version if you want tiers shipped quickly. Option 2 does not scale past the first dozen desks and turns a rate into a negotiation, which is exactly what a published tier table exists to prevent.`,
+    },
+  ],
+});
