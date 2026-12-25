@@ -50,6 +50,7 @@ import { cn } from '@/lib/utils'
 import { BackButton } from '@/components/ui/BackButton'
 import { useNotifications } from '@/lib/notifications'
 import { newIdempotencyKey } from '@/lib/idempotency'
+import { fetchReferrals } from './referral-adapter'
 import {
   TICKET_CATEGORIES,
   TICKET_STATUS_LABEL,
@@ -2492,6 +2493,154 @@ function SessionsSection() {
   )
 }
 
+/**
+ * Refer and earn (`GET /v1/referrals`).
+ *
+ * The screen this replaces showed a "$342.50 USDT" balance under a
+ * "VIP Tier 2 • 30% Commission" badge, a code of `ROOTP2P-VIP-99`, and three
+ * invented traders with rupee earnings beside them. None of it existed: no
+ * commission rate has been agreed, no revenue account holds one, and no
+ * journal posts one.
+ *
+ * So there is no earnings figure here, and there must not be one until a
+ * commission is a posting rule — at which point it is a ledger balance like
+ * any other. What the engine does know is shown instead: the code, who used
+ * it, and what they have settled.
+ */
+function ReferralsSection() {
+  const [copied, setCopied] = useState(false)
+
+  const q = useQuery({
+    queryKey: ['referrals'],
+    queryFn: fetchReferrals,
+    retry: false,
+  })
+
+  const copyLink = () => {
+    if (!q.data) return
+    navigator.clipboard?.writeText(q.data.shareUrl)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
+
+  return (
+    <div className="space-y-4 max-w-lg mx-auto w-full pb-4">
+      <div className="flex items-center gap-2.5 pb-2 border-b border-slate-100 dark:border-slate-800">
+        <BackButton fallback="/customer/dashboard" />
+        <div>
+          <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+            Refer &amp; Earn
+          </h1>
+          <p className="text-[11px] text-slate-500">
+            Invite traders and watch what they settle
+          </p>
+        </div>
+      </div>
+
+      {q.isLoading ? (
+        <p className="p-8 text-center text-xs text-slate-400">Loading…</p>
+      ) : q.isError || !q.data ? (
+        <p className="p-4 rounded-2xl bg-rose-500/5 border border-rose-500/20 text-xs font-bold text-rose-600 dark:text-rose-400">
+          Could not load your referrals.
+        </p>
+      ) : (
+        <>
+          {/* Hero: the two figures the engine actually holds. */}
+          <div className="rounded-[28px] bg-gradient-to-tr from-emerald-600 via-teal-600 to-blue-600 p-5 text-white shadow-xl space-y-3">
+            <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full inline-block">
+              Your invites
+            </span>
+            <div>
+              <div className="text-3xl font-black font-mono tracking-tight">
+                {q.data.totalReferrals}
+              </div>
+              <span className="text-xs text-emerald-100">
+                {q.data.totalReferrals === 1 ? 'trader joined' : 'traders joined'}
+              </span>
+            </div>
+
+            <div className="pt-2 border-t border-white/20 text-xs">
+              <span className="text-[10px] text-emerald-100 block">
+                Settled by the people you invited
+              </span>
+              <span className="font-bold font-mono text-white">
+                {dp2(q.data.totalSettledUsdt)} USDT
+              </span>
+            </div>
+          </div>
+
+          {/* Referral code */}
+          <div className="p-4 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 space-y-2.5 shadow-2xs">
+            <span className="text-xs font-black text-slate-900 dark:text-white block">
+              Your Referral Code
+            </span>
+            <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+              <span className="text-sm font-black font-mono text-emerald-600 dark:text-emerald-400 tracking-wider break-all">
+                {q.data.code}
+              </span>
+              <button
+                type="button"
+                onClick={copyLink}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#0a2316] text-white hover:bg-emerald-950 transition-colors cursor-pointer shrink-0"
+              >
+                {copied ? 'Copied Link' : 'Copy Link'}
+              </button>
+            </div>
+            <p className="text-[10px] text-slate-400 break-all font-mono">
+              {q.data.shareUrl}
+            </p>
+          </div>
+
+          {/* Who joined */}
+          <div className="space-y-2">
+            <h3 className="text-xs font-black uppercase tracking-wider text-slate-400">
+              Traders You Invited
+            </h3>
+
+            {q.data.referrals.length === 0 ? (
+              <p className="p-6 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-900/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
+                Nobody has signed up with your code yet.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {q.data.referrals.map((r, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-xs shadow-2xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-bold text-slate-900 dark:text-white block truncate">
+                        {r.name}
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-mono">
+                        Joined{' '}
+                        {new Date(r.joinedAt).toLocaleDateString([], {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </span>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="font-black text-slate-900 dark:text-white font-mono block">
+                        {dp2(r.settledUsdt)} USDT
+                      </span>
+                      <span className="text-[9px] text-slate-400">
+                        {r.completedTrades}{' '}
+                        {r.completedTrades === 1 ? 'trade' : 'trades'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 export function AccountLive({
   title,
   section,
@@ -2518,102 +2667,45 @@ export function AccountLive({
               ? 'verification'
               : 'settings')
 
-  const isReferralOrRewards = resolvedSection === 'referrals' || resolvedSection === 'rewards'
   const hasMfa = !!user?.mfaEnrolledAt
   const hasVerifiedEmail = !!user?.emailVerifiedAt
 
-  if (isReferralOrRewards) {
+  if (resolvedSection === 'rewards') {
     return (
       <div className="space-y-4 max-w-lg mx-auto w-full pb-4">
         <div className="flex items-center gap-2.5 pb-2 border-b border-slate-100 dark:border-slate-800">
           <BackButton fallback="/customer/dashboard" />
           <div>
-            <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-1.5">
-              <span>{resolvedSection === 'rewards' ? 'Rewards & Cashback' : 'Refer & Earn'}</span>
-              <DemoBadge />
+            <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+              Rewards &amp; Cashback
             </h1>
-            <p className="text-[11px] text-slate-500">
-              {resolvedSection === 'rewards'
-                ? 'Simulated partner rebates & promotional tier preview'
-                : 'Up to 40% Lifetime Trading Rebate (Demo Preview)'}
-            </p>
+            <p className="text-[11px] text-slate-500">Not live yet</p>
           </div>
         </div>
 
-        {/* Hero Card */}
-        <div className="rounded-[28px] bg-gradient-to-tr from-emerald-600 via-teal-600 to-blue-600 p-5 text-white shadow-xl space-y-3">
-          <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full inline-block">
-            {resolvedSection === 'rewards' ? 'Rewards Vault Preview' : 'VIP Tier 2 • 30% Commission'}
-          </span>
-          <div>
-            <div className="text-3xl font-black font-mono tracking-tight">$342.50 USDT</div>
-            <span className="text-xs text-emerald-100 font-mono">Sample preview balance (not ledger-backed)</span>
-          </div>
-
-          <div className="pt-2 border-t border-white/20 grid grid-cols-2 gap-2 text-xs">
-            <div>
-              <span className="text-[10px] text-emerald-100 block">Total Referrals</span>
-              <span className="font-bold text-white">18 Traders</span>
-            </div>
-            <div>
-              <span className="text-[10px] text-emerald-100 block">Total Team Vol</span>
-              <span className="font-bold font-mono text-white">$45,200</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Referral Code Box */}
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 space-y-2.5 shadow-2xs">
-          <span className="text-xs font-black text-slate-900 dark:text-white block">
-            Your Exclusive Referral Code
-          </span>
-          <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-            <span className="text-sm font-black font-mono text-emerald-600 dark:text-emerald-400 tracking-wider">
-              ROOTP2P-VIP-99
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText('https://rootp2p.io/register?ref=ROOTP2P-VIP-99')
-                setCopiedRef(true)
-                setTimeout(() => setCopiedRef(false), 2000)
-              }}
-              className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#0a2316] text-white hover:bg-emerald-950 transition-colors cursor-pointer"
-            >
-              {copiedRef ? 'Copied Link' : 'Copy Link'}
-            </button>
-          </div>
-        </div>
-
-        {/* Invited Traders List */}
-        <div className="space-y-2">
-          <h3 className="text-xs font-black uppercase tracking-wider text-slate-400">
-            Recent Referrals
-          </h3>
-          <div className="space-y-2">
-            {[
-              { name: 'Aarav_99', vol: '$1,200 USDT', earned: '+₹1,098', date: '2 days ago' },
-              { name: 'RohanCrypto', vol: '$4,500 USDT', earned: '+₹4,117', date: '5 days ago' },
-              { name: 'Sneha_Trader', vol: '$850 USDT', earned: '+₹777', date: 'Oct 28' },
-            ].map((r, idx) => (
-              <div
-                key={idx}
-                className="p-3 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs shadow-2xs"
-              >
-                <div>
-                  <span className="font-bold text-slate-900 dark:text-white block">{r.name}</span>
-                  <span className="text-[10px] text-slate-400 font-mono">Vol: {r.vol} • {r.date}</span>
-                </div>
-                <div className="text-right">
-                  <span className="font-black text-emerald-600 font-mono block">{r.earned}</span>
-                  <span className="text-[9px] text-slate-400">Demo</span>
-                </div>
-              </div>
-            ))}
-          </div>
+        {/* The sample balance and tier badge that used to sit here were not
+            ledger-backed. PRD §5 rule 1: a balance comes from the ledger or
+            it is not shown. Referrals are real and live, so this points at
+            them rather than inventing a second currency. */}
+        <div className="p-5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 text-center space-y-3 shadow-2xs">
+          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+            There is no rewards balance yet. When cashback exists it will be
+            real USDT in your wallet, posted to the ledger like every other
+            movement — not a separate figure on this screen.
+          </p>
+          <Link
+            to="/customer/referrals"
+            className="inline-block px-4 py-2 rounded-xl bg-[#0a2316] text-white font-bold text-xs"
+          >
+            See Refer &amp; Earn
+          </Link>
         </div>
       </div>
     )
+  }
+
+  if (resolvedSection === 'referrals') {
+    return <ReferralsSection />
   }
 
   if (resolvedSection === 'settings') {
