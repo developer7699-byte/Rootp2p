@@ -16,6 +16,8 @@ import { PaymentInstructionService } from '../payment/payment-instruction.servic
 import { AbandonmentService } from './abandonment.service';
 import { AssignmentService } from './assignment.service';
 import { EligibilityService } from './eligibility.service';
+import { AuditModule } from '../audit/audit.module';
+import { AuditService } from '../audit/audit.service';
 import { MerchantService } from './merchant.service';
 import { MerchantStatsService } from './merchant-stats.service';
 import { OrderFeedService } from './order-feed.service';
@@ -34,6 +36,7 @@ import { DisplayIdModule } from '../common/display-id.module';
  */
 @Module({
   imports: [DisplayIdModule, 
+    AuditModule,
     RateModule,
     LedgerModule,
     CapabilityModule,
@@ -122,9 +125,12 @@ import { DisplayIdModule } from '../common/display-id.module';
     },
     {
       provide: MerchantService,
-      useFactory: (db: DbService, capabilities: CapabilityService) =>
-        new MerchantService(db.db, capabilities),
-      inject: [DbService, CapabilityService],
+      useFactory: (
+        db: DbService,
+        capabilities: CapabilityService,
+        audit: AuditService,
+      ) => new MerchantService(db.db, capabilities, audit),
+      inject: [DbService, CapabilityService, AuditService],
     },
     {
       provide: MerchantStatsService,

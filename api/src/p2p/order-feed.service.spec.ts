@@ -352,3 +352,65 @@ describe('the payee instruction on an order (PRD §6.3/§6.4)', () => {
     expect(detail.payeeInstruction?.payeeUserId).toBe(customerId);
   });
 });
+
+/**
+ * The merchant's own pause switch, enforced.
+ *
+ * `buy_enabled` and `sell_enabled` were set when a desk opened and read back
+ * for display, and nothing in the engine consulted them: a desk flagged
+ * closed was still offered orders and could still win them. The check lives
+ * in `EligibilityService`, which is why one addition covers both the feed
+ * and the accept — the feed treats a throw from there as "do not offer".
+ */
+describe('a desk that has paused itself', () => {
+  it('is offered no orders on the side it closed', async () => {
+    await sellOrder();
+    expect(await feed.availableFor(merchantId)).toHaveLength(1);
+
+    await t.pool.query(
+      `UPDATE merchant_profile SET sell_enabled = false WHERE user_id = $1`,
+      [merchantId],
+    );
+
+    expect(await feed.availableFor(merchantId)).toEqual([]);
+  });
+
+  /** Closing one side must not close the other. */
+  it('still sees the side it left open', async () => {
+    await sellOrder();
+    await t.pool.query(
+      `UPDATE merchant_profile SET buy_enabled = false WHERE user_id = $1`,
+      [merchantId],
+    );
+
+    expect(await feed.availableFor(merchantId)).toHaveLength(1);
+  });
+
+  it('cannot accept an order on a side it closed', async () => {
+    const order = await sellOrder();
+    await t.pool.query(
+      `UPDATE merchant_profile SET sell_enabled = false WHERE user_id = $1`,
+      [merchantId],
+    );
+
+    await expect(eligibility.check(merchantId, order)).rejects.toThrow(
+      /not accepting sell orders/i,
+    );
+  });
+
+  it('is offered orders again once it resumes', async () => {
+    await sellOrder();
+    await t.pool.query(
+      `UPDATE merchant_profile SET sell_enabled = false WHERE user_id = $1`,
+      [merchantId],
+    );
+    expect(await feed.availableFor(merchantId)).toEqual([]);
+
+    await t.pool.query(
+      `UPDATE merchant_profile SET sell_enabled = true WHERE user_id = $1`,
+      [merchantId],
+    );
+
+    expect(await feed.availableFor(merchantId)).toHaveLength(1);
+  });
+});

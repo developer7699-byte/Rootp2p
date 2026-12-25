@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { CurrentUser, type AuthUser } from '../auth/current-user';
 import { MoneyGateGuard, RequiresMoneyGate } from '../auth/v1/money-gate.guard';
@@ -15,6 +23,7 @@ import {
   ConfirmOrderDto,
   CreateQuoteDto,
   OpenDeskDto,
+  SetDeskAvailabilityDto,
   SubmitUtrDto,
 } from './p2p.dto';
 import { QuoteService } from './quote.service';
@@ -58,6 +67,24 @@ export class P2pController {
   @Get('merchant/desk')
   async desk(@CurrentUser() user: AuthUser) {
     return ok(await this.merchants.profile(user.sub));
+  }
+
+  /**
+   * Pause or resume the desk, per side. The merchant's own switch — the
+   * platform's is `status`, and a desk it stopped is refused here rather
+   * than silently left closed.
+   */
+  @Patch('merchant/desk/availability')
+  async setDeskAvailability(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: SetDeskAvailabilityDto,
+  ) {
+    return ok(
+      await this.merchants.setAvailability(user.sub, {
+        buyEnabled: dto.buyEnabled,
+        sellEnabled: dto.sellEnabled,
+      }),
+    );
   }
 
   /**

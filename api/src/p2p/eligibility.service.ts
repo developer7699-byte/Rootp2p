@@ -95,6 +95,24 @@ export class EligibilityService {
     }
 
     const quote = await this.quotes.get(order.quoteId, tx);
+
+    // The merchant's own switch, as distinct from `status`, which is the
+    // platform's. A desk pauses itself here; the platform pauses it there,
+    // and a merchant cannot resume a desk the platform stopped.
+    //
+    // Enforced in this method on purpose: `OrderFeedService` treats a throw
+    // from here as "do not offer it", so one check covers both the feed and
+    // the accept. Until it existed these two columns were written at desk
+    // open, read back for display, and honoured nowhere — a desk flagged
+    // closed was still offered orders and could still win them.
+    const sideEnabled =
+      quote.side === 'SELL' ? profile.sellEnabled : profile.buyEnabled;
+    if (!sideEnabled) {
+      throw new ForbiddenException(
+        `This desk is not accepting ${quote.side === 'SELL' ? 'sell' : 'buy'} orders right now.`,
+      );
+    }
+
     const capability = quote.side === 'SELL' ? 'P2P_SELL' : 'P2P_BUY';
     if (!(await this.capabilities.can(merchantUserId, capability, tx))) {
       throw new ForbiddenException(

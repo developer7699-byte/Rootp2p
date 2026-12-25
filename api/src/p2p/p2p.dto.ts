@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsIn,
   IsNumberString,
   IsOptional,
@@ -66,4 +67,21 @@ export class OpenDeskDto {
   @IsString()
   @MaxLength(80)
   deskName!: string;
+}
+
+/**
+ * Which sides the desk is taking. Both optional, so a merchant can pause one
+ * side without restating the other — an omitted field keeps what is stored
+ * rather than defaulting to closed.
+ */
+export class SetDeskAvailabilityDto {
+  @ApiProperty({ required: false, example: false })
+  @IsOptional()
+  @IsBoolean()
+  buyEnabled?: boolean;
+
+  @ApiProperty({ required: false, example: true })
+  @IsOptional()
+  @IsBoolean()
+  sellEnabled?: boolean;
 }

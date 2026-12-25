@@ -1,6 +1,13 @@
-import { ConflictException, Inject, Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { AuditService } from '../audit/audit.service';
 import { CapabilityService } from '../capability/capability.service';
 import * as schema from '../db/schema';
 import { DRIZZLE } from '../ledger/account.service';
@@ -30,6 +37,7 @@ export class MerchantService {
   constructor(
     @Inject(DRIZZLE) private readonly db: Db,
     private readonly capabilities: CapabilityService,
+    private readonly audit: AuditService,
   ) {}
 
   async open(userId: string, deskName: string): Promise<MerchantDesk> {
@@ -71,6 +79,70 @@ export class MerchantService {
     }
 
     return desk(row);
+  }
+
+  /**
+   * The merchant's own open/closed switch, per side.
+   *
+   * Two separate levers, deliberately. `status` is the platform's: the
+   * dispute tracker sets it to INACTIVE after enough defaults, and an admin
+   * can too. `buyEnabled` and `sellEnabled` are the merchant's own — going
+   * to lunch, running low on rupees, done for the day.
+   *
+   * A desk the platform stopped cannot resume itself, which is why this
+   * refuses on a non-ACTIVE status rather than quietly flipping a flag that
+   * `EligibilityService` would then override anyway. The merchant gets told
+   * which lever is holding them, because "my desk is idle and I cannot see
+   * why" is the complaint the whole eligibility surface is written against.
+   */
+  async setAvailability(
+    userId: string,
+    sides: { buyEnabled?: boolean; sellEnabled?: boolean },
+  ): Promise<MerchantDesk> {
+    const [row] = await this.db
+      .select()
+      .from(schema.merchantProfile)
+      .where(eq(schema.merchantProfile.userId, userId))
+      .limit(1);
+
+    if (!row) {
+      throw new NotFoundException('This account has no merchant desk.');
+    }
+    if (row.status !== 'ACTIVE') {
+      throw new ForbiddenException(
+        `This desk is ${row.status.toLowerCase()} and cannot be reopened from here. Contact support.`,
+      );
+    }
+
+    const next = {
+      buyEnabled: sides.buyEnabled ?? row.buyEnabled,
+      sellEnabled: sides.sellEnabled ?? row.sellEnabled,
+    };
+
+    if (
+      next.buyEnabled === row.buyEnabled &&
+      next.sellEnabled === row.sellEnabled
+    ) {
+      return desk(row);
+    }
+
+    const [updated] = await this.db
+      .update(schema.merchantProfile)
+      .set({ ...next, updatedAt: new Date() })
+      .where(eq(schema.merchantProfile.id, row.id))
+      .returning();
+
+    await this.audit.record({
+      actorId: userId,
+      action: 'MERCHANT_AVAILABILITY_SET',
+      entity: 'merchant_profile',
+      entityId: row.id,
+      reason: 'merchant changed which sides their desk accepts',
+      oldValue: { buyEnabled: row.buyEnabled, sellEnabled: row.sellEnabled },
+      newValue: next,
+    });
+
+    return desk(updated);
   }
 
   async profile(userId: string): Promise<MerchantDesk | null> {
