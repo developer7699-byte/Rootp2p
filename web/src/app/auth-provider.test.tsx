@@ -210,3 +210,45 @@ it('lets a SUPER_ADMIN through every surface, but SUPPORT only the staff one', a
   expect(admits({ roles: ['SUPPORT'] } as never, ['MERCHANT'])).toBe(false)
   expect(admits({ roles: ['CUSTOMER'] } as never, ['CUSTOMER'])).toBe(true)
 })
+
+/**
+ * The end of the referral loop. The engine attributes a sign-up to whoever
+ * owns the code, but somebody has to carry the code there — and nothing did,
+ * so every share link attributed nothing.
+ */
+it('sends the invite code a share link arrived with', async () => {
+  sessionStorage.setItem('fundfusion_pending_referral_code', 'REF7K2M9XQPTB')
+  const u = userEvent.setup()
+  renderAuth()
+
+  await u.click(screen.getByText('register'))
+
+  expect(mockApi).toHaveBeenCalledWith('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({
+      email: 'e@x.io',
+      password: 'pw',
+      displayName: 'E',
+      referralCode: 'REF7K2M9XQPTB',
+    }),
+  })
+  // Cleared, so a second account made in the same tab is its own.
+  expect(sessionStorage.getItem('fundfusion_pending_referral_code')).toBeNull()
+})
+
+it('sends no referralCode field when the visit came from nowhere', async () => {
+  sessionStorage.clear()
+  const u = userEvent.setup()
+  renderAuth()
+
+  await u.click(screen.getByText('register'))
+
+  expect(mockApi).toHaveBeenCalledWith('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({
+      email: 'e@x.io',
+      password: 'pw',
+      displayName: 'E',
+    }),
+  })
+})

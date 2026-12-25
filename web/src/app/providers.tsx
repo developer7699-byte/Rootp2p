@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import { AuthContext, type OtpMode, type SecurityMethod, type SessionUser } from '@/lib/auth'
+import { clearReferralCode, pendingReferralCode } from '@/lib/referral-code'
 import { ThemeProvider } from '@/lib/theme'
 import { LanguageProvider } from '@/lib/language'
 
@@ -86,10 +87,18 @@ export function AppProviders({ children }: { children: ReactNode }) {
         }
       },
       register: async (payload: { email: string; password: string; displayName: string }) => {
+        // The invite code the visit arrived with, if any. Sent here rather
+        // than collected on the form: the person signing up did not type it
+        // and should not have to. An unknown code is ignored by the engine,
+        // so a stale one costs an attribution and never the sign-up.
+        const referralCode = pendingReferralCode()
         await api('/auth/register', {
           method: 'POST',
-          body: JSON.stringify(payload),
+          body: JSON.stringify(
+            referralCode ? { ...payload, referralCode } : payload,
+          ),
         })
+        clearReferralCode()
       },
       verifyRegister: async (email: string, code: string) => {
         const session = await api<Session>('/auth/register/verify', {
