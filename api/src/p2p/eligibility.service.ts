@@ -113,6 +113,23 @@ export class EligibilityService {
       );
     }
 
+    // The desk's own size appetite, where it has set one. Null means no
+    // opinion and the platform's limits are the only bounds. Checked here
+    // with the pause flags for the same reason: `OrderFeedService` treats a
+    // throw from this method as "do not offer it", so one check keeps the
+    // feed and the accept from disagreeing about what this desk will take.
+    const size = usdt(quote.usdtAmount);
+    if (profile.minOrderUsdt && size.lt(usdt(profile.minOrderUsdt))) {
+      throw new ForbiddenException(
+        `This desk does not take orders below ${usdt(profile.minOrderUsdt).toFixed()} USDT.`,
+      );
+    }
+    if (profile.maxOrderUsdt && size.gt(usdt(profile.maxOrderUsdt))) {
+      throw new ForbiddenException(
+        `This desk does not take orders above ${usdt(profile.maxOrderUsdt).toFixed()} USDT.`,
+      );
+    }
+
     const capability = quote.side === 'SELL' ? 'P2P_SELL' : 'P2P_BUY';
     if (!(await this.capabilities.can(merchantUserId, capability, tx))) {
       throw new ForbiddenException(

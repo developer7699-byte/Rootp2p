@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Inject,
@@ -8,6 +9,11 @@ import {
 import { eq } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { AuditService } from '../audit/audit.service';
+import { usdt } from '../money/money';
+import {
+  fixedSettings,
+  type SettingsReader,
+} from '../settings/platform-settings';
 import { CapabilityService } from '../capability/capability.service';
 import * as schema from '../db/schema';
 import { DRIZZLE } from '../ledger/account.service';
@@ -20,6 +26,12 @@ export interface MerchantDesk {
   status: string;
   buyEnabled: boolean;
   sellEnabled: boolean;
+  /** Null means the desk has no opinion; the platform's limits apply. */
+  minOrderUsdt: string | null;
+  maxOrderUsdt: string | null;
+  /** The platform's own bounds, so a screen can show what it is narrowing. */
+  platformMinUsdt: string;
+  platformMaxUsdt: string;
 }
 
 /**
@@ -38,6 +50,7 @@ export class MerchantService {
     @Inject(DRIZZLE) private readonly db: Db,
     private readonly capabilities: CapabilityService,
     private readonly audit: AuditService,
+    private readonly settings: SettingsReader = fixedSettings(),
   ) {}
 
   async open(userId: string, deskName: string): Promise<MerchantDesk> {
@@ -78,7 +91,7 @@ export class MerchantService {
       });
     }
 
-    return desk(row);
+    return desk(row, await this.platformLimits());
   }
 
   /**
@@ -123,7 +136,7 @@ export class MerchantService {
       next.buyEnabled === row.buyEnabled &&
       next.sellEnabled === row.sellEnabled
     ) {
-      return desk(row);
+      return desk(row, await this.platformLimits());
     }
 
     const [updated] = await this.db
@@ -142,7 +155,92 @@ export class MerchantService {
       newValue: next,
     });
 
-    return desk(updated);
+    return desk(updated, await this.platformLimits());
+  }
+
+  /**
+   * The size of order this desk wants.
+   *
+   * A desk can only narrow. A ceiling above the platform's would be inert —
+   * no quote that large can be created — and a merchant shown a limit the
+   * engine ignores is worse off than one told the setting was refused.
+   *
+   * Null clears the limit, which is not the same as zero: cleared means "no
+   * opinion, platform bounds apply", and zero would be a floor nothing can
+   * meet.
+   */
+  async setOrderLimits(
+    userId: string,
+    limits: { minOrderUsdt?: string | null; maxOrderUsdt?: string | null },
+  ): Promise<MerchantDesk> {
+    const [row] = await this.db
+      .select()
+      .from(schema.merchantProfile)
+      .where(eq(schema.merchantProfile.userId, userId))
+      .limit(1);
+
+    if (!row) {
+      throw new NotFoundException('This account has no merchant desk.');
+    }
+
+    const platform = await this.platformLimits();
+    const next = {
+      minOrderUsdt:
+        limits.minOrderUsdt === undefined
+          ? row.minOrderUsdt
+          : limits.minOrderUsdt,
+      maxOrderUsdt:
+        limits.maxOrderUsdt === undefined
+          ? row.maxOrderUsdt
+          : limits.maxOrderUsdt,
+    };
+
+    const min = next.minOrderUsdt ? usdt(next.minOrderUsdt) : null;
+    const max = next.maxOrderUsdt ? usdt(next.maxOrderUsdt) : null;
+
+    if (min && min.lt(usdt(platform.min))) {
+      throw new BadRequestException(
+        `The platform's smallest order is ${usdt(platform.min).toFixed()} USDT, so a lower floor would change nothing.`,
+      );
+    }
+    if (max && max.gt(usdt(platform.max))) {
+      throw new BadRequestException(
+        `The platform's largest order is ${usdt(platform.max).toFixed()} USDT, so a higher ceiling would change nothing.`,
+      );
+    }
+    if (min && max && min.gt(max)) {
+      throw new BadRequestException(
+        'The smallest order you take cannot be larger than the largest.',
+      );
+    }
+
+    const [updated] = await this.db
+      .update(schema.merchantProfile)
+      .set({ ...next, updatedAt: new Date() })
+      .where(eq(schema.merchantProfile.id, row.id))
+      .returning();
+
+    await this.audit.record({
+      actorId: userId,
+      action: 'MERCHANT_ORDER_LIMITS_SET',
+      entity: 'merchant_profile',
+      entityId: row.id,
+      reason: 'merchant changed the order sizes their desk takes',
+      oldValue: {
+        minOrderUsdt: row.minOrderUsdt,
+        maxOrderUsdt: row.maxOrderUsdt,
+      },
+      newValue: next,
+    });
+
+    return desk(updated, platform);
+  }
+
+  private async platformLimits(): Promise<{ min: string; max: string }> {
+    return {
+      min: await this.settings.money('order.minUsdt'),
+      max: await this.settings.money('order.maxUsdt'),
+    };
   }
 
   async profile(userId: string): Promise<MerchantDesk | null> {
@@ -152,16 +250,23 @@ export class MerchantService {
       .where(eq(schema.merchantProfile.userId, userId))
       .limit(1);
 
-    return row ? desk(row) : null;
+    return row ? desk(row, await this.platformLimits()) : null;
   }
 }
 
-function desk(row: typeof schema.merchantProfile.$inferSelect): MerchantDesk {
+function desk(
+  row: typeof schema.merchantProfile.$inferSelect,
+  platform: { min: string; max: string },
+): MerchantDesk {
   return {
     id: row.id,
     deskName: row.deskName,
     status: row.status,
     buyEnabled: row.buyEnabled,
     sellEnabled: row.sellEnabled,
+    minOrderUsdt: row.minOrderUsdt,
+    maxOrderUsdt: row.maxOrderUsdt,
+    platformMinUsdt: platform.min,
+    platformMaxUsdt: platform.max,
   };
 }

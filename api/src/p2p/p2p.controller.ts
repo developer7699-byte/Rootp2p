@@ -24,6 +24,7 @@ import {
   CreateQuoteDto,
   OpenDeskDto,
   SetDeskAvailabilityDto,
+  SetDeskLimitsDto,
   SubmitUtrDto,
 } from './p2p.dto';
 import { QuoteService } from './quote.service';
@@ -59,6 +60,24 @@ export class P2pController {
    * here, so an account without an authenticator cannot open a desk it
    * could never bond against (PRD §9.1).
    */
+  /**
+   * The order sizes this desk takes. A desk can only narrow what the
+   * platform already allows — a wider bound is refused rather than stored,
+   * because no quote outside the platform's range can exist for it to match.
+   */
+  @Patch('merchant/desk/limits')
+  async setDeskLimits(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: SetDeskLimitsDto,
+  ) {
+    return ok(
+      await this.merchants.setOrderLimits(user.sub, {
+        minOrderUsdt: dto.minOrderUsdt,
+        maxOrderUsdt: dto.maxOrderUsdt,
+      }),
+    );
+  }
+
   @Post('merchant/desk')
   async openDesk(@CurrentUser() user: AuthUser, @Body() dto: OpenDeskDto) {
     return ok(await this.merchants.open(user.sub, dto.deskName));

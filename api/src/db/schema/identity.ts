@@ -1,4 +1,5 @@
 import { relations, sql } from 'drizzle-orm';
+import { usdt } from './money-columns';
 import {
   index,
   bigint,
@@ -208,6 +209,16 @@ export const merchantProfile = pgTable('merchant_profile', {
   status: merchantStatus('status').notNull().default('APPLIED'),
   buyEnabled: boolean('buy_enabled').notNull().default(false),
   sellEnabled: boolean('sell_enabled').notNull().default(false),
+  /**
+   * What size of order this desk wants. Null means "no opinion" — the
+   * platform's `order.minUsdt` / `order.maxUsdt` are the only bounds.
+   *
+   * A desk can only ever narrow its appetite. Setting a ceiling above the
+   * platform's would be inert, since no quote that large can exist, and
+   * showing a merchant a limit the engine ignores is worse than refusing it.
+   */
+  minOrderUsdt: usdt('min_order_usdt'),
+  maxOrderUsdt: usdt('max_order_usdt'),
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()
     .defaultNow(),

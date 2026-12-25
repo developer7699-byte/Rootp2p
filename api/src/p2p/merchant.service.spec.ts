@@ -142,3 +142,98 @@ describe('desk availability (merchant pause and resume)', () => {
     ).rejects.toThrow(/no merchant desk/i);
   });
 });
+
+/**
+ * The order sizes a desk will take.
+ *
+ * Enforced in `EligibilityService` alongside the pause flags, so one check
+ * covers both the feed and the accept — proven in `order-feed.service.spec`.
+ * What is proven here is the setting itself, and the rule that a desk can
+ * only ever narrow what the platform already allows.
+ */
+describe('desk order limits', () => {
+  it('starts with no opinion, so only the platform bounds apply', async () => {
+    const d = await merchants.open(userId, 'Bandra Desk');
+
+    expect(d.minOrderUsdt).toBeNull();
+    expect(d.maxOrderUsdt).toBeNull();
+    expect(d.platformMinUsdt).toBeTruthy();
+    expect(d.platformMaxUsdt).toBeTruthy();
+  });
+
+  it('narrows the range the desk takes', async () => {
+    const opened = await merchants.open(userId, 'Bandra Desk');
+
+    const limited = await merchants.setOrderLimits(userId, {
+      minOrderUsdt: opened.platformMinUsdt,
+      maxOrderUsdt: '100',
+    });
+
+    expect(limited.maxOrderUsdt).toBe('100.000000000000000000');
+  });
+
+  /** A wider bound is inert: no quote outside the platform range exists. */
+  it('refuses a ceiling above the platform maximum', async () => {
+    const opened = await merchants.open(userId, 'Bandra Desk');
+    const tooBig = (Number(opened.platformMaxUsdt) + 1).toString();
+
+    await expect(
+      merchants.setOrderLimits(userId, { maxOrderUsdt: tooBig }),
+    ).rejects.toThrow(/largest order/i);
+  });
+
+  it('refuses a floor below the platform minimum', async () => {
+    await merchants.open(userId, 'Bandra Desk');
+
+    await expect(
+      merchants.setOrderLimits(userId, { minOrderUsdt: '0.000001' }),
+    ).rejects.toThrow(/smallest order/i);
+  });
+
+  it('refuses a floor above its own ceiling', async () => {
+    await merchants.open(userId, 'Bandra Desk');
+
+    await expect(
+      merchants.setOrderLimits(userId, {
+        minOrderUsdt: '500',
+        maxOrderUsdt: '100',
+      }),
+    ).rejects.toThrow(/cannot be larger/i);
+  });
+
+  /** Omitting a side leaves it alone; null clears it back to the platform's. */
+  it('tells an omitted side from a cleared one', async () => {
+    await merchants.open(userId, 'Bandra Desk');
+    await merchants.setOrderLimits(userId, {
+      minOrderUsdt: '10',
+      maxOrderUsdt: '100',
+    });
+
+    const afterOmit = await merchants.setOrderLimits(userId, {
+      maxOrderUsdt: '200',
+    });
+    expect(afterOmit.minOrderUsdt).toBe('10.000000000000000000');
+
+    const afterClear = await merchants.setOrderLimits(userId, {
+      minOrderUsdt: null,
+    });
+    expect(afterClear.minOrderUsdt).toBeNull();
+    expect(afterClear.maxOrderUsdt).toBe('200.000000000000000000');
+  });
+
+  it('records the change in the audit log', async () => {
+    await merchants.open(userId, 'Bandra Desk');
+    await merchants.setOrderLimits(userId, { maxOrderUsdt: '100' });
+
+    const r = await t.pool.query<{ action: string }>(
+      `SELECT action FROM audit_log WHERE action = 'MERCHANT_ORDER_LIMITS_SET'`,
+    );
+    expect(r.rows).toHaveLength(1);
+  });
+
+  it('refuses for an account with no desk', async () => {
+    await expect(
+      merchants.setOrderLimits(userId, { maxOrderUsdt: '100' }),
+    ).rejects.toThrow(/no merchant desk/i);
+  });
+});

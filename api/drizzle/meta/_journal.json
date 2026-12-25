@@ -274,6 +274,13 @@
       "when": 1798216146071,
       "tag": "0038_rate_alert",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798216752437,
+      "tag": "0039_desk_order_limits",
+      "breakpoints": true
     }
   ]
 }

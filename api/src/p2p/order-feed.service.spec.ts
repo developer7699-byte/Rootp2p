@@ -414,3 +414,71 @@ describe('a desk that has paused itself', () => {
     expect(await feed.availableFor(merchantId)).toHaveLength(1);
   });
 });
+
+/**
+ * A desk's own size appetite.
+ *
+ * Same place as the pause flags, for the same reason: the feed treats a
+ * throw from `EligibilityService` as "do not offer it", so the list and the
+ * accept cannot disagree about what this desk will take.
+ */
+describe('a desk that limits the order sizes it takes', () => {
+  it('is not offered an order below its floor', async () => {
+    await sellOrder(); // 100 USDT
+    expect(await feed.availableFor(merchantId)).toHaveLength(1);
+
+    await t.pool.query(
+      `UPDATE merchant_profile SET min_order_usdt = 200 WHERE user_id = $1`,
+      [merchantId],
+    );
+
+    expect(await feed.availableFor(merchantId)).toEqual([]);
+  });
+
+  it('is not offered an order above its ceiling', async () => {
+    await sellOrder();
+    await t.pool.query(
+      `UPDATE merchant_profile SET max_order_usdt = 50 WHERE user_id = $1`,
+      [merchantId],
+    );
+
+    expect(await feed.availableFor(merchantId)).toEqual([]);
+  });
+
+  it('is offered an order inside its range', async () => {
+    await sellOrder();
+    await t.pool.query(
+      `UPDATE merchant_profile
+       SET min_order_usdt = 50, max_order_usdt = 500
+       WHERE user_id = $1`,
+      [merchantId],
+    );
+
+    expect(await feed.availableFor(merchantId)).toHaveLength(1);
+  });
+
+  it('cannot accept an order outside its range', async () => {
+    const order = await sellOrder();
+    await t.pool.query(
+      `UPDATE merchant_profile SET max_order_usdt = 50 WHERE user_id = $1`,
+      [merchantId],
+    );
+
+    await expect(eligibility.check(merchantId, order)).rejects.toThrow(
+      /does not take orders above 50/i,
+    );
+  });
+
+  /** Null is "no opinion", not "take nothing". */
+  it('takes anything the platform allows when it has set no limits', async () => {
+    await sellOrder();
+    await t.pool.query(
+      `UPDATE merchant_profile
+       SET min_order_usdt = NULL, max_order_usdt = NULL
+       WHERE user_id = $1`,
+      [merchantId],
+    );
+
+    expect(await feed.availableFor(merchantId)).toHaveLength(1);
+  });
+})

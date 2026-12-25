@@ -3,6 +3,7 @@ import {
   IsBoolean,
   IsIn,
   IsNumberString,
+  ValidateIf,
   IsOptional,
   IsString,
   IsUUID,
@@ -67,6 +68,25 @@ export class OpenDeskDto {
   @IsString()
   @MaxLength(80)
   deskName!: string;
+}
+
+/**
+ * The order sizes this desk takes. Both optional; `null` clears a limit and
+ * returns that side to the platform's own bound, which is not the same as
+ * omitting the field (which leaves it as it is).
+ */
+export class SetDeskLimitsDto {
+  @ApiProperty({ required: false, nullable: true, example: '10.00' })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumberString({}, { message: 'Enter a USDT amount, or null to clear it.' })
+  minOrderUsdt?: string | null;
+
+  @ApiProperty({ required: false, nullable: true, example: '5000.00' })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumberString({}, { message: 'Enter a USDT amount, or null to clear it.' })
+  maxOrderUsdt?: string | null;
 }
 
 /**
