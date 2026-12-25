@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  boolean,
   check,
   index,
   integer,
@@ -10,8 +11,13 @@ import {
   unique,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { disputeOutcome, disputeStatus, ticketStatus } from './enums';
-import { usdt } from './money-columns';
+import {
+  disputeOutcome,
+  disputeStatus,
+  rateAlertDirection,
+  ticketStatus,
+} from './enums';
+import { inr, usdt } from './money-columns';
 import { user } from './identity';
 import { p2pOrder } from './p2p';
 
@@ -97,6 +103,45 @@ export const notificationPreference = pgTable(
       .defaultNow(),
   },
   (t) => [unique('notification_preference_user_id_key').on(t.userId)],
+);
+
+/**
+ * "Tell me when USDT crosses this price."
+ *
+ * **It fires once and switches itself off** (decided 2026-12-25). The
+ * alternative is an alert that re-fires every time the rate crosses back
+ * over, which on a price oscillating around the target is forty
+ * notifications in an afternoon for one piece of news. Re-arming is a
+ * deliberate act, so the user decides whether they still care.
+ *
+ * `targetInr` is `NUMERIC(20,2)`, the INR scale used everywhere else, and
+ * the comparison happens in PostgreSQL — a threshold compared in a
+ * JavaScript number is a threshold that fires at the wrong price.
+ */
+export const rateAlert = pgTable(
+  'rate_alert',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    direction: rateAlertDirection('direction').notNull(),
+    targetInr: inr('target_inr').notNull(),
+    /** False once it has fired, or once the user switched it off. */
+    active: boolean('active').notNull().default(true),
+    /** When it fired. Null while it is still waiting. */
+    triggeredAt: timestamp('triggered_at', { withTimezone: true }),
+    /** The rate that tripped it, kept so the notification can be explained. */
+    triggeredRateInr: inr('triggered_rate_inr'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    // The sweep reads exactly this: every armed alert, newest irrelevant.
+    index('rate_alert_active_idx').on(t.active),
+    check('rate_alert_target_positive', sql`${t.targetInr} > 0`),
+  ],
 );
 
 /**

@@ -114,6 +114,12 @@ export const orderStatus = pgEnum('order_status', [
   'EXPIRED',
 ]);
 
+/** Which way the price has to move for an alert to fire. */
+export const rateAlertDirection = pgEnum('rate_alert_direction', [
+  'ABOVE',
+  'BELOW',
+]);
+
 export const ticketStatus = pgEnum('ticket_status', [
   'OPEN',
   'IN_PROGRESS',

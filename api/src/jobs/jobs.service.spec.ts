@@ -15,6 +15,7 @@ function targets(over: Partial<JobTargets> = {}): JobTargets & {
     giftcardSourcing: 0,
     vault: 0,
     payouts: 0,
+    rateAlerts: 0,
   };
   return {
     calls,
@@ -28,6 +29,10 @@ function targets(over: Partial<JobTargets> = {}): JobTargets & {
     },
     purgeOtpChallenges: () => {
       calls.otpPurge++;
+      return Promise.resolve();
+    },
+    sweepRateAlerts: () => {
+      calls.rateAlerts++;
       return Promise.resolve();
     },
     pollRechargeOrders: () => {
@@ -246,6 +251,7 @@ describe('scheduled work', () => {
     await jobs.sweepGiftCardSourcing();
     await jobs.vaultHousekeeping();
     await jobs.sendPayouts();
+    await jobs.sweepRateAlerts();
 
     expect(t.calls).toEqual({
       deposits: 0,
@@ -259,6 +265,7 @@ describe('scheduled work', () => {
       giftcardSourcing: 0,
       vault: 0,
       payouts: 0,
+      rateAlerts: 0,
     });
   });
 });

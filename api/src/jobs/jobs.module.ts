@@ -13,6 +13,8 @@ import { StoreModule } from '../store/store.module';
 import { errorName, StoreSettlementService } from '../store/settlement.service';
 import { SourcingService } from '../store/sourcing.service';
 import { VaultService } from '../store/vault.service';
+import { RateAlertService } from '../rate-alerts/rate-alert.service';
+import { RateAlertsModule } from '../rate-alerts/rate-alerts.module';
 import { JobsService, type JobTargets } from './jobs.service';
 
 const log = new Logger('JobsModule');
@@ -83,6 +85,7 @@ export async function sweepStoreOrders(
     V1Module,
     StoreModule,
     RechargeModule,
+    RateAlertsModule,
   ],
   providers: [
     {
@@ -96,6 +99,7 @@ export async function sweepStoreOrders(
         sourcing: SourcingService,
         vault: VaultService,
         recharges: RechargeSettlementService,
+        rateAlerts: RateAlertService,
       ) => {
         const targets: JobTargets = {
           // The order clocks need no chain, and they are the ones that
@@ -137,6 +141,9 @@ export async function sweepStoreOrders(
           purgeOtpChallenges: async () => {
             await otp.purgeOlderThan();
           },
+          sweepRateAlerts: async () => {
+            await rateAlerts.sweep();
+          },
           pollStoreOrders: () => sweepStoreOrders(settlement, log),
           // The same loop over a different table. Unlike the store sweep this
           // one is the settling path rather than a safety net, because
@@ -159,6 +166,7 @@ export async function sweepStoreOrders(
         SourcingService,
         VaultService,
         RechargeSettlementService,
+        RateAlertService,
       ],
     },
   ],

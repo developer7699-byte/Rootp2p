@@ -17,6 +17,8 @@ export interface JobTargets {
   deliverNotifications(): Promise<void>;
   /** PRD §13.1. Drops spent sign-in challenges past the retention window. */
   purgeOtpChallenges(): Promise<void>;
+  /** Fires every price alert the rate has crossed, and disarms it. */
+  sweepRateAlerts(): Promise<void>;
   /**
    * 2026-12-05 rule 9. Until the provider webhook has a signing secret, this
    * is the only thing that ever moves a gift card order off PENDING — so it
@@ -141,6 +143,17 @@ export class JobsService {
    * PRD §13.1. Daily is generous: the table grows by a row per sign-in and
    * the window is measured in weeks.
    */
+  /**
+   * A price alert is news, not a countdown, and the rate provider is a
+   * third party we pay per call. A minute is close enough to "now" for
+   * somebody watching a price, and sixty times an hour is a cost we can
+   * state.
+   */
+  @Interval(60_000)
+  sweepRateAlerts(): Promise<void> {
+    return this.run('rate-alerts', () => this.targets.sweepRateAlerts());
+  }
+
   @Cron(CronExpression.EVERY_DAY_AT_4AM)
   purgeOtpChallenges(): Promise<void> {
     return this.run('otp-purge', () => this.targets.purgeOtpChallenges());

@@ -267,6 +267,13 @@
       "when": 1798215276146,
       "tag": "0037_feedback",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798216146071,
+      "tag": "0038_rate_alert",
+      "breakpoints": true
     }
   ]
 }

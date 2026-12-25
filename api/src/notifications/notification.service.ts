@@ -21,6 +21,7 @@ export const EMAIL_OPT_OUT_ALLOWED = [
   'WITHDRAWAL',
   'GIFT_CARD',
   'RECHARGE',
+  'RATE_ALERT',
 ] as const;
 
 export type OptOutableType = (typeof EMAIL_OPT_OUT_ALLOWED)[number];
