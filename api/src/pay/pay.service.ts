@@ -3,10 +3,13 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { randomUUID } from 'crypto';
+import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { hasRole } from '../auth/v1/roles';
 import * as schema from '../db/schema';
 import { DRIZZLE } from '../ledger/account.service';
 import { inr, inrString } from '../money/money';
@@ -18,8 +21,29 @@ import {
   fixedSettings,
   type SettingsReader,
 } from '../settings/platform-settings';
+import type { ObjectStore } from '../storage/object-store';
 
 type Db = NodePgDatabase<typeof schema>;
+
+/**
+ * What `PayService` needs from `ObjectStore` (Task 1) — `put` and `signedUrl`
+ * only, as a structural type rather than the concrete class. `ObjectStore`
+ * carries private fields, so a plain stub object (the brief's "stubbing
+ * `ObjectStore` itself is fine; it is not PostgreSQL") could never satisfy
+ * the class type directly; `Pick` drops that nominal requirement while still
+ * keeping the two call signatures type-checked against the real class.
+ */
+type EvidenceStore = Pick<ObjectStore, 'put' | 'signedUrl'>;
+
+/** What a multipart upload hands the controller — just the fields used here. */
+export interface UploadedEvidenceFile {
+  buffer: Buffer;
+  mimetype: string;
+  size: number;
+}
+
+/** 5 minutes (PRD design §7.6): long enough to load, short enough to not be a standing leak. */
+const EVIDENCE_URL_TTL_SECONDS = 5 * 60;
 
 /** What the customer sees before they type an amount and confirm. */
 export interface ResolvedPayee {
@@ -65,6 +89,7 @@ export class PayService {
     private readonly quotes: QuoteService,
     private readonly orders: OrderService,
     private readonly settings: SettingsReader = fixedSettings(),
+    private readonly objectStore?: EvidenceStore,
   ) {}
 
   /**
@@ -271,5 +296,141 @@ export class PayService {
       amountInr: quote.inrAmount,
       usdtAmount: quote.usdtAmount,
     };
+  }
+
+  /**
+   * The screenshot, when the customer asked for one (PRD design §7.5, §7.6).
+   * Only the merchant assigned to this payment may upload — not a third
+   * party, and not a merchant who merely exists. `payment_proof.url` is
+   * written in the same statement that creates the proof row, so there is
+   * never a row without an object behind it: the S3 put happens first and,
+   * if it throws (wrong content type, too large), nothing is written.
+   */
+  async uploadEvidence(
+    orderId: string,
+    actorId: string,
+    file: UploadedEvidenceFile | undefined,
+  ): Promise<{ uploaded: true }> {
+    if (!file) {
+      throw new BadRequestException('Attach a screenshot to continue.');
+    }
+
+    await this.assertMerchantAssigned(orderId, actorId);
+
+    const key = `pay/${orderId}/${randomUUID()}`;
+    try {
+      await this.store().put(key, file.buffer, file.mimetype);
+    } catch {
+      // `ObjectStore.put`'s own refusal (wrong content type, over 5 MB) is a
+      // plain `Error`, not customer-facing copy — translate rather than let
+      // it surface as a 500 or leak storage-layer wording.
+      throw new BadRequestException(
+        'That file could not be used. Upload a PNG, JPEG or WEBP screenshot.',
+      );
+    }
+
+    await this.db.transaction(async (tx) => {
+      await tx.insert(schema.paymentProof).values({ orderId, url: key });
+    });
+
+    return { uploaded: true };
+  }
+
+  /**
+   * Read-back is a signed URL with a short TTL, never the bytes (PRD design
+   * §7.6) — this is a real person's bank app on the other end of that key.
+   * Authorised against the order's two parties — the customer and whichever
+   * merchant is assigned — plus staff (PRD §9.2), as predicates checked here
+   * rather than left to whatever guard happens to sit on the route.
+   */
+  async getEvidence(
+    orderId: string,
+    actorId: string,
+  ): Promise<{ url: string }> {
+    const [order] = await this.db
+      .select({ customerId: schema.p2pOrder.customerId })
+      .from(schema.p2pOrder)
+      .where(eq(schema.p2pOrder.id, orderId))
+      .limit(1);
+    if (!order) throw new NotFoundException('That payment does not exist.');
+
+    const assignment = await this.assignmentFor(orderId);
+    const isParty =
+      actorId === order.customerId || assignment?.userId === actorId;
+
+    if (!isParty && !(await this.isStaff(actorId))) {
+      throw new ForbiddenException(
+        'You are not a party to this payment, so you cannot view its evidence.',
+      );
+    }
+
+    const [proof] = await this.db
+      .select({ url: schema.paymentProof.url })
+      .from(schema.paymentProof)
+      .where(
+        and(
+          eq(schema.paymentProof.orderId, orderId),
+          isNotNull(schema.paymentProof.url),
+        ),
+      )
+      .orderBy(desc(schema.paymentProof.createdAt))
+      .limit(1);
+
+    if (!proof?.url) {
+      throw new NotFoundException(
+        'No screenshot has been uploaded for this payment.',
+      );
+    }
+
+    const url = await this.store().signedUrl(
+      proof.url,
+      EVIDENCE_URL_TTL_SECONDS,
+    );
+    return { url };
+  }
+
+  private async assertMerchantAssigned(
+    orderId: string,
+    actorId: string,
+  ): Promise<void> {
+    const [order] = await this.db
+      .select({ id: schema.p2pOrder.id })
+      .from(schema.p2pOrder)
+      .where(eq(schema.p2pOrder.id, orderId))
+      .limit(1);
+    if (!order) throw new NotFoundException('That payment does not exist.');
+
+    const assignment = await this.assignmentFor(orderId);
+    if (!assignment || assignment.userId !== actorId) {
+      throw new ForbiddenException(
+        'Only the merchant handling this payment can attach a screenshot.',
+      );
+    }
+  }
+
+  private async assignmentFor(
+    orderId: string,
+  ): Promise<{ userId: string } | undefined> {
+    const [assignment] = await this.db
+      .select({ userId: schema.merchantAssignment.userId })
+      .from(schema.merchantAssignment)
+      .where(eq(schema.merchantAssignment.orderId, orderId))
+      .limit(1);
+    return assignment;
+  }
+
+  /** SUPPORT or SUPER_ADMIN (PRD §9.2) — the same pair `StaffGuard` admits. */
+  private async isStaff(userId: string): Promise<boolean> {
+    return (
+      (await hasRole(this.db, userId, 'SUPPORT')) ||
+      (await hasRole(this.db, userId, 'SUPER_ADMIN'))
+    );
+  }
+
+  private store(): EvidenceStore {
+    if (!this.objectStore) {
+      throw new Error('PayService: ObjectStore is not configured.');
+    }
+    return this.objectStore;
   }
 }

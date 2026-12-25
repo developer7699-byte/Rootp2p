@@ -1,5 +1,15 @@
-import { Body, Controller, Post, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, type AuthUser } from '../auth/current-user';
 import {
   MoneyGateGuard,
@@ -8,9 +18,10 @@ import {
 } from '../auth/v1/money-gate.guard';
 import { ok } from '../common/http';
 import { IdempotencyKey } from '../common/idempotency.decorator';
+import { MAX_OBJECT_BYTES } from '../storage/object-store';
 import { V1AuthGuard } from '../v1/v1-auth.guard';
 import { CreatePaymentDto, ResolvePayeeDto } from './pay.dto';
-import { PayService } from './pay.service';
+import { PayService, type UploadedEvidenceFile } from './pay.service';
 
 /**
  * Scan a shop's UPI QR and pay it in USDT (PRD §7.8). Behind the money gate
@@ -46,5 +57,39 @@ export class PayController {
     @IdempotencyKey() idempotencyKey: string,
   ) {
     return ok(await this.pay.createPayment(user.sub, dto, idempotencyKey));
+  }
+
+  /**
+   * The screenshot proof, when the customer asked for one (PRD design §7.5).
+   * Multipart, not JSON — image bytes never belong in a request body this
+   * route would otherwise log or retry as text. `PayService.uploadEvidence`
+   * is the only place that decides who may upload; this handler just hands
+   * it the actor and the file.
+   */
+  @Post('payments/:id/evidence')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: MAX_OBJECT_BYTES } }),
+  )
+  async uploadEvidence(
+    @CurrentUser() user: AuthUser,
+    @Param('id') orderId: string,
+    @UploadedFile() file?: UploadedEvidenceFile,
+  ) {
+    return ok(await this.pay.uploadEvidence(orderId, user.sub, file));
+  }
+
+  /**
+   * A signed URL, never the bytes (PRD design §7.6) — this is a real
+   * person's bank app on the other end. `PayService.getEvidence` is where
+   * the order's two parties plus staff are decided; this handler only
+   * forwards who is asking.
+   */
+  @Get('payments/:id/evidence')
+  async getEvidence(
+    @CurrentUser() user: AuthUser,
+    @Param('id') orderId: string,
+  ) {
+    return ok(await this.pay.getEvidence(orderId, user.sub));
   }
 }
