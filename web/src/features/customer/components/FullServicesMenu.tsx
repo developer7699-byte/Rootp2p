@@ -13,16 +13,12 @@ import {
   Smartphone,
   Users,
   Crown,
-  Ticket,
-  Percent,
   Mail,
-  Trophy,
   BarChart3,
   Store,
   Link2,
   // Layers,
   Bell,
-  Calendar,
   Globe,
   User,
   Landmark,
@@ -44,13 +40,10 @@ interface FullServicesMenuProps {
   onOpenGifts?: () => void
   onOpenVirtualCard?: () => void
   onOpenCardlessCash?: () => void
-  onOpenLeaderboard?: () => void
-  onOpenOffers?: () => void
   onOpenReferral?: () => void
   onOpenAbout?: () => void
   onOpenMerchant?: () => void
   onOpenPayoutApi?: () => void
-  onOpenGiftCardApi?: () => void
   onOpenBulkPayout?: () => void
   onOpenAffiliate?: () => void
 }
@@ -61,13 +54,10 @@ export function FullServicesMenu({
   onOpenGifts,
   onOpenVirtualCard,
   onOpenCardlessCash,
-  onOpenLeaderboard,
-  onOpenOffers,
   onOpenReferral,
   onOpenAbout,
   onOpenMerchant,
   onOpenPayoutApi,
-  onOpenGiftCardApi,
   onOpenBulkPayout,
   onOpenAffiliate,
 }: FullServicesMenuProps) {
@@ -114,11 +104,8 @@ export function FullServicesMenu({
     {
       title: 'Earn & Rewards',
       items: [
-        { id: 'refer', label: 'Refer & Earn', icon: Users, action: onOpenReferral },
+        { id: 'refer', label: 'Refer & Earn', icon: Users, to: '/customer/referrals' },
         { id: 'affiliate', label: 'Affiliate', icon: Crown, action: onOpenAffiliate },
-        { id: 'coupons', label: 'Coupons', icon: Ticket, action: onOpenOffers },
-        { id: 'offers', label: 'Offers', icon: Percent, action: onOpenOffers },
-        { id: 'leaderboard', label: 'Leaderboard', icon: Trophy, action: onOpenLeaderboard },
       ],
     },
     {
@@ -126,7 +113,6 @@ export function FullServicesMenu({
       items: [
         { id: 'merchant', label: 'Merchant Desk', icon: Store, to: '/merchant/dashboard', badge: 'Live', badgeColor: 'bg-[#f7a83b] text-slate-950 font-black' },
         { id: 'payout-api', label: 'Payout API', icon: Link2, action: onOpenPayoutApi },
-        { id: 'giftcard-api', label: 'Gift Card API', icon: Gift, action: onOpenGiftCardApi },
         // Hidden for now — uncomment to re-enable Bulk Payout
         // { id: 'bulk-payout', label: 'Bulk Payout', icon: Layers, action: onOpenBulkPayout },
       ],
@@ -135,7 +121,6 @@ export function FullServicesMenu({
       title: 'Tools & Services',
       items: [
         { id: 'notifications', label: 'Notifications', icon: Bell, to: '/customer/notifications' },
-        { id: 'events', label: 'Events', icon: Calendar, action: onOpenOffers },
       ],
     },
     {

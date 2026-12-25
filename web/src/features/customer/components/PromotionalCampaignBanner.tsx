@@ -13,7 +13,6 @@ import { cn } from '@/lib/utils'
 
 interface PromotionalCampaignBannerProps {
   onOpenReferral?: () => void
-  onOpenOffers?: () => void
 }
 
 const CAMPAIGNS = [
@@ -75,7 +74,6 @@ const CAMPAIGNS = [
 
 export function PromotionalCampaignBanner({
   onOpenReferral,
-  onOpenOffers,
 }: PromotionalCampaignBannerProps) {
   const [activeIdx, setActiveIdx] = useState(0)
   const [isPaused, setIsPaused] = useState(false)
@@ -92,7 +90,7 @@ export function PromotionalCampaignBanner({
   const cur = CAMPAIGNS[activeIdx]
   const FloatingIcon = cur.icon
   const actionHandler =
-    cur.id === 'referral' ? onOpenReferral : cur.id === 'cashback' ? onOpenOffers : undefined
+    cur.id === 'referral' ? onOpenReferral : undefined
 
   const handlePrev = () => {
     setActiveIdx((prev) => (prev - 1 + CAMPAIGNS.length) % CAMPAIGNS.length)

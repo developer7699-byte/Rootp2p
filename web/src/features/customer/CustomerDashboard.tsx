@@ -27,16 +27,12 @@ import { FullServicesMenu } from './components/FullServicesMenu'
 
 // Interactive Feature Modals
 import { DepositModal } from './components/DepositModal'
-import { OffersModal } from './components/OffersModal'
-import { LeaderboardModal } from './components/LeaderboardModal'
 import { CardlessCashModal } from './components/CardlessCashModal'
-import { ReferralModal } from './components/ReferralModal'
 import { SearchTokenModal } from './components/SearchTokenModal'
 import {
   AboutModal,
   BecomeMerchantModal,
   PayoutApiModal,
-  GiftCardApiModal,
   BulkPayoutModal,
   AffiliateModal,
 } from './components/InfoModals'
@@ -63,16 +59,12 @@ export function CustomerDashboard() {
 
   // Modal States
   const [isDepositOpen, setIsDepositOpen] = useState(false)
-  const [isOffersOpen, setIsOffersOpen] = useState(false)
-  const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false)
   const [isCashOpen, setIsCashOpen] = useState(false)
   const [isCardsOpen, setIsCardsOpen] = useState(false)
-  const [isReferralOpen, setIsReferralOpen] = useState(false)
   const [isSearchOpen, setIsSearchOpen] = useState(false)
   const [isAboutOpen, setIsAboutOpen] = useState(false)
   const [isMerchantOpen, setIsMerchantOpen] = useState(false)
   const [isPayoutApiOpen, setIsPayoutApiOpen] = useState(false)
-  const [isGiftCardApiOpen, setIsGiftCardApiOpen] = useState(false)
   const [isBulkPayoutOpen, setIsBulkPayoutOpen] = useState(false)
   const [isAffiliateOpen, setIsAffiliateOpen] = useState(false)
 
@@ -156,11 +148,8 @@ export function CustomerDashboard() {
       case 'bills':
         navigate('/customer/utilities')
         break
-      case 'offers':
-        setIsOffersOpen(true)
-        break
       case 'community':
-        setIsReferralOpen(true)
+        navigate('/customer/referrals')
         break
       default:
         break
@@ -206,13 +195,10 @@ export function CustomerDashboard() {
             onOpenGifts={() => navigate('/customer/gift-cards')}
             onOpenVirtualCard={() => setIsCardsOpen(true)}
             onOpenCardlessCash={() => setIsCashOpen(true)}
-            onOpenLeaderboard={() => setIsLeaderboardOpen(true)}
-            onOpenOffers={() => setIsOffersOpen(true)}
-            onOpenReferral={() => setIsReferralOpen(true)}
+            onOpenReferral={() => navigate('/customer/referrals')}
             onOpenAbout={() => setIsAboutOpen(true)}
             onOpenMerchant={() => setIsMerchantOpen(true)}
             onOpenPayoutApi={() => setIsPayoutApiOpen(true)}
-            onOpenGiftCardApi={() => setIsGiftCardApiOpen(true)}
             onOpenBulkPayout={() => setIsBulkPayoutOpen(true)}
             onOpenAffiliate={() => setIsAffiliateOpen(true)}
           />
@@ -336,8 +322,7 @@ export function CustomerDashboard() {
 
           {/* 5. Promotional Campaign Banner (Replacing P2P Rates Section) */}
           <PromotionalCampaignBanner
-            onOpenReferral={() => setIsReferralOpen(true)}
-            onOpenOffers={() => setIsOffersOpen(true)}
+            onOpenReferral={() => navigate('/customer/referrals')}
           />
 
           {/* 6. Instant UPI & QR Scanner Floating Banner */}
@@ -372,24 +357,9 @@ export function CustomerDashboard() {
         onDepositSuccess={() => void q.refetch()}
       />
 
-      <OffersModal
-        isOpen={isOffersOpen}
-        onClose={() => setIsOffersOpen(false)}
-      />
-
-      <LeaderboardModal
-        isOpen={isLeaderboardOpen}
-        onClose={() => setIsLeaderboardOpen(false)}
-      />
-
       <CardlessCashModal
         isOpen={isCashOpen}
         onClose={() => setIsCashOpen(false)}
-      />
-
-      <ReferralModal
-        isOpen={isReferralOpen}
-        onClose={() => setIsReferralOpen(false)}
       />
 
       <SearchTokenModal
@@ -410,11 +380,6 @@ export function CustomerDashboard() {
       <PayoutApiModal
         isOpen={isPayoutApiOpen}
         onClose={() => setIsPayoutApiOpen(false)}
-      />
-
-      <GiftCardApiModal
-        isOpen={isGiftCardApiOpen}
-        onClose={() => setIsGiftCardApiOpen(false)}
       />
 
       <BulkPayoutModal
