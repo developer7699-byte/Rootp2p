@@ -11,12 +11,13 @@ import * as schema from '../db/schema';
 export const DISPLAY_ID_PATTERN = /^([A-Z]{3})([0-9A-HJKMNP-TV-Z]{10})$/;
 
 /**
- * Prefix to the table that issues it. The fourteen user-facing tables and no
+ * Prefix to the table that issues it. The fifteen user-facing tables and no
  * others (docs/decisions/2026-12-18-display-numbers-replace-uuids-on-screen.md).
  *
- * `STL`, `TKT` and `TRF` are deliberately absent: `settlement`, `support_ticket`
- * and `transfer` have no application code reading them, so they carry no column.
- * Whoever wires them up should use those letters.
+ * `STL` and `TRF` are deliberately absent: `settlement` and `transfer` have no
+ * application code reading them, so they carry no column. Whoever wires them
+ * up should use those letters. `TKT` joined the list when support tickets
+ * were built.
  */
 export const DISPLAY_ID_TABLES = {
   USR: schema.user,
@@ -33,6 +34,7 @@ export const DISPLAY_ID_TABLES = {
   SRC: schema.giftCardSourcing,
   PAY: schema.paymentMethod,
   ACC: schema.walletAccount,
+  TKT: schema.supportTicket,
 } as const;
 
 export type DisplayIdPrefix = keyof typeof DISPLAY_ID_TABLES;

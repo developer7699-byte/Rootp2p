@@ -61,6 +61,16 @@ export const notification = pgTable(
 
 export const supportTicket = pgTable('support_ticket', {
   id: uuid('id').primaryKey().defaultRandom(),
+  /**
+   * `TKT`, the prefix `common/display-id.ts` reserved for this table while
+   * nothing read it. A ticket number is read aloud to support more often than
+   * any other code here, which is exactly what the confusable-free alphabet
+   * is for.
+   */
+  displayId: text('display_id')
+    .notNull()
+    .unique()
+    .default(sql`gen_display_id('TKT')`),
   ownerId: uuid('owner_id')
     .notNull()
     .references(() => user.id),

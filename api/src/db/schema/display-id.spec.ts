@@ -1,7 +1,7 @@
 import { makeTestDb, type TestDb } from '../../ledger/test-db';
 
 /**
- * The fourteen user-facing tables and their prefixes
+ * The fifteen user-facing tables and their prefixes
  * (docs/decisions/2026-12-18-display-numbers-replace-uuids-on-screen.md).
  *
  * PRD §13.4 again: the behaviour under test is the database's column default
@@ -22,6 +22,7 @@ const SCOPE: ReadonlyArray<readonly [string, string]> = [
   ['gift_card_sourcing', 'SRC'],
   ['payment_method', 'PAY'],
   ['wallet_account', 'ACC'],
+  ['support_ticket', 'TKT'],
 ];
 
 /**
@@ -29,7 +30,7 @@ const SCOPE: ReadonlyArray<readonly [string, string]> = [
  * client-side demo mock the 2026-11-28 decision keeps out of scope. A column
  * on a table nothing reads is speculative work.
  */
-const DEAD = ['settlement', 'support_ticket', 'transfer', 'transaction'];
+const DEAD = ['settlement', 'transfer', 'transaction'];
 
 let t: TestDb;
 

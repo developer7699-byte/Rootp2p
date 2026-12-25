@@ -1,0 +1,2 @@
+ALTER TABLE "support_ticket" ADD COLUMN "display_id" text DEFAULT gen_display_id('TKT') NOT NULL;--> statement-breakpoint
+ALTER TABLE "support_ticket" ADD CONSTRAINT "support_ticket_display_id_unique" UNIQUE("display_id");
