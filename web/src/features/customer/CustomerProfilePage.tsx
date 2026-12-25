@@ -56,6 +56,11 @@ import {
   type AddPaymentMethodInput,
 } from './payment-methods-adapter'
 import { fetchAllowlist, removeAllowlistAddress } from './wallet-adapter'
+import {
+  EMAIL_CATEGORY_COPY,
+  fetchNotificationPreferences,
+  saveNotificationPreferences,
+} from './notification-prefs-adapter'
 import { isCooling } from './use-usdt-withdrawal'
 import { ToastNotification } from '@/components/ui/ToastNotification'
 
@@ -209,11 +214,34 @@ export function CustomerProfilePage({
       showToast(e instanceof Error ? e.message : 'Could not remove that address.'),
   })
 
-  // 3. Notifications
-  const [notifPush, setNotifPush] = useState(true)
-  const [notifTrade, setNotifTrade] = useState(true)
-  const [notifRateAlerts, setNotifRateAlerts] = useState(true)
-  const [notifSecurity, setNotifSecurity] = useState(true)
+  // 3. Notifications — the engine's own preferences
+  // (`/v1/notifications/preferences`). The four switches that used to live
+  // here were local state over channels that either cannot be switched off
+  // (the in-app record, security alerts) or do not exist (push, which left
+  // v1 with the PWA). What remains is the one real choice: the email copy,
+  // per category.
+  const notifPrefs = useQuery({
+    queryKey: ['notification-preferences'],
+    queryFn: fetchNotificationPreferences,
+    retry: false,
+  })
+  const saveNotifPrefs = useMutation({
+    mutationFn: saveNotificationPreferences,
+    onSuccess: (next) => {
+      qc.setQueryData(['notification-preferences'], next)
+      showToast('Notification preferences saved.')
+    },
+    onError: (e: unknown) =>
+      showToast(e instanceof Error ? e.message : 'Could not save preferences.'),
+  })
+
+  const toggleEmailCategory = (category: string) => {
+    const current = notifPrefs.data?.emailOptOut ?? []
+    const next = current.includes(category)
+      ? current.filter((c) => c !== category)
+      : [...current, category]
+    saveNotifPrefs.mutate(next)
+  }
 
   // 4. Rate Alerts
   const [alertTargetPrice, setAlertTargetPrice] = useState('89.50')
@@ -1398,36 +1426,67 @@ export function CustomerProfilePage({
             </div>
 
             <div className="space-y-3">
-              {[
-                { label: 'Push Notifications', desc: 'Instant alerts on your device', val: notifPush, set: setNotifPush },
-                { label: 'Trade & Order Updates', desc: 'Escrow payment & release pings', val: notifTrade, set: setNotifTrade },
-                { label: 'Price Rate Alerts', desc: 'USDT target price notifications', val: notifRateAlerts, set: setNotifRateAlerts },
-                { label: 'Security & Login Alerts', desc: 'Account access & 2FA notices', val: notifSecurity, set: setNotifSecurity },
-              ].map((item, idx) => (
-                <div
-                  key={idx}
-                  className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 flex items-center justify-between"
-                >
-                  <div>
-                    <h4 className="text-xs font-bold text-slate-900 dark:text-white">{item.label}</h4>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">{item.desc}</p>
-                  </div>
-                  <button
-                    onClick={() => item.set(!item.val)}
-                    className={cn(
-                      'w-11 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer',
-                      item.val ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-700'
-                    )}
-                  >
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                These control the <strong>email copy</strong> only. The in-app
+                centre always keeps a record of anything that moved your money,
+                and security alerts are always sent.
+              </p>
+
+              {notifPrefs.isLoading ? (
+                <p className="text-[11px] text-slate-400 text-center py-6">
+                  Loading your preferences…
+                </p>
+              ) : notifPrefs.isError ? (
+                <p className="text-[11px] text-rose-500 text-center py-6">
+                  Could not load your notification preferences.
+                </p>
+              ) : (
+                (notifPrefs.data?.optOutable ?? []).map((category) => {
+                  const copy = EMAIL_CATEGORY_COPY[category] ?? {
+                    label: category,
+                    desc: 'An email copy of these notifications',
+                  }
+                  // The engine stores opt-OUTs; the switch reads as "send me
+                  // these", so it is on when the category is absent.
+                  const on = !(notifPrefs.data?.emailOptOut ?? []).includes(
+                    category,
+                  )
+                  return (
                     <div
-                      className={cn(
-                        'w-5 h-5 rounded-full bg-white transition-transform shadow-xs',
-                        item.val ? 'translate-x-5' : 'translate-x-0'
-                      )}
-                    />
-                  </button>
-                </div>
-              ))}
+                      key={category}
+                      className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                          {copy.label}
+                        </h4>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {copy.desc}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={on}
+                        aria-label={copy.label}
+                        disabled={saveNotifPrefs.isPending}
+                        onClick={() => toggleEmailCategory(category)}
+                        className={cn(
+                          'w-11 h-6 rounded-full transition-colors relative p-0.5 cursor-pointer shrink-0 disabled:opacity-50',
+                          on ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-700'
+                        )}
+                      >
+                        <div
+                          className={cn(
+                            'w-5 h-5 rounded-full bg-white transition-transform shadow-xs',
+                            on ? 'translate-x-5' : 'translate-x-0'
+                          )}
+                        />
+                      </button>
+                    </div>
+                  )
+                })
+              )}
             </div>
           </div>
         </div>
