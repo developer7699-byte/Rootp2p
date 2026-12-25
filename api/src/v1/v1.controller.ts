@@ -89,7 +89,14 @@ export class V1Controller {
   @Post('auth/register')
   @Throttle(CREDENTIAL_LIMIT)
   async register(@Body() dto: RegisterV1Dto) {
-    return ok(await this.v1.register(dto.email, dto.password, dto.displayName));
+    return ok(
+      await this.v1.register(
+        dto.email,
+        dto.password,
+        dto.displayName,
+        dto.referralCode,
+      ),
+    );
   }
 
   /** The code sent at registration. Returns a session (PRD §9.1). */

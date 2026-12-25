@@ -13,6 +13,7 @@ import { SettingsModule } from './settings/settings.module';
 import { EmailModule } from './auth/v1/email.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { SupportModule } from './support/support.module';
+import { ReferralModule } from './referral/referral.module';
 import { JobsModule } from './jobs/jobs.module';
 import { InternalModule } from './internal/internal.module';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
@@ -51,6 +52,7 @@ import { RequestContextMiddleware } from './common/request-context.middleware';
     EmailModule,
     NotificationsModule,
     SupportModule,
+    ReferralModule,
     SettingsModule,
     JobsModule,
     WalletV1Module,

@@ -16,6 +16,7 @@ import { AdminReadService } from './admin-read.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { SettingsModule } from '../settings/settings.module';
 import { V1Controller } from './v1.controller';
+import { ReferralModule } from '../referral/referral.module';
 import { V1Service } from './v1.service';
 
 /**
@@ -29,6 +30,7 @@ import { V1Service } from './v1.service';
     AuditModule,
     SettingsModule,
     NotificationsModule,
+    ReferralModule,
   ],
   controllers: [V1Controller],
   providers: [

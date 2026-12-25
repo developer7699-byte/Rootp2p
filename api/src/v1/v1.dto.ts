@@ -5,6 +5,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  MaxLength,
   MinLength,
 } from 'class-validator';
 
@@ -19,6 +20,16 @@ export class RegisterV1Dto {
   @IsString()
   @IsNotEmpty()
   displayName!: string;
+
+  /**
+   * An invite code, from a share link's `?ref=`. Optional and never
+   * validated into an error: an unknown code must not stop a sign-up, and
+   * refusing one would tell a stranger which codes are real.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  referralCode?: string;
 }
 
 export class LoginDto {

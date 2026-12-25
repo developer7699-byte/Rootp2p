@@ -253,6 +253,13 @@
       "when": 1798211882465,
       "tag": "0035_notification_preference",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798213872784,
+      "tag": "0036_referral_code",
+      "breakpoints": true
     }
   ]
 }

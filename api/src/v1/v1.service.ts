@@ -20,6 +20,7 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { EmailOtpService } from '../auth/v1/email-otp.service';
 import { GoogleOauthService } from '../auth/v1/google-oauth.service';
+import { ReferralService } from '../referral/referral.service';
 import { NotificationService } from '../notifications/notification.service';
 import type { CapabilityKey } from '../capability/capability.types';
 import { resolveNetwork } from '../chain/chain.config';
@@ -50,6 +51,12 @@ export class V1Service {
     private readonly otp: EmailOtpService,
     private readonly google: GoogleOauthService,
     private readonly notifications: NotificationService,
+    /**
+     * Optional so the many specs that build this service by hand keep
+     * compiling. A process without it simply attributes no referrals, which
+     * is the correct degradation: nothing is recorded wrongly.
+     */
+    private readonly referrals?: ReferralService,
   ) {}
 
   /**
@@ -145,7 +152,12 @@ export class V1Service {
    * account stays PENDING_VERIFICATION and holds no session until a code
    * sent to that address comes back.
    */
-  async register(email: string, password: string, displayName: string) {
+  async register(
+    email: string,
+    password: string,
+    displayName: string,
+    referralCode?: string,
+  ) {
     let userId: string;
     try {
       const [row] = await this.db
@@ -163,6 +175,14 @@ export class V1Service {
         throw new ConflictException('That email already has an account.');
       }
       throw err;
+    }
+
+    // Attributed here, at the one moment it can be: the row exists and has
+    // no referrer yet. An unknown code resolves to null and the sign-up
+    // carries on, because a mistyped invite must not cost someone an account.
+    if (this.referrals) {
+      const referrerId = await this.referrals.resolveCode(referralCode, userId);
+      if (referrerId) await this.referrals.attribute(userId, referrerId);
     }
 
     await this.grantCustomerRole(userId);
