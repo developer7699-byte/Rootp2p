@@ -280,10 +280,18 @@ export class OrderFeedService {
       .where(eq(schema.paymentProof.orderId, orderId))
       .limit(1);
 
+    // Filtered by role too (Task 5): a QR pay order can carry a PAYER row
+    // beside this PAYEE one once a merchant accepts it, and `payeeInstruction`
+    // means the payee — the shop or customer being paid, same as always.
     const [instruction] = await this.db
       .select()
       .from(schema.orderPaymentInstruction)
-      .where(eq(schema.orderPaymentInstruction.orderId, orderId))
+      .where(
+        and(
+          eq(schema.orderPaymentInstruction.orderId, orderId),
+          eq(schema.orderPaymentInstruction.role, 'PAYEE'),
+        ),
+      )
       .limit(1);
 
     return {

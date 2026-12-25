@@ -451,3 +451,238 @@ describe('the payee instruction on a buy (PRD §6.4)', () => {
     ).resolves.toBeDefined();
   });
 });
+
+/**
+ * Task 5 (PRD §7.8). A QR pay order is an ordinary sell whose rupees go to a
+ * shop instead of the customer — `order_payment_instruction` already carries
+ * that shop as a `PAYEE` row with a null `payeeUserId`, bound at confirm. The
+ * gap this closes: nothing records which of the *merchant's own* accounts
+ * pays the shop, so there was no name for the customer to check against the
+ * shop soundbox's announcement. The accepting merchant now declares that
+ * account as a `PAYER` row, bound inside the same transaction as the bond —
+ * exactly like the buy-side payee above, and for the same reason: a merchant
+ * with no usable account must not win an order they cannot pay.
+ */
+describe('the payer instruction on a QR pay order (PRD §7.8, Task 5)', () => {
+  const BANK = {
+    type: 'BANK' as const,
+    label: 'HDFC',
+    holderName: 'Payer',
+    accountNumber: '50100198765432',
+    ifsc: 'HDFC0005678',
+  };
+  let bound: AssignmentService;
+  let methods: PaymentMethodService;
+  let qrOrders: OrderService;
+  let instructions: PaymentInstructionService;
+
+  beforeEach(() => {
+    methods = new PaymentMethodService(t.db, new AuditService(t.db));
+    instructions = new PaymentInstructionService(t.db);
+    // A separate OrderService wired with the binder, so confirm actually
+    // freezes the PAYEE row this whole describe block exercises — the
+    // top-level `orders` is deliberately built without one, for specs that
+    // do not care about payment instructions at all.
+    qrOrders = new OrderService(
+      t.db,
+      quotes,
+      posting,
+      accounts,
+      new AbandonmentService(t.db),
+      undefined,
+      instructions,
+    );
+    bound = new AssignmentService(
+      t.db,
+      quotes,
+      eligibility,
+      posting,
+      accounts,
+      fixedSettings(),
+      instructions,
+    );
+  });
+
+  async function qrSellOrder(key = 'qr-1') {
+    await fund(customerAccount, '100', `qr-customer-${key}`);
+    const quote = await quotes.create({
+      userId: customerId,
+      side: 'SELL',
+      usdtAmount: '100',
+    });
+    return qrOrders.confirm(quote.id, customerId, key, {
+      externalPayee: { upiVpa: 'shop@okhdfcbank', holderName: 'Raj Kirana Store' },
+    });
+  }
+
+  async function ordinarySellOrder(key = 'sell-1') {
+    // The customer's own payee for an ordinary sell — resolved at confirm,
+    // same as production. Only added once; a repeat call is harmless since
+    // `methods.add` does not require uniqueness across calls in this spec.
+    await methods.add(customerId, {
+      type: 'UPI' as const,
+      label: 'GPay',
+      holderName: 'Customer',
+      upiVpa: 'customer@okhdfcbank',
+    });
+    await fund(customerAccount, '100', `sell-customer-${key}`);
+    const quote = await quotes.create({
+      userId: customerId,
+      side: 'SELL',
+      usdtAmount: '100',
+    });
+    return qrOrders.confirm(quote.id, customerId, key);
+  }
+
+  async function payerRowCount(orderId: string): Promise<number> {
+    const r = await t.pool.query(
+      `SELECT count(*)::int AS n FROM order_payment_instruction
+         WHERE order_id = $1 AND role = 'PAYER'`,
+      [orderId],
+    );
+    return (r.rows[0] as { n: number }).n;
+  }
+
+  it('binds the winning merchant’s own method as the PAYER, not the PAYEE', async () => {
+    const order = await qrSellOrder();
+    const m = await merchant('payer@example.test', '110');
+    await methods.add(m.userId, BANK);
+
+    await bound.accept(order.id, m.userId, 'accept-qr');
+
+    const row = await t.pool.query(
+      `SELECT payee_user_id, role, type, account_number
+         FROM order_payment_instruction WHERE order_id = $1 AND role = 'PAYER'`,
+      [order.id],
+    );
+    expect(row.rowCount).toBe(1);
+    const inst = row.rows[0] as {
+      payee_user_id: string;
+      role: string;
+      type: string;
+      account_number: string;
+    };
+    expect(inst.role).toBe('PAYER');
+    expect(inst.payee_user_id).toBe(m.userId);
+    expect(inst.type).toBe('BANK');
+    expect(inst.account_number).toBe('50100198765432');
+
+    // The shop's own PAYEE row is untouched.
+    const payee = await t.pool.query(
+      `SELECT payee_user_id, upi_vpa FROM order_payment_instruction
+         WHERE order_id = $1 AND role = 'PAYEE'`,
+      [order.id],
+    );
+    expect(payee.rowCount).toBe(1);
+    const p = payee.rows[0] as { payee_user_id: string | null; upi_vpa: string };
+    expect(p.payee_user_id).toBeNull();
+    expect(p.upi_vpa).toBe('shop@okhdfcbank');
+  });
+
+  /**
+   * The ruling carried from the pre-flight scan: `UNIQUE(order_id, role)`
+   * replaced `UNIQUE(order_id)`, so `PaymentInstructionService.bind`'s
+   * onConflictDoNothing + read-back must stay idempotent *per role* — a
+   * retried bind must neither duplicate the PAYER row nor read back the
+   * PAYEE row already sitting beside it under the wider key.
+   *
+   * Bound directly through `instructions.bind`, not through a second
+   * `accept()` call: `AssignmentService.accept` short-circuits a retry from
+   * the same winning merchant before it ever reaches the bind again (the
+   * `taken.userId === merchantUserId` return in step 1), so a retried
+   * *accept* cannot exercise this. The re-bind guarantee belongs to the
+   * binder, and is tested there.
+   */
+  it('is idempotent: binding the PAYER twice keeps one row, beside the PAYEE untouched', async () => {
+    const order = await qrSellOrder('qr-3');
+    const m = await merchant('repeat-payer@example.test', '110');
+    const method = await methods.add(m.userId, BANK);
+    const other = await methods.add(m.userId, {
+      type: 'UPI' as const,
+      label: 'GPay',
+      holderName: 'Payer',
+      upiVpa: 'payer@okaxis',
+    });
+
+    const first = await instructions.bind(order.id, m.userId, {
+      methodId: method.id,
+      role: 'PAYER',
+    });
+    // A second bind — even naming a *different* method — must not rewrite
+    // the snapshot. Same guarantee the PAYEE side already has (Task 3).
+    const second = await instructions.bind(order.id, m.userId, {
+      methodId: other.id,
+      role: 'PAYER',
+    });
+
+    expect(second).toEqual(first);
+    expect(first.role).toBe('PAYER');
+    expect(first.accountNumber).toBe('50100198765432');
+    expect(await payerRowCount(order.id)).toBe(1);
+
+    const payee = await t.pool.query(
+      `SELECT count(*)::int AS n FROM order_payment_instruction
+         WHERE order_id = $1 AND role = 'PAYEE'`,
+      [order.id],
+    );
+    expect((payee.rows[0] as { n: number }).n).toBe(1);
+  });
+
+  it('refuses a QR pay accept from a merchant with no method, moving nothing', async () => {
+    const order = await qrSellOrder('qr-2');
+    const m = await merchant('nomethod-qr@example.test', '110');
+
+    await expect(
+      bound.accept(order.id, m.userId, 'accept-qr-nomethod'),
+    ).rejects.toThrow(/NO_PAYMENT_METHOD/);
+
+    const assigned = await t.pool.query(
+      `SELECT 1 FROM merchant_assignment WHERE order_id = $1`,
+      [order.id],
+    );
+    expect(assigned.rowCount).toBe(0);
+    expect(Number(await balances.balance(m.accountId, 'BONDED'))).toBe(0);
+    expect(await payerRowCount(order.id)).toBe(0);
+    const status = await t.pool.query(
+      `SELECT status FROM p2p_order WHERE id = $1`,
+      [order.id],
+    );
+    expect((status.rows[0] as { status: string }).status).toBe(
+      'AWAITING_MERCHANT',
+    );
+
+    // A second merchant who has a method can still win the same order.
+    const m2 = await merchant('hasmethod-qr@example.test', '110');
+    await methods.add(m2.userId, BANK);
+    await expect(
+      bound.accept(order.id, m2.userId, 'accept-qr-win'),
+    ).resolves.toBeDefined();
+  });
+
+  it('records no payer instrument for an ordinary sell', async () => {
+    const order = await ordinarySellOrder();
+    const m = await merchant('ordinary@example.test', '110');
+    // Has a method, so a payer row would appear here if the external check
+    // were not in fact gating it — this merchant simply never needed it.
+    await methods.add(m.userId, BANK);
+
+    await bound.accept(order.id, m.userId, 'accept-ordinary');
+
+    expect(await payerRowCount(order.id)).toBe(0);
+  });
+
+  it('refuses a method that does not belong to the accepting merchant', async () => {
+    const order = await qrSellOrder('qr-4');
+    const m = await merchant('legit@example.test', '110');
+    const stranger = await merchant('stranger-method@example.test', '110');
+    const theirs = await methods.add(stranger.userId, BANK);
+
+    await expect(
+      bound.accept(order.id, m.userId, 'accept-qr-stolen', {
+        paymentMethodId: theirs.id,
+      }),
+    ).rejects.toThrow(/NO_PAYMENT_METHOD/);
+
+    expect(await payerRowCount(order.id)).toBe(0);
+  });
+});

@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../db/schema';
 import { AccountService, DRIZZLE } from '../ledger/account.service';
@@ -37,6 +37,12 @@ export class AssignmentService {
      * Optional like the broadcaster. On a buy the merchant receives the rupees,
      * so their INR payee is frozen inside this transaction before the bond —
      * a merchant with no method cannot win an order they could not be paid on.
+     *
+     * On a QR pay sell (Task 5) the rupees go to a shop, not the merchant, so
+     * there is nothing to bind there — instead the merchant declares which of
+     * their own accounts they will pay the shop from, as a PAYER row beside
+     * the shop's PAYEE one, so the customer can read a name back against the
+     * shop soundbox's announcement.
      */
     private readonly payees?: PaymentInstructionBinder,
   ) {}
@@ -117,6 +123,21 @@ export class AssignmentService {
           methodId: options.paymentMethodId,
           tx,
         });
+      } else if (this.payees && owed.bucket === 'BONDED') {
+        // A sell's PAYEE row already exists from confirm. Only a QR pay
+        // order's is external (no platform user on the other end) — an
+        // ordinary sell's payee is a customer, who needs nothing from the
+        // merchant here. Same reasoning as the buy branch: inside `tx`,
+        // before the bond, so a merchant with no paying account rolls the
+        // whole accept back rather than winning an order they cannot pay.
+        const toAShop = await this.payeeIsExternal(tx, orderId);
+        if (toAShop) {
+          await this.payees.bind(orderId, merchantUserId, {
+            methodId: options.paymentMethodId,
+            role: 'PAYER',
+            tx,
+          });
+        }
       }
 
       // 6. UNIQUE(order_id) is the second arbiter, in case the row lock is
@@ -140,6 +161,27 @@ export class AssignmentService {
 
       return assignment;
     });
+  }
+
+  /**
+   * Whether a sell's rupees go to a shop with no account here (UPI QR pay,
+   * PRD §7.8), read from the PAYEE row every sell already carries from
+   * confirm (`OrderService.confirm`). A null `payeeUserId` there is exactly
+   * what `PaymentInstructionService.fromExternalPayee` writes; an ordinary
+   * sell's payee is a platform customer and is never null.
+   */
+  private async payeeIsExternal(tx: Db, orderId: string): Promise<boolean> {
+    const [row] = await tx
+      .select({ payeeUserId: schema.orderPaymentInstruction.payeeUserId })
+      .from(schema.orderPaymentInstruction)
+      .where(
+        and(
+          eq(schema.orderPaymentInstruction.orderId, orderId),
+          eq(schema.orderPaymentInstruction.role, 'PAYEE'),
+        ),
+      )
+      .limit(1);
+    return row !== undefined && row.payeeUserId === null;
   }
 
   /**

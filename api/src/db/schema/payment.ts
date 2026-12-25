@@ -7,7 +7,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { paymentMethodType } from './enums';
+import { paymentInstructionRole, paymentMethodType } from './enums';
 import { user } from './identity';
 import { p2pOrder } from './p2p';
 
@@ -61,30 +61,54 @@ export const paymentMethod = pgTable(
  * like the quote snapshot (PRD §7): a later edit or deletion of the source
  * method must not change where a historical order said to pay.
  */
-export const orderPaymentInstruction = pgTable('order_payment_instruction', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  orderId: uuid('order_id')
-    .notNull()
-    .unique()
-    .references(() => p2pOrder.id),
-  /**
-   * The platform user who receives the rupees, when there is one.
-   *
-   * Null for a scan-and-pay order, where the rupees go to a shop that has
-   * no account here. The instruction still says exactly where to pay —
-   * `upiVpa` and `holderName` — which is all the merchant needs. What a
-   * null means is that nobody on this side can be asked to confirm receipt,
-   * and on a sell the confirmer is the customer anyway.
-   */
-  payeeUserId: uuid('payee_user_id').references(() => user.id),
-  /** Trace back to the source; nullable because the method may later be removed. */
-  sourceMethodId: uuid('source_method_id').references(() => paymentMethod.id),
-  type: paymentMethodType('type').notNull(),
-  holderName: text('holder_name').notNull(),
-  accountNumber: text('account_number'),
-  ifsc: text('ifsc'),
-  upiVpa: text('upi_vpa'),
-  chosenAt: timestamp('chosen_at', { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const orderPaymentInstruction = pgTable(
+  'order_payment_instruction',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => p2pOrder.id),
+    /**
+     * Which side of the money this row describes (Task 5). `PAYEE` is the
+     * existing meaning: who receives the rupees. `PAYER` is new: on a QR pay
+     * order the accepting merchant's own account, paying the shop out of
+     * pocket — recorded so the customer can read a name back against the
+     * shop soundbox's announcement.
+     */
+    role: paymentInstructionRole('role').notNull().default('PAYEE'),
+    /**
+     * The platform user this row is about: who receives the rupees for a
+     * `PAYEE` row, or the merchant paying for a `PAYER` row.
+     *
+     * Null only on a `PAYEE` row for a scan-and-pay order, where the rupees
+     * go to a shop that has no account here. The instruction still says
+     * exactly where to pay — `upiVpa` and `holderName` — which is all the
+     * merchant needs. A `PAYER` row is always a platform merchant, so it is
+     * never null.
+     */
+    payeeUserId: uuid('payee_user_id').references(() => user.id),
+    /** Trace back to the source; nullable because the method may later be removed. */
+    sourceMethodId: uuid('source_method_id').references(
+      () => paymentMethod.id,
+    ),
+    type: paymentMethodType('type').notNull(),
+    holderName: text('holder_name').notNull(),
+    accountNumber: text('account_number'),
+    ifsc: text('ifsc'),
+    upiVpa: text('upi_vpa'),
+    chosenAt: timestamp('chosen_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    // One instruction per order per role: a PAYEE row and, on a QR pay
+    // order only, a PAYER row beside it. Was UNIQUE(order_id) alone before
+    // Task 5; `PaymentInstructionService.bind`'s onConflictDoNothing +
+    // read-back re-bind stays correct against this wider key because it
+    // always reads back filtered by both order_id and role.
+    uniqueIndex('order_payment_instruction_order_role_idx').on(
+      t.orderId,
+      t.role,
+    ),
+  ],
+);

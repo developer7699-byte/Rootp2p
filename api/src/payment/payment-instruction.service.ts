@@ -15,8 +15,12 @@ const MAX_HOLDER_NAME = 120;
 
 type Db = NodePgDatabase<typeof schema>;
 
+export type PaymentInstructionRole = 'PAYEE' | 'PAYER';
+
 export interface PaymentInstructionView {
   orderId: string;
+  /** Which side of the money this row describes (Task 5). */
+  role: PaymentInstructionRole;
   /** Null for a shop with no account here (UPI QR pay, PRD §7.8). */
   payeeUserId: string | null;
   type: 'BANK' | 'UPI';
@@ -43,6 +47,14 @@ export interface BindOptions {
   externalPayee?: ExternalPayee;
   /** Run inside the caller's transaction, so a bind and a bond commit together. */
   tx?: Db;
+  /**
+   * Which side of the money this bind is for. Defaults to `PAYEE` — the
+   * original, and still by far the common, meaning. `PAYER` is UPI QR pay
+   * only (Task 5): the accepting merchant's own account, paying the shop
+   * out of pocket, so the customer can read the same name the shop's
+   * soundbox will announce.
+   */
+  role?: PaymentInstructionRole;
 }
 
 /**
@@ -59,11 +71,13 @@ export interface PaymentInstructionBinder {
 }
 
 /**
- * Freezes the payee's INR destination onto an order (PRD §6.3/§6.4). The
- * snapshot is law like the quote (PRD §7): once bound, editing or removing the
- * source method cannot change where a historical order said to pay. Binding is
- * idempotent — one instruction per order — so a retried confirm or accept
- * neither duplicates nor rewrites it.
+ * Freezes an INR destination onto an order (PRD §6.3/§6.4) — a payee's, on
+ * every path but one, and a QR pay merchant's own paying account (Task 5) on
+ * that one. The snapshot is law like the quote (PRD §7): once bound, editing
+ * or removing the source method cannot change what a historical order said.
+ * Binding is idempotent per role — one PAYEE row and, on a QR pay order, one
+ * PAYER beside it — so a retried confirm or accept neither duplicates nor
+ * rewrites either.
  */
 @Injectable()
 export class PaymentInstructionService implements PaymentInstructionBinder {
@@ -80,10 +94,17 @@ export class PaymentInstructionService implements PaymentInstructionBinder {
       );
     }
 
+    const role = opts.role ?? 'PAYEE';
     const db = opts.tx ?? this.db;
     const values = opts.externalPayee
-      ? this.fromExternalPayee(orderId, opts.externalPayee)
-      : await this.fromStoredMethod(db, orderId, payeeUserId, opts.methodId);
+      ? this.fromExternalPayee(orderId, opts.externalPayee, role)
+      : await this.fromStoredMethod(
+          db,
+          orderId,
+          payeeUserId,
+          role,
+          opts.methodId,
+        );
 
     const [row] = await db
       .insert(schema.orderPaymentInstruction)
@@ -93,11 +114,19 @@ export class PaymentInstructionService implements PaymentInstructionBinder {
 
     if (row) return toView(row);
 
-    // Already bound (a retried confirm/accept). The first binding stands.
+    // Already bound for this role (a retried confirm/accept). The first
+    // binding for that role stands. Filtered by role too, now that an order
+    // can carry both a PAYEE and a PAYER row — reading back by order_id
+    // alone would pick whichever row Postgres happened to return first.
     const [existing] = await db
       .select()
       .from(schema.orderPaymentInstruction)
-      .where(eq(schema.orderPaymentInstruction.orderId, orderId))
+      .where(
+        and(
+          eq(schema.orderPaymentInstruction.orderId, orderId),
+          eq(schema.orderPaymentInstruction.role, role),
+        ),
+      )
       .limit(1);
     return toView(existing);
   }
@@ -113,6 +142,7 @@ export class PaymentInstructionService implements PaymentInstructionBinder {
   private fromExternalPayee(
     orderId: string,
     externalPayee: ExternalPayee,
+    role: PaymentInstructionRole,
   ): typeof schema.orderPaymentInstruction.$inferInsert {
     const vpa = externalPayee.upiVpa.trim().toLowerCase();
     if (!VPA.test(vpa)) {
@@ -123,6 +153,7 @@ export class PaymentInstructionService implements PaymentInstructionBinder {
 
     return {
       orderId,
+      role,
       payeeUserId: null,
       sourceMethodId: null,
       type: 'UPI',
@@ -137,11 +168,13 @@ export class PaymentInstructionService implements PaymentInstructionBinder {
     db: Db,
     orderId: string,
     payeeUserId: string,
+    role: PaymentInstructionRole,
     methodId?: string,
   ): Promise<typeof schema.orderPaymentInstruction.$inferInsert> {
-    const method = await this.resolve(db, payeeUserId, methodId);
+    const method = await this.resolve(db, payeeUserId, role, methodId);
     return {
       orderId,
+      role,
       payeeUserId,
       sourceMethodId: method.id,
       type: method.type,
@@ -155,6 +188,7 @@ export class PaymentInstructionService implements PaymentInstructionBinder {
   private async resolve(
     db: Db,
     payeeUserId: string,
+    role: PaymentInstructionRole,
     methodId?: string,
   ): Promise<typeof schema.paymentMethod.$inferSelect> {
     const where = methodId
@@ -176,9 +210,14 @@ export class PaymentInstructionService implements PaymentInstructionBinder {
       .limit(1);
 
     if (!row) {
+      if (methodId) {
+        throw new UnprocessableEntityException(
+          'NO_PAYMENT_METHOD: that payment method is not available.',
+        );
+      }
       throw new UnprocessableEntityException(
-        methodId
-          ? 'NO_PAYMENT_METHOD: that payment method is not available.'
+        role === 'PAYER'
+          ? 'NO_PAYMENT_METHOD: add a bank or UPI method to pay the shop from.'
           : 'NO_PAYMENT_METHOD: add a bank or UPI method to receive the rupees.',
       );
     }
@@ -191,6 +230,7 @@ function toView(
 ): PaymentInstructionView {
   return {
     orderId: row.orderId,
+    role: row.role,
     payeeUserId: row.payeeUserId,
     type: row.type,
     holderName: row.holderName,

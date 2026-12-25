@@ -5,7 +5,7 @@ import {
   Injectable,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../db/schema';
 import { DRIZZLE } from '../ledger/account.service';
@@ -248,10 +248,18 @@ export class PayService {
     order: Order,
     quote: QuoteSnapshot,
   ): Promise<PayPaymentView> {
+    // Filtered by role too (Task 5): once a merchant accepts, this order can
+    // carry a PAYER row beside the shop's PAYEE one — the shop's name and
+    // VPA are what the customer reads here, regardless of accept state.
     const [instruction] = await this.db
       .select()
       .from(schema.orderPaymentInstruction)
-      .where(eq(schema.orderPaymentInstruction.orderId, order.id))
+      .where(
+        and(
+          eq(schema.orderPaymentInstruction.orderId, order.id),
+          eq(schema.orderPaymentInstruction.role, 'PAYEE'),
+        ),
+      )
       .limit(1);
 
     return {
