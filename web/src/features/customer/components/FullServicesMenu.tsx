@@ -12,7 +12,6 @@ import {
   Gift,
   Smartphone,
   Users,
-  Crown,
   Mail,
   BarChart3,
   Store,
@@ -46,7 +45,6 @@ interface FullServicesMenuProps {
   onOpenPayoutApi?: () => void
   onOpenGiftCardApi?: () => void
   onOpenBulkPayout?: () => void
-  onOpenAffiliate?: () => void
 }
 
 export function FullServicesMenu({
@@ -61,7 +59,6 @@ export function FullServicesMenu({
   onOpenPayoutApi,
   onOpenGiftCardApi,
   onOpenBulkPayout,
-  onOpenAffiliate,
 }: FullServicesMenuProps) {
   const { unreadCount } = useNotifications()
 
@@ -107,7 +104,6 @@ export function FullServicesMenu({
       title: 'Earn & Rewards',
       items: [
         { id: 'refer', label: 'Refer & Earn', icon: Users, to: '/customer/referrals' },
-        { id: 'affiliate', label: 'Affiliate', icon: Crown, action: onOpenAffiliate },
       ],
     },
     {
