@@ -36,6 +36,7 @@ import {
   BulkPayoutModal,
   AffiliateModal,
 } from './components/InfoModals'
+import { GiftCardApiModal } from './components/GiftCardApiModal'
 
 // Trim an 18-dp money string to 2 dp for display, by string slicing only —
 // never Number()/parseFloat on money (PRD §5.1).
@@ -65,6 +66,7 @@ export function CustomerDashboard() {
   const [isAboutOpen, setIsAboutOpen] = useState(false)
   const [isMerchantOpen, setIsMerchantOpen] = useState(false)
   const [isPayoutApiOpen, setIsPayoutApiOpen] = useState(false)
+  const [isGiftCardApiOpen, setIsGiftCardApiOpen] = useState(false)
   const [isBulkPayoutOpen, setIsBulkPayoutOpen] = useState(false)
   const [isAffiliateOpen, setIsAffiliateOpen] = useState(false)
 
@@ -199,6 +201,7 @@ export function CustomerDashboard() {
             onOpenAbout={() => setIsAboutOpen(true)}
             onOpenMerchant={() => setIsMerchantOpen(true)}
             onOpenPayoutApi={() => setIsPayoutApiOpen(true)}
+            onOpenGiftCardApi={() => setIsGiftCardApiOpen(true)}
             onOpenBulkPayout={() => setIsBulkPayoutOpen(true)}
             onOpenAffiliate={() => setIsAffiliateOpen(true)}
           />
@@ -381,6 +384,13 @@ export function CustomerDashboard() {
         isOpen={isPayoutApiOpen}
         onClose={() => setIsPayoutApiOpen(false)}
       />
+
+      {isGiftCardApiOpen && (
+        <GiftCardApiModal
+          isOpen
+          onClose={() => setIsGiftCardApiOpen(false)}
+        />
+      )}
 
       <BulkPayoutModal
         isOpen={isBulkPayoutOpen}

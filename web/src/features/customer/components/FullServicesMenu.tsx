@@ -44,6 +44,7 @@ interface FullServicesMenuProps {
   onOpenAbout?: () => void
   onOpenMerchant?: () => void
   onOpenPayoutApi?: () => void
+  onOpenGiftCardApi?: () => void
   onOpenBulkPayout?: () => void
   onOpenAffiliate?: () => void
 }
@@ -58,6 +59,7 @@ export function FullServicesMenu({
   onOpenAbout,
   onOpenMerchant,
   onOpenPayoutApi,
+  onOpenGiftCardApi,
   onOpenBulkPayout,
   onOpenAffiliate,
 }: FullServicesMenuProps) {
@@ -113,6 +115,7 @@ export function FullServicesMenu({
       items: [
         { id: 'merchant', label: 'Merchant Desk', icon: Store, to: '/merchant/dashboard', badge: 'Live', badgeColor: 'bg-[#f7a83b] text-slate-950 font-black' },
         { id: 'payout-api', label: 'Payout API', icon: Link2, action: onOpenPayoutApi },
+        { id: 'gift-card-api', label: 'Gift Card API', icon: Gift, action: onOpenGiftCardApi },
         // Hidden for now — uncomment to re-enable Bulk Payout
         // { id: 'bulk-payout', label: 'Bulk Payout', icon: Layers, action: onOpenBulkPayout },
       ],

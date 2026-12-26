@@ -283,12 +283,6 @@ export function PayoutApiModal({ isOpen, onClose }: { isOpen: boolean; onClose: 
   )
 }
 
-/* =========================================================================
-   3B. GIFT CARD API APPLICATION MODAL
-   ========================================================================= */
-const BUSINESS_ADMIN_EMAIL = 'support@rootp2p.com'
-const GIFT_API_TELEGRAM_URL = 'https://t.me/Rootp2pofficial'
-
 export function BulkPayoutModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
   if (!isOpen) return null
 
