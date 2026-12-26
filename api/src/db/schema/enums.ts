@@ -173,6 +173,18 @@ export const authoritativeSide = pgEnum('authoritative_side', [
 export const paymentMethodType = pgEnum('payment_method_type', ['BANK', 'UPI']);
 
 /**
+ * UPI QR pay (PRD §7.8, Task 5). `order_payment_instruction` now holds two
+ * rows for a scan-and-pay order: the shop's `PAYEE` destination, bound at
+ * confirm, and the accepting merchant's own `PAYER` account — the one the
+ * shop's soundbox will announce a name against. Every pre-existing row is a
+ * `PAYEE`; `PAYER` exists only on the QR pay path.
+ */
+export const paymentInstructionRole = pgEnum('payment_instruction_role', [
+  'PAYEE',
+  'PAYER',
+]);
+
+/**
  * docs/decisions/2026-12-05-phase-2-store-and-recharge.md. The provider's own
  * order states, mirrored one for one, so nothing has to be translated at the
  * seam: an order we cannot map is an order whose money nobody can account

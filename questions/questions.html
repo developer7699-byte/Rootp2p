@@ -90,7 +90,7 @@ ROUNDS.filter(r => !r.done).forEach(r => {          // carry over the old single
 });
 const stateFor = r => (store[r.id] ||= {});
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch {} };
-const esc = s => s.replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
 
 function pickLine(q, pick, note) {
   if (pick == null || q.o[pick] === undefined) return "<i>not answered</i>";

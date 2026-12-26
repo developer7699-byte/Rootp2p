@@ -1,4 +1,7 @@
-import { UnprocessableEntityException } from '@nestjs/common';
+import {
+  BadRequestException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import type { Pool } from 'pg';
 import { AuditService } from '../audit/audit.service';
 import { makeTestDb, seedUser, type TestDb } from '../ledger/test-db';
@@ -122,4 +125,175 @@ it('is idempotent: binding twice keeps one instruction', async () => {
     [orderId],
   );
   expect((count.rows[0] as { n: number }).n).toBe(1);
+});
+
+/**
+ * UPI QR pay (scan-and-pay): the rupees go to a shop that has no account
+ * here. There is no user to resolve a stored method against, so the
+ * instruction is built straight from what the QR said rather than from
+ * `payment_method` (PRD §7.8).
+ */
+it('binds an external payee — a shop with no account here', async () => {
+  const orderId = await seedOrder(t.pool, payeeId);
+
+  const bound = await instructions.bind(orderId, payeeId, {
+    externalPayee: {
+      upiVpa: 'shop@okhdfcbank',
+      holderName: 'Raj Kirana Store',
+    },
+  });
+
+  expect(bound.payeeUserId).toBeNull();
+  expect(bound.type).toBe('UPI');
+  expect(bound.upiVpa).toBe('shop@okhdfcbank');
+  expect(bound.holderName).toBe('Raj Kirana Store');
+  expect(bound.accountNumber).toBeNull();
+  expect(bound.ifsc).toBeNull();
+});
+
+it('lower-cases the external VPA — VPAs are case-insensitive', async () => {
+  const orderId = await seedOrder(t.pool, payeeId);
+
+  const bound = await instructions.bind(orderId, payeeId, {
+    externalPayee: {
+      upiVpa: 'Shop@OkHDFCBank',
+      holderName: 'Raj Kirana Store',
+    },
+  });
+
+  expect(bound.upiVpa).toBe('shop@okhdfcbank');
+});
+
+/**
+ * Defence in depth (not `parseUpiQr`'s trust boundary, which already
+ * checked this): `bind` is the one place every path to this immutable row
+ * passes through, so it refuses a shape no VPA can have rather than
+ * freezing it onto an order a human will be told to pay.
+ */
+it('refuses an external payee whose VPA has no usable shape', async () => {
+  const orderId = await seedOrder(t.pool, payeeId);
+
+  await expect(
+    instructions.bind(orderId, payeeId, {
+      externalPayee: { upiVpa: 'not-a-vpa', holderName: 'Raj Kirana Store' },
+    }),
+  ).rejects.toThrow(BadRequestException);
+
+  const count = await t.pool.query(
+    `SELECT count(*)::int AS n FROM order_payment_instruction WHERE order_id = $1`,
+    [orderId],
+  );
+  expect((count.rows[0] as { n: number }).n).toBe(0);
+});
+
+it('caps an external payee’s claimed name at 120 characters', async () => {
+  const orderId = await seedOrder(t.pool, payeeId);
+  const longName = 'A'.repeat(200);
+
+  const bound = await instructions.bind(orderId, payeeId, {
+    externalPayee: { upiVpa: 'shop@okhdfcbank', holderName: longName },
+  });
+
+  expect(bound.holderName).toBe('A'.repeat(120));
+});
+
+it('refuses to bind both a stored method and an external payee', async () => {
+  // A real, bindable method — so if the guard were removed, this call would
+  // otherwise *succeed* down the stored-method path, and the test would
+  // have to be failing for the guard's reason rather than a database error.
+  const mine = await methods.add(payeeId, BANK);
+  const orderId = await seedOrder(t.pool, payeeId);
+
+  await expect(
+    instructions.bind(orderId, payeeId, {
+      methodId: mine.id,
+      externalPayee: {
+        upiVpa: 'shop@okhdfcbank',
+        holderName: 'Raj Kirana Store',
+      },
+    }),
+  ).rejects.toThrow(BadRequestException);
+  await expect(
+    instructions.bind(orderId, payeeId, {
+      methodId: mine.id,
+      externalPayee: {
+        upiVpa: 'shop@okhdfcbank',
+        holderName: 'Raj Kirana Store',
+      },
+    }),
+  ).rejects.toThrow(/never both/);
+
+  // Nothing was frozen onto the order by either rejected attempt.
+  const count = await t.pool.query(
+    `SELECT count(*)::int AS n FROM order_payment_instruction WHERE order_id = $1`,
+    [orderId],
+  );
+  expect((count.rows[0] as { n: number }).n).toBe(0);
+});
+
+/**
+ * The shop's own QR, kept so the merchant can be shown the identical code
+ * rather than a lossy one rebuilt from the VPA alone — a regenerated QR
+ * drops the merchant parameters (`mc`, `tr`, `sign`) and scans as a plain
+ * transfer instead of a merchant payment.
+ */
+it('stores the scanned QR payload beside the external payee', async () => {
+  const orderId = await seedOrder(t.pool, payeeId);
+  const payload =
+    'upi://pay?pa=shop@okhdfcbank&pn=Raj%20Kirana&mc=5411&tr=TR123&sign=abc';
+
+  const bound = await instructions.bind(orderId, payeeId, {
+    externalPayee: {
+      upiVpa: 'shop@okhdfcbank',
+      holderName: 'Raj Kirana Store',
+      qrPayload: payload,
+    },
+  });
+
+  expect(bound.qrPayload).toBe(payload);
+});
+
+/**
+ * Defence in depth, like the VPA shape check above: a payload whose own
+ * `pa` is a different shop would put a QR on the merchant's screen that
+ * pays somebody other than the payee frozen beside it. The row still binds
+ * — the payment is good, the VPA line is what it always was — but the
+ * contradicting QR is not kept.
+ */
+it('drops a QR payload that names a different shop than the payee', async () => {
+  const orderId = await seedOrder(t.pool, payeeId);
+
+  const bound = await instructions.bind(orderId, payeeId, {
+    externalPayee: {
+      upiVpa: 'shop@okhdfcbank',
+      holderName: 'Raj Kirana Store',
+      qrPayload: 'upi://pay?pa=someone-else@okaxis&pn=Not%20The%20Shop',
+    },
+  });
+
+  expect(bound.upiVpa).toBe('shop@okhdfcbank');
+  expect(bound.qrPayload).toBeNull();
+});
+
+it('drops a QR payload that is not a UPI QR at all', async () => {
+  const orderId = await seedOrder(t.pool, payeeId);
+
+  const bound = await instructions.bind(orderId, payeeId, {
+    externalPayee: {
+      upiVpa: 'shop@okhdfcbank',
+      holderName: 'Raj Kirana Store',
+      qrPayload: 'https://example.test/not-a-qr',
+    },
+  });
+
+  expect(bound.qrPayload).toBeNull();
+});
+
+it('binds a stored method with no QR payload', async () => {
+  await methods.add(payeeId, BANK);
+  const orderId = await seedOrder(t.pool, payeeId);
+
+  const bound = await instructions.bind(orderId, payeeId);
+
+  expect(bound.qrPayload).toBeNull();
 });

@@ -42,9 +42,10 @@ export function MerchantAvailable() {
   }
 
   const accept = useMutation({
-    mutationFn: (o: FeedOrder) => acceptOrder(o.orderId, keyFor(o.orderId)),
+    mutationFn: ({ order: o, paymentMethodId }: { order: FeedOrder; paymentMethodId?: string }) =>
+      acceptOrder(o.orderId, keyFor(o.orderId), paymentMethodId),
     onMutate: () => setAcceptError(null),
-    onSuccess: (_d, o) => {
+    onSuccess: (_d, { order: o }) => {
       keyRef.current = newIdempotencyKey()
       keyOrderRef.current = null
       setSelectedOrder(null)
@@ -176,7 +177,7 @@ export function MerchantAvailable() {
         order={selectedOrder}
         isOpen={!!selectedOrder}
         onClose={closeModal}
-        onConfirm={() => selectedOrder && accept.mutate(selectedOrder)}
+        onConfirm={(paymentMethodId) => selectedOrder && accept.mutate({ order: selectedOrder, paymentMethodId })}
         pending={accept.isPending}
         error={acceptError}
       />

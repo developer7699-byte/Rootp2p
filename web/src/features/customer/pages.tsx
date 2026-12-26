@@ -288,6 +288,15 @@ export function PayHome() {
         </div>
       </div>
 
+      {/* Your own QR payments — the real list, separate from this demo hub */}
+      <Link
+        to="/customer/pay/payments"
+        className="flex items-center justify-between p-3.5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-emerald-500/40 transition-all shadow-2xs"
+      >
+        <span>Your QR payments</span>
+        <ChevronRight className="w-4 h-4 text-slate-400" />
+      </Link>
+
       {/* Direct UPI ID Entry Form */}
       <form
         onSubmit={handleProceedUpi}

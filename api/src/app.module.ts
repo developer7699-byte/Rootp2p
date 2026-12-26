@@ -25,6 +25,7 @@ import { ChainModule } from './chain/chain.module';
 import { DisputesModule } from './disputes/disputes.module';
 import { WalletV1Module } from './wallet/v1/wallet-v1.module';
 import { PaymentModule } from './payment/payment.module';
+import { PayModule } from './pay/pay.module';
 import { RechargeModule } from './recharge/recharge.module';
 import { StoreModule } from './store/store.module';
 import { RequestContextMiddleware } from './common/request-context.middleware';
@@ -63,6 +64,7 @@ import { RequestContextMiddleware } from './common/request-context.middleware';
     JobsModule,
     WalletV1Module,
     PaymentModule,
+    PayModule,
     StoreModule,
     RechargeModule,
     InternalModule,

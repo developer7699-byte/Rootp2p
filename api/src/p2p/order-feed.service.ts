@@ -4,7 +4,17 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, desc, eq, isNull, ne, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../db/schema';
 import { DRIZZLE } from '../ledger/account.service';
@@ -37,12 +47,25 @@ export interface FeedOrder {
 
 /** Where the rupees go, frozen onto the order (PRD §6.3/§6.4). */
 export interface PayeeInstruction {
-  payeeUserId: string;
+  /**
+   * Null for a shop with no account here (UPI QR pay, PRD §7.8) — `upiVpa`
+   * and `holderName` still say exactly where to pay. A null here means
+   * nobody on this side can be asked to confirm receipt; on a sell the
+   * confirmer is the customer regardless of who the rupees reach.
+   */
+  payeeUserId: string | null;
   type: 'BANK' | 'UPI';
   holderName: string;
   accountNumber: string | null;
   ifsc: string | null;
   upiVpa: string | null;
+  /**
+   * The shop's own QR payload, when this order's rupees go to a scanned
+   * shop. The merchant screen renders this code itself rather than one
+   * rebuilt from `upiVpa`: a rebuilt QR drops `mc`, `tr` and `sign` and
+   * scans as a plain transfer. Null on every ordinary order.
+   */
+  qrPayload: string | null;
 }
 
 /** One order as a party to it sees it, snapshot included. */
@@ -203,9 +226,17 @@ export class OrderFeedService {
         schema.merchantAssignment,
         eq(schema.merchantAssignment.orderId, schema.p2pOrder.id),
       )
+      // Joined on the UTR row specifically (Task 6 review finding 2): an
+      // evidence screenshot can now land its own `payment_proof` row, with
+      // `utr` null, beside the one `submitUtr` writes. Without this filter
+      // in the join condition — a WHERE clause would turn the LEFT JOIN
+      // back into an INNER one — an order with both rows came back twice.
       .leftJoin(
         schema.paymentProof,
-        eq(schema.paymentProof.orderId, schema.p2pOrder.id),
+        and(
+          eq(schema.paymentProof.orderId, schema.p2pOrder.id),
+          isNotNull(schema.paymentProof.utr),
+        ),
       )
       .where(
         or(
@@ -268,16 +299,33 @@ export class OrderFeedService {
       throw new ForbiddenException('That order is not yours.');
     }
 
+    // `utr IS NOT NULL` (Task 6 review finding 2): an evidence screenshot
+    // can land its own row with `utr` null, and an unfiltered `.limit(1)`
+    // here could read that one back instead of the row carrying the actual
+    // payment reference.
     const [proof] = await this.db
       .select({ utr: schema.paymentProof.utr })
       .from(schema.paymentProof)
-      .where(eq(schema.paymentProof.orderId, orderId))
+      .where(
+        and(
+          eq(schema.paymentProof.orderId, orderId),
+          isNotNull(schema.paymentProof.utr),
+        ),
+      )
       .limit(1);
 
+    // Filtered by role too (Task 5): a QR pay order can carry a PAYER row
+    // beside this PAYEE one once a merchant accepts it, and `payeeInstruction`
+    // means the payee — the shop or customer being paid, same as always.
     const [instruction] = await this.db
       .select()
       .from(schema.orderPaymentInstruction)
-      .where(eq(schema.orderPaymentInstruction.orderId, orderId))
+      .where(
+        and(
+          eq(schema.orderPaymentInstruction.orderId, orderId),
+          eq(schema.orderPaymentInstruction.role, 'PAYEE'),
+        ),
+      )
       .limit(1);
 
     return {
@@ -300,6 +348,7 @@ export class OrderFeedService {
             accountNumber: instruction.accountNumber,
             ifsc: instruction.ifsc,
             upiVpa: instruction.upiVpa,
+            qrPayload: instruction.qrPayload,
           }
         : null,
       broadcastAt: row.order.broadcastAt,

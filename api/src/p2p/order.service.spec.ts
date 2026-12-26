@@ -14,6 +14,9 @@ import { AbandonmentService } from './abandonment.service';
 import { OrderService } from './order.service';
 import { fixedSettings } from '../settings/platform-settings';
 import { QuoteService } from './quote.service';
+import { AuditService } from '../audit/audit.service';
+import { PaymentInstructionService } from '../payment/payment-instruction.service';
+import { PaymentMethodService } from '../payment/payment-method.service';
 
 let t: TestDb;
 let accounts: AccountService;
@@ -187,6 +190,105 @@ describe('confirming an order (PRD §6.3, §6.4)', () => {
     const r = await t.pool.query(`SELECT status FROM p2p_order`);
     const rows = r.rows as { status: string }[];
     expect(rows.every((row) => row.status !== 'AWAITING_MERCHANT')).toBe(true);
+  });
+});
+
+/**
+ * UPI QR pay (PRD §7.8): a sell order may point its rupees at a shop that
+ * has no account here, instead of back at the customer. The engine must be
+ * unmoved on the ordinary path — Review Focus 4 — while making the shop
+ * path work for a customer who has registered no payment method at all,
+ * because the whole point of scan-and-pay is that they never need one.
+ */
+describe('binding the sell payee — plain customer vs. a shop (PRD §6.3 / §7.8)', () => {
+  let instructions: PaymentInstructionService;
+  let methods: PaymentMethodService;
+  let withPayee: OrderService;
+
+  beforeEach(() => {
+    instructions = new PaymentInstructionService(t.db);
+    methods = new PaymentMethodService(t.db, new AuditService(t.db));
+    withPayee = new OrderService(
+      t.db,
+      quotes,
+      posting,
+      accounts,
+      new AbandonmentService(t.db),
+      undefined,
+      instructions,
+    );
+  });
+
+  it('an ordinary sell still binds the customer’s own stored method', async () => {
+    await fund('100');
+    await methods.add(customerId, {
+      type: 'UPI',
+      label: 'GPay',
+      holderName: 'Customer Name',
+      upiVpa: 'customer@okaxis',
+    });
+    const quote = await sellQuote();
+
+    const order = await withPayee.confirm(
+      quote.id,
+      customerId,
+      'payee-plain-1',
+    );
+
+    expect(order.status).toBe('AWAITING_MERCHANT');
+    const row = await t.pool.query(
+      `SELECT payee_user_id, upi_vpa FROM order_payment_instruction WHERE order_id = $1`,
+      [order.id],
+    );
+    const bound = row.rows[0] as { payee_user_id: string; upi_vpa: string };
+    expect(bound.payee_user_id).toBe(customerId);
+    expect(bound.upi_vpa).toBe('customer@okaxis');
+  });
+
+  it('an ordinary sell still refuses a customer with no stored method (422)', async () => {
+    await fund('100');
+    const quote = await sellQuote();
+
+    await expect(
+      withPayee.confirm(quote.id, customerId, 'payee-plain-2'),
+    ).rejects.toThrow(/NO_PAYMENT_METHOD/i);
+    expect(await balances.balance(accountId, 'LOCKED')).toBe(
+      '0.000000000000000000',
+    );
+  });
+
+  it('a sell paying a shop locks USDT for a customer who has no payment method at all', async () => {
+    await fund('100');
+    const quote = await sellQuote();
+
+    const order = await withPayee.confirm(
+      quote.id,
+      customerId,
+      'payee-shop-1',
+      {
+        externalPayee: {
+          upiVpa: 'shop@okhdfcbank',
+          holderName: 'Raj Kirana Store',
+        },
+      },
+    );
+
+    expect(order.status).toBe('AWAITING_MERCHANT');
+    expect(await balances.balance(accountId, 'LOCKED')).toBe(
+      '100.000000000000000000',
+    );
+    const row = await t.pool.query(
+      `SELECT payee_user_id, upi_vpa, holder_name FROM order_payment_instruction WHERE order_id = $1`,
+      [order.id],
+    );
+    const bound = row.rows[0] as {
+      payee_user_id: string | null;
+      upi_vpa: string;
+      holder_name: string;
+    };
+    expect(bound.payee_user_id).toBeNull();
+    expect(bound.upi_vpa).toBe('shop@okhdfcbank');
+    expect(bound.holder_name).toBe('Raj Kirana Store');
   });
 });
 

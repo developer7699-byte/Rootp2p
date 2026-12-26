@@ -15,9 +15,10 @@ import {
 import { AbandonmentService } from './abandonment.service';
 import { AssignmentService } from './assignment.service';
 import { EligibilityService } from './eligibility.service';
-import { OrderService } from './order.service';
+import { OrderService, type Order } from './order.service';
 import { QuoteService } from './quote.service';
 import { NotificationService } from '../notifications/notification.service';
+import { PaymentInstructionService } from '../payment/payment-instruction.service';
 import { SettlementService } from './settlement.service';
 
 let t: TestDb;
@@ -608,5 +609,96 @@ describe('the invariants', () => {
     expect(await balances.balance(merchantAccount, 'AVAILABLE')).toBe(
       '297.000000000000000000',
     );
+  });
+});
+
+/**
+ * Task 7: a customer can ask for proof of payment when they create a QR
+ * payment. The flag lives on the PAYEE row this order's `confirm` binds —
+ * `qrOrder` below builds one exactly the way `pay-evidence.spec.ts` does, via
+ * `OrderService.confirm`'s `externalPayee` path, so "a QR payment" here is
+ * the real bound instruction row, not a fixture invented for this file.
+ */
+describe('evidence can be required (Task 7)', () => {
+  let qrOrders: OrderService;
+
+  beforeEach(() => {
+    qrOrders = new OrderService(
+      t.db,
+      quotes,
+      posting,
+      accounts,
+      new AbandonmentService(t.db),
+      undefined,
+      new PaymentInstructionService(t.db),
+    );
+  });
+
+  async function qrOrder(
+    evidenceRequired: boolean | undefined,
+    key: string,
+  ): Promise<Order> {
+    await fund(customerAccount, '100', `qr-customer-${key}`);
+    await fund(merchantAccount, '200', `qr-merchant-${key}`);
+    const quote = await quotes.create({
+      userId: customerId,
+      side: 'SELL',
+      usdtAmount: '100',
+    });
+    const order = await qrOrders.confirm(quote.id, customerId, key, {
+      externalPayee: {
+        upiVpa: 'shop@okhdfcbank',
+        holderName: 'Raj Kirana Store',
+        evidenceRequired,
+      },
+    });
+    await assignments.accept(order.id, merchantId, `accept-${key}`);
+    return order;
+  }
+
+  it('refuses a UTR with no uploaded screenshot when evidence is required', async () => {
+    const order = await qrOrder(true, 'ev-1');
+
+    await expect(
+      settlement.submitUtr(order.id, merchantId, 'UTR-ev-1'),
+    ).rejects.toThrow(/screenshot/i);
+    expect(await statusOf(order.id)).toBe('ACCEPTED');
+  });
+
+  it('accepts the UTR once a screenshot has been uploaded', async () => {
+    const order = await qrOrder(true, 'ev-2');
+    await t.pool.query(
+      `INSERT INTO payment_proof (order_id, url) VALUES ($1, $2)`,
+      [order.id, 'pay/ev-2/screenshot'],
+    );
+
+    const updated = await settlement.submitUtr(
+      order.id,
+      merchantId,
+      'UTR-ev-2',
+    );
+    expect(updated.status).toBe('PAYMENT_SUBMITTED');
+  });
+
+  it('succeeds with no screenshot when evidence was not required', async () => {
+    const order = await qrOrder(false, 'ev-3');
+
+    const updated = await settlement.submitUtr(
+      order.id,
+      merchantId,
+      'UTR-ev-3',
+    );
+    expect(updated.status).toBe('PAYMENT_SUBMITTED');
+  });
+
+  it('an ordinary sell, which binds no instruction row here, is unaffected', async () => {
+    const { order } = await sellToSettlement();
+
+    const updated = await settlement.submitUtr(
+      order.id,
+      merchantId,
+      'UTR-9700',
+    );
+    expect(updated.status).toBe('PAYMENT_SUBMITTED');
   });
 });

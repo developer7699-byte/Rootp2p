@@ -47,8 +47,12 @@ export class ConfirmOrderDto {
 
 export class AcceptOrderDto {
   /**
-   * BUY only: which of the merchant's payment methods receives the rupees.
-   * Omitted means their default. (PRD §6.4.)
+   * Which of the merchant's payment methods is in play, for whichever side
+   * of the money this accept turns out to need. BUY: which method receives
+   * the rupees (PRD §6.4). QR pay SELL: which account the merchant will pay
+   * the shop from (Task 5) — the name the shop's soundbox announcement must
+   * match. An ordinary SELL ignores this field; there is nothing for the
+   * merchant to declare. Omitted means the merchant's default method.
    */
   @ApiProperty({ required: false })
   @IsOptional()

@@ -59,6 +59,16 @@ describe('reading', () => {
     );
     expect(Object.keys(all).length).toBeGreaterThan(10);
   });
+
+  it('exposes upiPay.minInr with default 100 and allows changes', async () => {
+    const defaultValue = await settings.money('upiPay.minInr');
+    expect(defaultValue).toBe('100.00');
+    expect(typeof defaultValue).toBe('string');
+
+    await settings.set('upiPay.minInr', '250', change('raised minimum QR payment'));
+    const newValue = await settings.money('upiPay.minInr');
+    expect(newValue).toBe('250.00');
+  });
 });
 
 /**

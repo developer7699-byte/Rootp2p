@@ -302,6 +302,13 @@
       "when": 1798311238738,
       "tag": "0042_anti_phishing_default",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798318178589,
+      "tag": "0043_upi_qr_pay_instruction",
+      "breakpoints": true
     }
   ]
 }

@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { desc, eq, inArray, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, type SQL } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../db/schema';
 import { AuditService } from '../audit/audit.service';
@@ -177,9 +177,17 @@ export class DisputeService {
         schema.merchantAssignment,
         eq(schema.merchantAssignment.orderId, schema.p2pOrder.id),
       )
+      // Joined on the UTR row specifically (Task 6 review finding 2): an
+      // evidence screenshot can land its own `payment_proof` row, with `utr`
+      // null, beside the one `submitUtr` writes. Without this filter in the
+      // join condition, a disputed order carrying both rows came back
+      // twice in the staff queue.
       .leftJoin(
         schema.paymentProof,
-        eq(schema.paymentProof.orderId, schema.p2pOrder.id),
+        and(
+          eq(schema.paymentProof.orderId, schema.p2pOrder.id),
+          isNotNull(schema.paymentProof.utr),
+        ),
       )
       .leftJoin(schema.user, eq(schema.user.id, schema.p2pOrder.customerId))
       .leftJoin(

@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
+import { fetchPaymentMethods, methodDetails } from '@/features/customer/payment-methods-adapter'
 import { QRCodeSVG } from 'qrcode.react'
 import { fetchAddress, fetchWallet, networkLabel } from '@/features/customer/wallet-adapter'
 import {
@@ -622,10 +623,53 @@ export function AcceptOrderModal({
   order: FeedOrder | null
   isOpen: boolean
   onClose: () => void
-  onConfirm: () => void
+  /** The merchant's own chosen payment method, on a SELL order only (below). */
+  onConfirm: (paymentMethodId?: string) => void
   pending: boolean
   error: string | null
 }) {
+  // A SELL merchant pays out of their own account. On an ordinary sell the
+  // engine ignores this (the customer's payee was already bound at
+  // confirm) and defaults to the merchant's own `isDefault` method exactly
+  // as it always has; on a QR pay sell it is the shop's PAYER row, and the
+  // name on whichever method is chosen is the name the customer reads back
+  // against the shop soundbox's announcement. The feed carries no flag
+  // telling the two kinds of sell apart ahead of time (`FeedOrder` has no
+  // QR signal), so this can only ever be an optional override, never a
+  // required choice — a required one would gate every ordinary sell accept
+  // behind an unexplained dropdown for a value the engine discards.
+  const isSell = order?.side === 'SELL'
+  const methodsQuery = useQuery({
+    queryKey: ['payment-methods'],
+    queryFn: fetchPaymentMethods,
+    enabled: isSell && isOpen,
+  })
+  // `isSuccess`/`isError` kept apart from `methods.length === 0` on purpose:
+  // "loaded, none saved" and "failed to load" both leave `data` undefined,
+  // but only the first should read as "nothing to offer" — the second gets
+  // its own notice rather than silently vanishing.
+  //
+  // `['payment-methods']` is also queried unconditionally elsewhere on this
+  // page (`PayeeRequiredBanner`), so this observer can see that query's
+  // cached state even while its own `enabled` is false — normalize to an
+  // array defensively rather than trust the cache's shape.
+  const methods = Array.isArray(methodsQuery.data) ? methodsQuery.data : []
+  const methodsLoaded = isSell && methodsQuery.isSuccess
+  const [selectedMethodId, setSelectedMethodId] = useState('')
+
+  useEffect(() => {
+    setSelectedMethodId('')
+  }, [order?.orderId])
+
+  // Pre-select the merchant's own default once it loads — this is what the
+  // server will use if the choice is left alone, so the dropdown should
+  // show the truth rather than a blank that implies nothing is chosen.
+  useEffect(() => {
+    if (!methodsLoaded || selectedMethodId) return
+    const def = methods.find((m) => m.isDefault)
+    if (def) setSelectedMethodId(def.id)
+  }, [methodsLoaded, methods, selectedMethodId])
+
   if (!isOpen || !order) return null
 
   return (
@@ -672,6 +716,34 @@ export function AcceptOrderModal({
             </div>
           </div>
 
+          {isSell && methodsLoaded && methods.length > 0 && (
+            <div className="space-y-1.5">
+              <label htmlFor="accept-payment-method" className="text-[11px] font-bold text-slate-500 block">
+                Pay from
+              </label>
+              <p className="text-[10px] text-slate-400 -mt-1">
+                Used only if this turns out to be a payment you make yourself — ignored otherwise.
+              </p>
+              <select
+                id="accept-payment-method"
+                value={selectedMethodId}
+                onChange={(e) => setSelectedMethodId(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white"
+              >
+                {methods.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} · {methodDetails(m)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {isSell && methodsQuery.isError && (
+            <p className="text-[11px] text-slate-500">
+              Could not load your payment methods — your default on file will be used.
+            </p>
+          )}
+
           {error ? (
             <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs font-bold flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -686,7 +758,7 @@ export function AcceptOrderModal({
           <button
             type="button"
             disabled={pending}
-            onClick={onConfirm}
+            onClick={() => onConfirm(selectedMethodId || undefined)}
             className="w-full py-3 rounded-2xl bg-[#f7a83b] hover:bg-[#f59e26] disabled:opacity-50 text-slate-950 font-black text-xs shadow-md shadow-amber-500/20 active:scale-95 transition-all cursor-pointer"
           >
             Accept Order & Lock Escrow

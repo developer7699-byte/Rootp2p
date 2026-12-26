@@ -71,6 +71,16 @@ jobs:
       # suite goes red. All-zero key material, named so nobody mistakes it
       # for a secret: a real key lives only in the hosting secret manager.
       GIFTCARD_ENCRYPTION_KEYS: ci-throwaway-not-a-secret:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      # Same failure mode, same fix, for `ObjectStoreModule` (UPI QR Pay
+      # Task 1/6): `PayModule` now imports it, so it is wired at `AppModule`
+      # bootstrap, and `ObjectStore`'s constructor fails closed on any blank
+      # value. No MinIO runs in CI and none of these need to be reachable —
+      # `test:e2e` never calls a route that touches S3 — they only need to
+      # be non-empty so the container can finish building.
+      S3_ENDPOINT: http://ci-unused:9000
+      S3_BUCKET: ci-unused
+      S3_ACCESS_KEY: ci-unused
+      S3_SECRET_KEY: ci-unused
 
     steps:
       - uses: actions/checkout@v4
