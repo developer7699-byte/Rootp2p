@@ -6,7 +6,7 @@ import { BackButton } from '@/components/ui/BackButton'
 import { AnimatedBalance } from '@/components/ui/AnimatedBalance'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 import { useBalanceRefresh } from '@/lib/useBalanceRefresh'
 import { fetchWallet, dp2 } from './wallet-adapter'
 
@@ -60,7 +60,6 @@ function AssetCoinLogo({ symbol }: { symbol: string }) {
 }
 
 export function WalletHome() {
-  const { t } = useLanguage()
   const qc = useQueryClient()
   const q = useQuery({
     queryKey: ['wallet'],

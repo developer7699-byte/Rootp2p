@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Smartphone, Zap, Tv, Gift, ArrowRight, Gamepad2 } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 import {
   fetchCatalogue,
   isGamingProduct,
@@ -30,7 +30,6 @@ function formatInrShort(value: string): string {
 }
 
 export function QuickUtilitiesSection({ onOpenBills }: QuickUtilitiesSectionProps) {
-  const { t } = useLanguage()
   const catalogue = useQuery({
     queryKey: ['store', 'catalogue'],
     queryFn: fetchCatalogue,

@@ -23,7 +23,7 @@ import { UsdtLogo } from '@/components/brand/UsdtLogo'
 import { cn } from '@/lib/utils'
 import { useBalanceRefresh } from '@/lib/useBalanceRefresh'
 import { AnimatedBalance } from '@/components/ui/AnimatedBalance'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 import { dp2, grp2, fetchWallet } from '@/features/customer/wallet-adapter'
 import { fetchOrders, type OrderDetail } from '@/features/customer/orders-adapter'
 import { isTerminal } from '@/features/customer/order-actions'
@@ -43,7 +43,6 @@ import {
 const NA = '—'
 
 export function MerchantHome() {
-  const { t } = useLanguage()
   const [isBalanceVisible, setIsBalanceVisible] = useState(true)
   const [showKycModal, setShowKycModal] = useState(() => shouldShowMerchantKycModal())
 

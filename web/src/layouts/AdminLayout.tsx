@@ -22,14 +22,13 @@ import {
   ExternalLink,
   AlertTriangle,
   ArrowUpRight,
-  Globe,
   RefreshCw,
   Bell,
 } from 'lucide-react'
 import { Logo } from '@/components/brand/Logo'
 // import { DemoBadge } from '@/components/ui/DemoBadge'
 import { useAuth } from '@/lib/auth'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 import { useNotifications } from '@/lib/notifications'
 import { useTheme } from '@/lib/theme'
 // import { useAdminStore } from '@/lib/admin-store'
@@ -77,7 +76,6 @@ export function AdminLayout() {
   const qc = useQueryClient()
   const { pathname } = useLocation()
   const { theme, toggle } = useTheme()
-  const { language, setLanguage, t } = useLanguage()
   const { unreadCount } = useNotifications()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [isSyncingAll, setIsSyncingAll] = useState(false)
@@ -553,17 +551,6 @@ export function AdminLayout() {
                 aria-label="Refresh all console data"
               >
                 <RefreshCw className={cn('w-4 h-4', isSyncingAll && 'animate-spin text-nx-accent')} />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setLanguage(language === 'en' ? 'hi' : 'en')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-nx-surface border border-nx-border text-xs font-bold text-nx-text hover:opacity-85 transition-colors cursor-pointer"
-                title={t('modal.selectLanguage')}
-                aria-label="Toggle language"
-              >
-                <Globe className="w-3.5 h-3.5 text-nx-accent" />
-                <span>{language === 'hi' ? 'हिंदी' : 'EN'}</span>
               </button>
 
               <button

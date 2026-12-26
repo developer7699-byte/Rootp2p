@@ -3,7 +3,7 @@ import { CheckCheck } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
 import { cn } from '@/lib/utils'
 import { useNotifications } from '@/lib/notifications'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 import { ToastNotification } from '@/components/ui/ToastNotification'
 
 /**
@@ -23,7 +23,6 @@ export function MerchantNotices() {
     markAsRead,
     unreadCount: unreadNoticesCount,
   } = useNotifications()
-  const { t } = useLanguage()
   const [toastMessage, setToastMessage] = useState<string | null>(null)
 
   const showToast = (msg: string) => {

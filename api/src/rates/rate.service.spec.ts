@@ -115,3 +115,31 @@ describe('indicative read (PRD §13.5)', () => {
     await expect(rates.indicative()).rejects.toThrow(/unavailable/i);
   });
 });
+
+// What a customer screen shows before any order exists. A price of ₹0.00 is
+// not a price, so a dead feed with manual pricing off reports nothing.
+describe('the quoted band (PRD §7)', () => {
+  it('derives the band from the feed when manual pricing is off', async () => {
+    const state = await rates.pricingState();
+    expect(state.manualPricingEnabled).toBe(false);
+    expect(Number(state.effectiveBuyRate)).toBeGreaterThan(97);
+    expect(Number(state.effectiveSellRate)).toBeLessThan(97);
+  });
+
+  it('reports the admin-typed band once manual pricing is on', async () => {
+    await rates.setManualPricing('92.00', '88.00', change);
+    const state = await rates.pricingState();
+    expect(state.effectiveBuyRate).toBe('92.00');
+    expect(state.effectiveSellRate).toBe('88.00');
+  });
+
+  it('reports no band at all when the feed is down and nothing is typed', async () => {
+    const dead = new RateService({
+      name: 'dead',
+      midRate: () => Promise.reject(new Error('feed down')),
+    });
+    const state = await dead.pricingState();
+    expect(state.effectiveBuyRate).toBeNull();
+    expect(state.effectiveSellRate).toBeNull();
+  });
+});

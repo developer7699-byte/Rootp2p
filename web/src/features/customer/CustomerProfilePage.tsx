@@ -6,11 +6,8 @@ import { TelegramAppIcon, XAppIcon } from '@/components/brand/SocialIcons'
 import {
   User,
   Copy,
-  Check,
   CreditCard,
   Building2,
-  Globe,
-  DollarSign,
   Moon,
   Sun,
   Send,
@@ -37,7 +34,6 @@ import {
   QrCode,
   Laptop,
   Edit3,
-  Award,
   Share2,
   Lock,
   Calendar,
@@ -46,7 +42,7 @@ import { useAuth, effectiveSecurityMethod, hasSecurityFactor, securityMethodLabe
 import { SecuritySetupModal } from './components/SecuritySetupModal'
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 import {
   addPaymentMethod,
   deletePaymentMethod,
@@ -55,6 +51,7 @@ import {
   validateUpi,
   type AddPaymentMethodInput,
 } from './payment-methods-adapter'
+import { fetchPlatformRates } from './rates-adapter'
 import { fetchAllowlist, grp2, removeAllowlistAddress } from './wallet-adapter'
 import { submitFeedback } from './feedback-adapter'
 import {
@@ -67,6 +64,8 @@ import {
   fetchNotificationPreferences,
   saveNotificationPreferences,
 } from './notification-prefs-adapter'
+import { suggestAntiPhishingCode } from '@/lib/anti-phishing-code'
+import { fetchSessions } from './sessions-adapter'
 import { isCooling } from './use-usdt-withdrawal'
 import { ToastNotification } from '@/components/ui/ToastNotification'
 
@@ -74,8 +73,6 @@ type ModalType =
   | null
   | 'manage_payments'
   | 'buy_methods'
-  | 'language'
-  | 'display_currency'
   | 'withdraw_address'
   | 'notification_settings'
   | 'rate_alerts'
@@ -87,8 +84,6 @@ type ModalType =
   | '2fa_modal'
   | 'password_modal'
   | 'anti_phishing_modal'
-  | 'sessions_modal'
-  | 'vip_modal'
   | 'edit_name_modal'
   | 'market_overview_modal'
 
@@ -100,29 +95,29 @@ export function CustomerProfilePage({
   const {
     user,
     logout,
+    updateProfile,
     requestPasswordChangeOtp,
     verifyPasswordChangeOtp,
     confirmPasswordChange,
   } = useAuth()
   const navigate = useNavigate()
   const { theme, toggle } = useTheme()
-  const { language, setLanguage, t } = useLanguage()
 
   // State
   const [copiedUser, setCopiedUser] = useState(false)
-  const [displayCurrency, setDisplayCurrency] = useState<'USDT' | 'INR' | 'USD' | 'EUR'>('USD')
   const [activeModal, setActiveModal] = useState<ModalType>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
   const [profileTab, setProfileTab] = useState<'my_info' | 'security' | 'preference' | 'general'>(initialTab)
 
   // Full User Info & Security states
   const [showFullEmail, setShowFullEmail] = useState(false)
-  const [displayName, setDisplayName] = useState(user?.displayName || 'developer7699')
+  const displayName = user?.displayName ?? ''
   const [nicknameInput, setNicknameInput] = useState('')
+  const [nicknameError, setNicknameError] = useState('')
   const activeSecurityMethod = effectiveSecurityMethod(user)
   const securityConfigured = hasSecurityFactor(user)
-  const [antiPhishingCode, setAntiPhishingCode] = useState('ROOT-SAFE-92')
   const [newAntiPhishingInput, setNewAntiPhishingInput] = useState('')
+  const [antiPhishingError, setAntiPhishingError] = useState('')
   const [passStep, setPassStep] = useState<'request' | 'verify' | 'password'>('request')
   const [passResetCode, setPassResetCode] = useState('')
   const [passVerifyToken, setPassVerifyToken] = useState('')
@@ -144,10 +139,6 @@ export function CustomerProfilePage({
     setNewPassInput('')
     setConfirmPassInput('')
   }
-  const [sessions, setSessions] = useState([
-    { id: 's1', device: 'Chrome on Windows 11', location: 'New Delhi, India', ip: '103.212.44.18', isCurrent: true, time: 'Active now' },
-    { id: 's2', device: 'Safari on iPhone 15 Pro', location: 'Mumbai, India', ip: '49.36.120.91', isCurrent: false, time: 'Active 2h ago' },
-  ])
 
   const userEmail = user?.email || 'customer@rootp2p.io'
   const emailParts = userEmail.split('@')
@@ -157,6 +148,17 @@ export function CustomerProfilePage({
     ? `${emailPrefix.slice(0, 3)}${'*'.repeat(Math.max(4, emailPrefix.length - 3))}`
     : `${emailPrefix}***`
   const maskedEmail = `${maskedPrefix}@${emailDomain}`
+
+  // What the engine holds for this account. The referral code is the same
+  // one `GET /v1/referrals` shares, and the month is the row's own
+  // created_at — neither is a constant typed into the markup any more.
+  const referralCode = user?.referralCode ?? ''
+  const registeredOn = user?.createdAt
+    ? new Date(user.createdAt).toLocaleDateString([], {
+        month: 'short',
+        year: 'numeric',
+      })
+    : '—'
 
   // Sub-states
   // 1. Manage Payments — fully live v1 (/wallet/payment-methods): list, add,
@@ -270,6 +272,14 @@ export function CustomerProfilePage({
     onError: (e: unknown) =>
       showToast(e instanceof Error ? e.message : 'Could not set that alert.'),
   })
+  const liveRate = rateAlerts.data?.currentRateInr ?? null
+  // The engine rejects a non-positive or unparseable target anyway; refusing
+  // it here keeps the button from looking armed when it cannot save.
+  const targetIsValid = /^\d+(\.\d{1,2})?$/.test(alertTargetPrice.trim())
+    && Number(alertTargetPrice.trim()) > 0
+  // The row badge said "Active" whatever was set — including nothing.
+  const alerts = rateAlerts.data?.alerts ?? []
+  const activeAlertCount = alerts.filter((a) => a.active).length
   const removeRateAlert = useMutation({
     mutationFn: deleteRateAlert,
     onSuccess: () => {
@@ -280,10 +290,66 @@ export function CustomerProfilePage({
       showToast(e instanceof Error ? e.message : 'Could not remove that alert.'),
   })
 
-  // 5. App Tour
+  // 4b. The band the platform is quoting (`/v1/rates`). Set by the admin
+  // when manual pricing is on, otherwise the feed mid plus the configured
+  // markup. The ₹89.95 buy and ₹89.80 sell that used to sit on the market
+  // overview were literals, as were its volume, escrow and dispute figures —
+  // none of those three has a source, so they are gone rather than guessed.
+  const platformRates = useQuery({
+    queryKey: ['platform-rates'],
+    queryFn: fetchPlatformRates,
+    retry: false,
+  })
+  const quotedBuy = platformRates.data?.buyInr ?? null
+  const quotedSell = platformRates.data?.sellInr ?? null
+
+  // 5. The account itself — its name and its devices. The nickname used to
+  // live in React state, so a refresh undid it; the device list was two
+  // invented rows that "terminated" by filtering an array. Both are the
+  // engine's: PATCH /auth/me renames, and GET /auth/sessions is the same
+  // list the Signed-In Devices screen shows.
+  const rename = useMutation({
+    mutationFn: (name: string) => updateProfile({ displayName: name }),
+    onSuccess: () => {
+      setActiveModal(null)
+      setNicknameError('')
+      showToast('Nickname updated.')
+    },
+    onError: (e: unknown) =>
+      setNicknameError(
+        e instanceof Error ? e.message : 'Could not save that name. Please try again.',
+      ),
+  })
+
+  // The anti-phishing code goes down the same route. It used to live in
+  // React state under a modal promising that an email without it is
+  // fraudulent — a claim no email could keep, because none carried one.
+  const antiPhishingCode = user?.antiPhishingCode ?? ''
+  const saveAntiPhishing = useMutation({
+    mutationFn: (code: string) => updateProfile({ antiPhishingCode: code }),
+    onSuccess: () => {
+      setActiveModal(null)
+      setNewAntiPhishingInput('')
+      setAntiPhishingError('')
+      showToast('Anti-phishing code updated.')
+    },
+    onError: (e: unknown) =>
+      setAntiPhishingError(
+        e instanceof Error ? e.message : 'Could not save that code. Please try again.',
+      ),
+  })
+
+  const sessions = useQuery({
+    queryKey: ['sessions'],
+    queryFn: fetchSessions,
+    retry: false,
+  })
+  const deviceCount = sessions.data?.length ?? 0
+
+  // 6. App Tour
   const [tourStep, setTourStep] = useState(0)
 
-  // 6. Share Feedback
+  // 7. Share Feedback
   const [feedbackRating, setFeedbackRating] = useState(5)
   const [feedbackText, setFeedbackText] = useState('')
 
@@ -291,7 +357,7 @@ export function CustomerProfilePage({
     ? `@${user.displayName.toLowerCase().replace(/\s+/g, '')}`
     : user?.email
     ? `@${user.email.split('@')[0]}`
-    : '@developer7699'
+    : ''
 
   const showToast = (msg: string) => {
     setToastMessage(msg)
@@ -441,15 +507,6 @@ export function CustomerProfilePage({
           >
             {theme === 'dark' ? <Sun className="w-5 h-5 text-amber-400 stroke-[2]" /> : <Moon className="w-5 h-5 text-slate-700 stroke-[2]" />}
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveModal('language')}
-            className="p-1.5 sm:p-2 rounded-full text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            title="Language"
-            aria-label="Change Language"
-          >
-            <Globe className="w-5 h-5 stroke-[2]" />
-          </button>
         </div>
       </div>
 
@@ -532,47 +589,7 @@ export function CustomerProfilePage({
         <div className="rounded-[24px] bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800/80 shadow-xs overflow-hidden">
           {profileTab === 'general' && (
             <div key="general" className="divide-y divide-slate-100 dark:divide-slate-800/60 animate-in fade-in duration-150">
-              {/* 1. Language */}
-              <button
-                type="button"
-                onClick={() => setActiveModal('language')}
-                className="w-full min-h-[54px] flex items-center justify-between gap-3 py-3 px-4 hover:bg-amber-50/40 dark:hover:bg-slate-800/40 transition-colors cursor-pointer text-left"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
-                    <Globe className="w-4 h-4" />
-                  </span>
-                  <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {t('profile.language')}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 shrink-0">
-                  <span className="font-semibold">{language === 'hi' ? 'हिंदी' : 'English'}</span>
-                  <ChevronRight className="w-4 h-4" />
-                </div>
-              </button>
-
-              {/* 2. Currency Display */}
-              <button
-                type="button"
-                onClick={() => setActiveModal('display_currency')}
-                className="w-full min-h-[54px] flex items-center justify-between gap-3 py-3 px-4 hover:bg-amber-50/40 dark:hover:bg-slate-800/40 transition-colors cursor-pointer text-left"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
-                    <DollarSign className="w-4 h-4" />
-                  </span>
-                  <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {t('profile.displayCurrency')}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 shrink-0">
-                  <span className="font-semibold font-mono">{displayCurrency}</span>
-                  <ChevronRight className="w-4 h-4" />
-                </div>
-              </button>
-
-              {/* 3. Color Theme */}
+              {/* 1. Color Theme */}
               <button
                 type="button"
                 onClick={(e) => {
@@ -629,7 +646,7 @@ export function CustomerProfilePage({
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-[#f7a83b] font-bold font-mono shrink-0">
-                  <span>₹89.95</span>
+                  <span>{quotedBuy ? `₹${grp2(quotedBuy)}` : '—'}</span>
                   <ChevronRight className="w-4 h-4 text-slate-400" />
                 </div>
               </button>
@@ -735,7 +752,11 @@ export function CustomerProfilePage({
                 {/* 3. Anti-Phishing Code */}
                 <button
                   type="button"
-                  onClick={() => setActiveModal('anti_phishing_modal')}
+                  onClick={() => {
+                    setNewAntiPhishingInput('')
+                    setAntiPhishingError('')
+                    setActiveModal('anti_phishing_modal')
+                  }}
                   className="w-full min-h-[60px] flex items-center justify-between gap-3 py-3 px-4 hover:bg-amber-50/40 dark:hover:bg-slate-800/40 transition-colors cursor-pointer text-left"
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -750,8 +771,15 @@ export function CustomerProfilePage({
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-xs font-bold text-slate-600 dark:text-slate-300 font-mono">
-                      {antiPhishingCode}
+                    <span
+                      className={cn(
+                        'text-xs font-bold font-mono',
+                        antiPhishingCode
+                          ? 'text-slate-600 dark:text-slate-300'
+                          : 'text-slate-400',
+                      )}
+                    >
+                      {antiPhishingCode || 'Not set'}
                     </span>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
                   </div>
@@ -760,7 +788,7 @@ export function CustomerProfilePage({
                 {/* 4. Device Sessions */}
                 <button
                   type="button"
-                  onClick={() => setActiveModal('sessions_modal')}
+                  onClick={() => navigate('/customer/sessions')}
                   className="w-full min-h-[60px] flex items-center justify-between gap-3 py-3 px-4 hover:bg-amber-50/40 dark:hover:bg-slate-800/40 transition-colors cursor-pointer text-left"
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -772,14 +800,15 @@ export function CustomerProfilePage({
                         {t('profile.deviceMgmt')}
                       </span>
                       <span className="text-[11px] text-slate-400 block truncate">
-                        {sessions.length} {t('profile.activeDevices')}
+                        {sessions.isLoading
+                          ? '…'
+                          : sessions.isError
+                            ? 'Could not load your devices'
+                            : `${deviceCount} ${t('profile.activeDevices')}`}
                       </span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold">{t('profile.online')}</span>
-                    <ChevronRight className="w-4 h-4 text-slate-400" />
-                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
                 </button>
               </div>
 
@@ -814,6 +843,7 @@ export function CustomerProfilePage({
                     type="button"
                     onClick={() => {
                       setNicknameInput(displayName)
+                      setNicknameError('')
                       setActiveModal('edit_name_modal')
                     }}
                     className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer shrink-0"
@@ -839,28 +869,6 @@ export function CustomerProfilePage({
                   {showFullEmail ? userEmail : maskedEmail}
                 </span>
               </div>
-
-              {/* 4. VIP Level */}
-              <button
-                type="button"
-                onClick={() => setActiveModal('vip_modal')}
-                className="w-full min-h-[56px] flex items-center justify-between gap-3 py-3 px-4 hover:bg-amber-50/40 dark:hover:bg-slate-800/40 transition-colors cursor-pointer text-left"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-600 dark:text-[#f7a83b] flex items-center justify-center shrink-0">
-                    <Award className="w-4 h-4" />
-                  </span>
-                  <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {t('profile.vipLevel')}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-xs font-bold text-amber-700 dark:text-[#f7a83b] bg-[#f7a83b]/15 border border-[#f7a83b]/30 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                    <Award className="w-3 h-3" /> VIP 1
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400" />
-                </div>
-              </button>
 
               {/* 5. Account Status */}
               <div className="min-h-[56px] flex items-center justify-between gap-3 py-3 px-4">
@@ -888,19 +896,23 @@ export function CustomerProfilePage({
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-xs font-mono font-bold text-indigo-600 dark:text-indigo-400">RP-892019</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText('RP-892019')
-                      showToast('Referral code copied to clipboard!')
-                    }}
-                    className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    title="Copy Referral Code"
-                    aria-label="Copy Referral Code"
-                  >
-                    <Copy className="w-3.5 h-3.5 text-slate-400" />
-                  </button>
+                  <span className="text-xs font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                    {referralCode || '—'}
+                  </span>
+                  {referralCode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(referralCode)
+                        showToast('Referral code copied to clipboard!')
+                      }}
+                      className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      title="Copy Referral Code"
+                      aria-label="Copy Referral Code"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-slate-400" />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -914,7 +926,9 @@ export function CustomerProfilePage({
                     {t('profile.regDate')}
                   </span>
                 </div>
-                <span className="text-xs text-slate-500 dark:text-slate-400 font-mono shrink-0">Nov 2026</span>
+                <span className="text-xs text-slate-500 dark:text-slate-400 font-mono shrink-0">
+                  {registeredOn}
+                </span>
               </div>
 
               {/* 8. Payment Accounts (moved from Preference) */}
@@ -995,8 +1009,21 @@ export function CustomerProfilePage({
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                      {t('profile.active')}
+                    <span
+                      className={cn(
+                        'text-xs font-bold',
+                        activeAlertCount > 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-slate-400',
+                      )}
+                    >
+                      {rateAlerts.isLoading
+                        ? '…'
+                        : rateAlerts.isError
+                          ? 'Unavailable'
+                          : activeAlertCount > 0
+                            ? `${activeAlertCount} waiting`
+                            : 'None set'}
                     </span>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
                   </div>
@@ -1244,120 +1271,6 @@ export function CustomerProfilePage({
         </div>
       )}
 
-      {/* 3. LANGUAGE MODAL (ONLY ENGLISH & HINDI) */}
-      {activeModal === 'language' && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-[#121829] border border-slate-200 dark:border-slate-800 rounded-[28px] w-full max-w-[360px] p-4 sm:p-5 space-y-4 shadow-2xl relative max-h-[85%] overflow-y-auto">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <Globe className="w-5 h-5 text-[#f59e26] dark:text-[#f7a83b]" />
-                <h3 className="font-extrabold text-base text-slate-900 dark:text-white">
-                  {t('modal.selectLanguage')}
-                </h3>
-              </div>
-              <button
-                onClick={() => setActiveModal(null)}
-                className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {[
-                { id: 'en', code: 'EN', name: 'English', native: 'English (US)' },
-                { id: 'hi', code: 'HI', name: 'हिंदी', native: 'Hindi (हिंदी)' },
-              ].map((lang) => (
-                <button
-                  key={lang.id}
-                  onClick={() => {
-                    setLanguage(lang.id as 'en' | 'hi')
-                    setActiveModal(null)
-                    showToast(lang.id === 'hi' ? 'भाषा बदलकर हिंदी कर दी गई है' : 'Language set to English')
-                  }}
-                  className={cn(
-                    'w-full p-3.5 rounded-2xl flex items-center justify-between text-xs font-bold transition-all cursor-pointer',
-                    language === lang.id
-                      ? 'bg-[#f7a83b]/15 text-amber-900 dark:text-[#f7a83b] border border-[#f7a83b]/50 shadow-xs'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-100 dark:border-slate-800'
-                  )}
-                >
-                  <div className="flex items-center gap-3">
-                    <span
-                      className={cn(
-                        'w-8 h-8 rounded-xl flex items-center justify-center text-[11px] font-black',
-                        language === lang.id
-                          ? 'bg-[#f7a83b] text-slate-950'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                      )}
-                    >
-                      {lang.code}
-                    </span>
-                    <div className="text-left">
-                      <span className="block font-black text-xs text-slate-900 dark:text-white">{lang.name}</span>
-                      <span className="text-[10px] text-slate-400 font-normal">{lang.native}</span>
-                    </div>
-                  </div>
-                  {language === lang.id && <Check className="w-4 h-4 text-[#f59e26] dark:text-[#f7a83b]" />}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 4. DISPLAY CURRENCY MODAL */}
-      {activeModal === 'display_currency' && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-[#121829] border border-slate-200 dark:border-slate-800 rounded-[28px] w-full max-w-[360px] p-4 sm:p-5 space-y-4 shadow-2xl relative max-h-[85%] overflow-y-auto">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <DollarSign className="w-5 h-5 text-emerald-500" />
-                <h3 className="font-extrabold text-base text-slate-900 dark:text-white">Display Currency</h3>
-              </div>
-              <button
-                onClick={() => setActiveModal(null)}
-                className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-1.5">
-              {[
-                { code: 'USDT', symbol: '$', rate: '1.00 USDT' },
-                { code: 'INR', symbol: '₹', rate: '88.50 INR / USDT' },
-                { code: 'USD', symbol: '$', rate: '1.00 USD' },
-                { code: 'EUR', symbol: '€', rate: '0.92 EUR / USDT' },
-              ].map((curr) => (
-                <button
-                  key={curr.code}
-                  onClick={() => {
-                    setDisplayCurrency(curr.code as any)
-                    setActiveModal(null)
-                    showToast(`Display Currency updated to ${curr.code}`)
-                  }}
-                  className={cn(
-                    'w-full p-3.5 rounded-2xl flex items-center justify-between text-xs font-bold transition-all cursor-pointer',
-                    displayCurrency === curr.code
-                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                  )}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span className="w-7 h-7 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold">
-                      {curr.symbol}
-                    </span>
-                    <span>{curr.code}</span>
-                  </div>
-                  <span className="text-[11px] font-mono text-slate-400">{curr.rate}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* 6. WITHDRAW ADDRESS MODAL */}
       {activeModal === 'withdraw_address' && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
@@ -1558,21 +1471,22 @@ export function CustomerProfilePage({
               </button>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               {/* The engine's indicative rate — the same one the wallet uses
                   to decorate balances. The ₹88.50 that used to be printed
                   here was a literal in the markup. */}
-              <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-center space-y-1">
-                <p className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
-                  Live Market Price
+              <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-center">
+                <p className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-[0.12em]">
+                  Live market price
                 </p>
-                <p className="text-2xl font-black text-slate-900 dark:text-white font-mono">
-                  {rateAlerts.data?.currentRateInr
-                    ? `₹${grp2(rateAlerts.data.currentRateInr)} / USDT`
-                    : '— / USDT'}
+                <p className="mt-1.5 text-[28px] leading-none font-black text-slate-900 dark:text-white font-mono tabular-nums">
+                  {liveRate ? `₹${grp2(liveRate)}` : '—'}
                 </p>
-                {rateAlerts.data && !rateAlerts.data.currentRateInr && (
-                  <p className="text-[10px] text-amber-600 dark:text-amber-400">
+                <p className="mt-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                  per USDT
+                </p>
+                {rateAlerts.data && !liveRate && (
+                  <p className="mt-1.5 text-[10px] text-amber-600 dark:text-amber-400">
                     Pricing is unavailable right now.
                   </p>
                 )}
@@ -1592,21 +1506,30 @@ export function CustomerProfilePage({
                       setAlertType(e.target.value as 'ABOVE' | 'BELOW')
                     }
                     aria-label="Alert direction"
-                    className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                    className="px-3 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white cursor-pointer"
                   >
                     <option value="ABOVE">Rises above</option>
                     <option value="BELOW">Drops below</option>
                   </select>
-                  <input
-                    id="alert-target"
-                    type="text"
-                    inputMode="decimal"
-                    value={alertTargetPrice}
-                    onChange={(e) => setAlertTargetPrice(e.target.value)}
-                    aria-label="Target price in rupees"
-                    className="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white"
-                  />
+                  <div className="flex-1 flex items-center h-11 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20 transition-colors">
+                    <span className="pl-3 pr-1 text-sm font-bold text-slate-400">₹</span>
+                    <input
+                      id="alert-target"
+                      type="text"
+                      inputMode="decimal"
+                      value={alertTargetPrice}
+                      onChange={(e) => setAlertTargetPrice(e.target.value)}
+                      placeholder={liveRate ? grp2(liveRate) : '0.00'}
+                      aria-label="Target price in rupees"
+                      className="w-full min-w-0 bg-transparent pr-3 text-sm font-mono font-bold text-slate-900 dark:text-white outline-none placeholder:font-normal placeholder:text-slate-400"
+                    />
+                  </div>
                 </div>
+                {alertTargetPrice.trim() !== '' && !targetIsValid && (
+                  <p className="text-[10px] font-semibold text-rose-500">
+                    Enter a price in rupees, like 92.50.
+                  </p>
+                )}
               </div>
 
               <button
@@ -1617,8 +1540,8 @@ export function CustomerProfilePage({
                     targetInr: alertTargetPrice.trim(),
                   })
                 }
-                disabled={addRateAlert.isPending || !alertTargetPrice.trim()}
-                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 disabled:opacity-50"
+                disabled={addRateAlert.isPending || !targetIsValid}
+                className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
               >
                 {addRateAlert.isPending ? 'Saving…' : 'Save Rate Alert'}
               </button>
@@ -1629,25 +1552,45 @@ export function CustomerProfilePage({
               </p>
 
               {/* What is already set */}
-              {(rateAlerts.data?.alerts.length ?? 0) > 0 && (
-                <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800">
-                  {rateAlerts.data!.alerts.map((a) => (
+              {alerts.length > 0 && (
+                <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
+                    Your alerts
+                  </p>
+                  {alerts.map((a) => (
                     <div
                       key={a.id}
                       className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 flex items-center justify-between gap-2"
                     >
-                      <div className="min-w-0">
-                        <span className="text-xs font-bold text-slate-900 dark:text-white block">
-                          {a.direction === 'ABOVE' ? 'Above' : 'Below'} ₹
-                          {grp2(a.targetInr)}
+                      <div className="min-w-0 flex items-center gap-2.5">
+                        <span
+                          className={cn(
+                            'w-7 h-7 rounded-lg flex items-center justify-center shrink-0',
+                            a.direction === 'ABOVE'
+                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                              : 'bg-rose-500/10 text-rose-500',
+                          )}
+                        >
+                          <TrendingUp
+                            className={cn(
+                              'w-3.5 h-3.5',
+                              a.direction === 'BELOW' && '-scale-y-100',
+                            )}
+                          />
                         </span>
-                        <span className="text-[10px] text-slate-400">
-                          {a.active
-                            ? 'Waiting'
-                            : a.triggeredRateInr
-                              ? `Fired at ₹${grp2(a.triggeredRateInr)}`
-                              : 'Off'}
-                        </span>
+                        <div className="min-w-0">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white block font-mono tabular-nums">
+                            {a.direction === 'ABOVE' ? 'Above' : 'Below'} ₹
+                            {grp2(a.targetInr)}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {a.active
+                              ? 'Waiting'
+                              : a.triggeredRateInr
+                                ? `Fired at ₹${grp2(a.triggeredRateInr)}`
+                                : 'Off'}
+                          </span>
+                        </div>
                       </div>
                       <button
                         type="button"
@@ -2329,146 +2272,76 @@ export function CustomerProfilePage({
 
             <div className="space-y-3 text-xs">
               <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
-                Your Anti-Phishing code is included in every genuine email from RootP2P. If an email does not contain this exact code, it is fraudulent.
+                {antiPhishingCode
+                  ? 'Every email RootP2P sends you carries this code. An email that asks you for anything and does not show it is not from us.'
+                  : 'Set a code and every email RootP2P sends you will carry it. An email without your code is then not from us.'}
               </p>
 
-              <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-center space-y-1">
-                <span className="text-[10px] uppercase font-bold text-amber-600">Active Anti-Phishing Code</span>
-                <p className="text-xl font-mono font-black text-slate-900 dark:text-white">{antiPhishingCode}</p>
-              </div>
+              {antiPhishingCode && (
+                <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-center space-y-1">
+                  <span className="text-[10px] uppercase font-bold text-amber-600">Active Anti-Phishing Code</span>
+                  <p className="text-xl font-mono font-black text-slate-900 dark:text-white">{antiPhishingCode}</p>
+                </div>
+              )}
 
               <div className="space-y-1 pt-1">
-                <label className="text-[11px] font-bold text-slate-500">Change Custom Code</label>
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="anti-phishing-input"
+                    className="text-[11px] font-bold text-slate-500"
+                  >
+                    {antiPhishingCode ? 'Change Custom Code' : 'Choose Your Code'}
+                  </label>
+                  {/* For the reader who does not want to invent one. It only
+                      fills the box — the code in force changes on save. */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewAntiPhishingInput(suggestAntiPhishingCode())
+                      setAntiPhishingError('')
+                    }}
+                    className="text-[11px] font-bold text-amber-600 dark:text-[#f7a83b] hover:underline cursor-pointer"
+                  >
+                    Generate
+                  </button>
+                </div>
                 <input
+                  id="anti-phishing-input"
                   type="text"
                   maxLength={16}
                   placeholder="Enter new 4-16 letter code"
                   value={newAntiPhishingInput}
-                  onChange={(e) => setNewAntiPhishingInput(e.target.value.toUpperCase())}
+                  onChange={(e) => {
+                    setNewAntiPhishingInput(e.target.value.toUpperCase())
+                    setAntiPhishingError('')
+                  }}
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-slate-900 dark:text-white text-xs font-bold"
                 />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (newAntiPhishingInput.trim().length >= 4) {
-                    setAntiPhishingCode(newAntiPhishingInput.trim())
-                    setNewAntiPhishingInput('')
-                    setActiveModal(null)
-                    showToast('Anti-phishing code updated!')
-                  } else {
-                    showToast('Code must be at least 4 characters.')
-                  }
-                }}
-                className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs"
-              >
-                Save Code
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 20. SESSIONS MODAL */}
-      {activeModal === 'sessions_modal' && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-[#121829] border border-slate-200 dark:border-slate-800 rounded-[28px] w-full max-w-[360px] p-4 sm:p-5 space-y-4 shadow-2xl relative max-h-[85%] overflow-y-auto">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <Laptop className="w-5 h-5 text-indigo-500" />
-                <h3 className="font-extrabold text-base text-slate-900 dark:text-white">Active Device Sessions</h3>
-              </div>
-              <button onClick={() => setActiveModal(null)} className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2.5 text-xs">
-              {sessions.map((s) => (
-                <div key={s.id} className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 space-y-1">
-                  <div className="flex justify-between items-center">
-                    <span className="font-extrabold text-slate-900 dark:text-white">{s.device}</span>
-                    {s.isCurrent ? (
-                      <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/10 text-emerald-600">Current</span>
-                    ) : (
-                      <span className="text-[10px] text-slate-400">{s.time}</span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-slate-400 font-mono">{s.location} · {s.ip}</p>
-                </div>
-              ))}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setSessions(sessions.filter((s) => s.isCurrent))
-                  showToast('All other device sessions terminated!')
-                }}
-                className="w-full mt-2 py-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/15 border border-rose-500/20 text-rose-600 font-bold text-xs"
-              >
-                Log Out All Other Devices
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 21. VIP MODAL */}
-      {activeModal === 'vip_modal' && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-[#121829] border border-slate-200 dark:border-slate-800 rounded-[28px] w-full max-w-[360px] p-4 sm:p-5 space-y-4 shadow-2xl relative max-h-[85%] overflow-y-auto">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <Award className="w-5 h-5 text-amber-500" />
-                <h3 className="font-extrabold text-base text-slate-900 dark:text-white">VIP Trader Perks</h3>
-              </div>
-              <button onClick={() => setActiveModal(null)} className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/15 via-orange-500/15 to-amber-500/10 border border-amber-500/30 space-y-1">
-                <div className="flex justify-between items-center">
-                  <span className="text-sm font-black text-amber-600 dark:text-amber-400">VIP Level 1</span>
-                  <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-amber-500 text-slate-950">Active Tier</span>
-                </div>
-                <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                  Qualified via 30-day volume & Tier 2 bank verification.
+                <p className="text-[10px] text-slate-400">
+                  4 to 16 letters, digits or dashes.
                 </p>
               </div>
 
-              <div className="space-y-2">
-                {[
-                  { label: '0% Maker Trading Fees', desc: 'No platform commission on standard P2P orders' },
-                  { label: 'Tier 1 Local Vault Delivery', desc: 'Guaranteed local voucher fulfillment under 15 seconds' },
-                  { label: '24/7 Dedicated Desk Support', desc: 'Average ticket resolution under 3 minutes' },
-                  { label: 'Maximum Escrow Protection', desc: 'Triple check smart contract guarantee' },
-                ].map((item, idx) => (
-                  <div key={idx} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 flex items-start gap-2">
-                    <Check className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="font-extrabold text-slate-900 dark:text-white block">{item.label}</span>
-                      <span className="text-[10px] text-slate-400">{item.desc}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              {antiPhishingError && (
+                <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                  {antiPhishingError}
+                </p>
+              )}
 
               <button
                 type="button"
-                onClick={() => setActiveModal(null)}
-                className="w-full py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 font-bold text-xs"
+                disabled={saveAntiPhishing.isPending || !newAntiPhishingInput.trim()}
+                onClick={() => saveAntiPhishing.mutate(newAntiPhishingInput.trim())}
+                className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-slate-950 font-bold text-xs"
               >
-                Got It
+                {saveAntiPhishing.isPending ? 'Saving…' : 'Save Code'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* 22. EDIT NICKNAME MODAL */}
+      {/* 20. EDIT NICKNAME MODAL */}
       {activeModal === 'edit_name_modal' && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
           <div className="bg-white dark:bg-[#121829] border border-slate-200 dark:border-slate-800 rounded-[28px] w-full max-w-[360px] p-4 sm:p-5 space-y-4 shadow-2xl relative max-h-[85%] overflow-y-auto">
@@ -2489,11 +2362,20 @@ export function CustomerProfilePage({
                   type="text"
                   maxLength={24}
                   value={nicknameInput}
-                  onChange={(e) => setNicknameInput(e.target.value)}
+                  onChange={(e) => {
+                    setNicknameInput(e.target.value)
+                    setNicknameError('')
+                  }}
                   placeholder="Enter custom nickname"
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-slate-900 dark:text-white"
                 />
               </div>
+
+              {nicknameError && (
+                <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                  {nicknameError}
+                </p>
+              )}
 
               <div className="flex gap-2 pt-1">
                 <button
@@ -2505,16 +2387,11 @@ export function CustomerProfilePage({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (nicknameInput.trim()) {
-                      setDisplayName(nicknameInput.trim())
-                      setActiveModal(null)
-                      showToast('Nickname updated!')
-                    }
-                  }}
-                  className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold"
+                  disabled={rename.isPending || !nicknameInput.trim()}
+                  onClick={() => rename.mutate(nicknameInput.trim())}
+                  className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold"
                 >
-                  Save
+                  {rename.isPending ? 'Saving…' : 'Save'}
                 </button>
               </div>
             </div>
@@ -2522,7 +2399,7 @@ export function CustomerProfilePage({
         </div>
       )}
 
-      {/* 23. LIVE MARKET OVERVIEW MODAL */}
+      {/* 21. LIVE MARKET OVERVIEW MODAL */}
       {activeModal === 'market_overview_modal' && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
           <div className="bg-white dark:bg-[#121829] border border-slate-200 dark:border-slate-800 rounded-[28px] w-full max-w-[360px] p-4 sm:p-5 space-y-4 shadow-2xl relative max-h-[85%] overflow-y-auto">
@@ -2538,43 +2415,35 @@ export function CustomerProfilePage({
 
             <div className="space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-2">
-                <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-center">
-                  <span className="text-[10px] font-bold text-emerald-600 uppercase block">Buy USDT</span>
-                  <span className="text-lg font-black font-mono text-slate-900 dark:text-white">₹89.95</span>
-                  <span className="text-[10px] text-emerald-500 font-bold">+0.12%</span>
+                <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-center space-y-0.5">
+                  <span className="text-[10px] font-bold text-emerald-600 uppercase block">You buy at</span>
+                  <span className="text-lg font-black font-mono text-slate-900 dark:text-white block">
+                    {quotedBuy ? `₹${grp2(quotedBuy)}` : '—'}
+                  </span>
+                  <span className="text-[10px] text-slate-400 block">per USDT</span>
                 </div>
-                <div className="p-3 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-center">
-                  <span className="text-[10px] font-bold text-blue-600 uppercase block">Sell USDT</span>
-                  <span className="text-lg font-black font-mono text-slate-900 dark:text-white">₹89.80</span>
-                  <span className="text-[10px] text-emerald-500 font-bold">+0.08%</span>
-                </div>
-              </div>
-
-              <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 space-y-2">
-                <div className="flex justify-between items-center text-[11px]">
-                  <span className="text-slate-500 font-bold">24h P2P Volume</span>
-                  <span className="font-mono font-bold text-slate-900 dark:text-white">$1,420,890 USDT</span>
-                </div>
-                <div className="flex justify-between items-center text-[11px]">
-                  <span className="text-slate-500 font-bold">Avg. Escrow Release</span>
-                  <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">42 seconds</span>
-                </div>
-                <div className="flex justify-between items-center text-[11px]">
-                  <span className="text-slate-500 font-bold">Dispute Rate</span>
-                  <span className="font-mono font-bold text-slate-900 dark:text-white">0.04% (Protected)</span>
+                <div className="p-3 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-center space-y-0.5">
+                  <span className="text-[10px] font-bold text-blue-600 uppercase block">You sell at</span>
+                  <span className="text-lg font-black font-mono text-slate-900 dark:text-white block">
+                    {quotedSell ? `₹${grp2(quotedSell)}` : '—'}
+                  </span>
+                  <span className="text-[10px] text-slate-400 block">per USDT</span>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveModal(null)
-                  navigate('/customer/dashboard?tab=leaderboard')
-                }}
-                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs"
-              >
-                Open Full Orderbook
-              </button>
+              {platformRates.isLoading ? (
+                <p className="text-[10px] text-slate-400 text-center">Loading prices…</p>
+              ) : !quotedBuy && !quotedSell ? (
+                <p className="text-[11px] text-amber-600 dark:text-amber-400 text-center">
+                  Pricing is unavailable right now.
+                </p>
+              ) : (
+                <p className="text-[10px] text-slate-400 leading-relaxed">
+                  These are the prices the platform is quoting now. The rate
+                  that applies to a trade is the one taken when the order is
+                  created, so it can differ from what you see here.
+                </p>
+              )}
             </div>
           </div>
         </div>

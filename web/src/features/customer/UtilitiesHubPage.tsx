@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
 import { cn } from '@/lib/utils'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 import { dp2, fetchOverview, grp2 } from './wallet-adapter'
 import { OperatorBrandMark, operatorMarkIsWide } from '@/features/recharge/OperatorBrandMark'
 
@@ -122,7 +122,6 @@ const CATEGORIES: Array<'ALL' | ServiceGroup> = [
 ]
 
 export function UtilitiesHub() {
-  const { t } = useLanguage()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [searchQuery, setSearchQuery] = useState('')

@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthContext, type AuthContextValue, type SessionUser } from '@/lib/auth'
-import { LanguageProvider } from '@/lib/language'
 import { ThemeProvider } from '@/lib/theme'
 
 vi.mock('@/lib/api', () => ({ api: vi.fn() }))
@@ -57,6 +56,7 @@ function makeAuth(overrides: Partial<AuthContextValue> = {}, userOverrides: Part
       passcodeSet: false,
     }),
     confirmSecurityPreference: vi.fn().mockResolvedValue({ ...user, securityMethod: 'PASSCODE', securityConfigured: true, passcodeSet: true }),
+    updateProfile: vi.fn().mockResolvedValue(user),
     refreshUser: vi.fn().mockResolvedValue(user),
     logout: vi.fn(),
     ...overrides,
@@ -67,11 +67,9 @@ function mount(node: React.ReactNode, auth: AuthContextValue) {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <ThemeProvider>
-        <LanguageProvider>
-          <AuthContext.Provider value={auth}>
-            <MemoryRouter>{node}</MemoryRouter>
-          </AuthContext.Provider>
-        </LanguageProvider>
+        <AuthContext.Provider value={auth}>
+          <MemoryRouter>{node}</MemoryRouter>
+        </AuthContext.Provider>
       </ThemeProvider>
     </QueryClientProvider>,
   )

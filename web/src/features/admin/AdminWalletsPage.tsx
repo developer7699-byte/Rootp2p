@@ -20,7 +20,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { AnimatedBalance } from '@/components/ui/AnimatedBalance'
 // import { ToastNotification } from '@/components/ui/ToastNotification'
 import { cn } from '@/lib/utils'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 import { useBalanceRefresh } from '@/lib/useBalanceRefresh'
 import { dp2, grp2 } from '../customer/wallet-adapter'
 import {
@@ -61,7 +61,6 @@ function isBelow(a: string, b: string): boolean {
 }
 
 export function AdminWallets() {
-  const { t } = useLanguage()
   const { pathname } = useLocation()
   const { user } = useAuth()
   const isSuperAdmin = !!user?.roles.includes('SUPER_ADMIN')

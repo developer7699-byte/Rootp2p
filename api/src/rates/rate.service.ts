@@ -29,8 +29,9 @@ export interface PricingState {
   sellPriceInr: string;
   /** Null when the feed is unreachable and nothing good was ever seen. */
   referenceRate: string | null;
-  effectiveBuyRate: string;
-  effectiveSellRate: string;
+  /** Null when manual pricing is off and the feed has nothing to price from. */
+  effectiveBuyRate: string | null;
+  effectiveSellRate: string | null;
   /** How far each typed price sits from the reference, in basis points. */
   buyDeviationBps: number | null;
   sellDeviationBps: number | null;
@@ -147,7 +148,7 @@ export class RateService {
               ).toDecimalPlaces(2, Decimal.ROUND_HALF_UP),
             ),
           )
-        : '0.00';
+        : null;
 
     return {
       manualPricingEnabled: manual !== null,

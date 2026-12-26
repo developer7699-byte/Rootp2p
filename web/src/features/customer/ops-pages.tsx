@@ -45,7 +45,6 @@ import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useTheme } from '@/lib/theme'
-import { useLanguage } from '@/lib/language'
 import { cn } from '@/lib/utils'
 import { BackButton } from '@/components/ui/BackButton'
 import { useNotifications } from '@/lib/notifications'
@@ -2650,7 +2649,6 @@ export function AccountLive({
 }) {
   const { user, logout } = useAuth()
   const { theme, toggle } = useTheme()
-  const { language, setLanguage } = useLanguage()
   const [copiedRef, setCopiedRef] = useState(false)
 
   const resolvedSection: AccountSection =
@@ -2715,7 +2713,7 @@ export function AccountLive({
           <BackButton fallback="/customer/dashboard" />
           <div>
             <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">App Settings</h1>
-            <p className="text-[11px] text-slate-500">Appearance, language &amp; quick account links</p>
+            <p className="text-[11px] text-slate-500">Appearance &amp; quick account links</p>
           </div>
         </div>
 
@@ -2732,30 +2730,6 @@ export function AccountLive({
             >
               Switch to {theme === 'dark' ? 'Light' : 'Dark'}
             </button>
-          </div>
-
-          <div className="flex items-center justify-between py-2 border-b border-slate-100 dark:border-slate-800">
-            <div>
-              <span className="text-xs font-black text-slate-900 dark:text-white block">Interface Language</span>
-              <span className="text-[11px] text-slate-500">Active locale: {language.toUpperCase()}</span>
-            </div>
-            <div className="flex gap-1.5">
-              {(['en', 'hi'] as const).map((lang) => (
-                <button
-                  key={lang}
-                  type="button"
-                  onClick={() => setLanguage(lang)}
-                  className={cn(
-                    'px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer uppercase',
-                    language === lang
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'border-slate-200 dark:border-slate-800 text-slate-500',
-                  )}
-                >
-                  {lang}
-                </button>
-              ))}
-            </div>
           </div>
 
           <div className="flex items-center justify-between py-2">

@@ -51,7 +51,7 @@ import { useAuth } from '@/lib/auth'
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { useNotifications } from '@/lib/notifications'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 
 // Viewfinder Barcode / QR Scanner Icon matching reference Image 6
 function ScannerViewfinderIcon({ className = 'w-5 h-5' }: { className?: string }) {
@@ -90,7 +90,6 @@ export function MobileSimulatorLayout({
   const navType = useNavigationType()
   const { theme, toggle, setTheme } = useTheme()
   const { unreadCount } = useNotifications()
-  const { language, t } = useLanguage()
 
   // Scroll Container Ref & Dynamic Restoration
   const contentRef = useRef<HTMLDivElement>(null)

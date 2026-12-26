@@ -19,7 +19,7 @@ import { BackButton } from '@/components/ui/BackButton'
 import { Button } from '@/components/ui/button'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import { cn } from '@/lib/utils'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 import {
   buyGiftCard,
   fetchCatalogue,
@@ -57,7 +57,6 @@ function formatInrCompact(value: string): string {
 }
 
 export function GameTopupPage() {
-  const { t } = useLanguage()
   const qc = useQueryClient()
   const catalogue = useQuery({
     queryKey: CATALOGUE_KEY,

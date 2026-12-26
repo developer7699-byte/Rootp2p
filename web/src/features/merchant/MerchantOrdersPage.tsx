@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { History, Search, ChevronRight } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
 import { cn } from '@/lib/utils'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 import { dp2, grp2 } from '@/features/customer/wallet-adapter'
 import { isTerminal } from '../customer/order-actions'
 import { fetchOrders, type OrderDetail } from '../customer/orders-adapter'
@@ -30,7 +30,6 @@ function StatusBadge({ order }: { order: OrderDetail }) {
 }
 
 export function MerchantOrders({ filter: defaultFilter }: { filter?: 'active' | 'done' | string }) {
-  const { t } = useLanguage()
   // `minePaged` returns both roles: keep only the orders this desk is the merchant on.
   const orders = useQuery({ queryKey: ['merchant-orders'], queryFn: fetchOrders })
   const mine = (orders.data ?? []).filter((o) => o.role === 'MERCHANT')

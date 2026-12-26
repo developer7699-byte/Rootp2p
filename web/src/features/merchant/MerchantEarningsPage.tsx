@@ -5,7 +5,7 @@ import { BackButton } from '@/components/ui/BackButton'
 import { Skeleton } from '@/components/ui/skeleton'
 import { dp2, grp2 } from '@/features/customer/wallet-adapter'
 import { fetchDesk, fetchMerchantStats } from './merchant-orders-adapter'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 
 /**
  * Live merchant desk settlement volume & platform fee totals from
@@ -14,7 +14,6 @@ import { useLanguage } from '@/lib/language'
  * platform fees paid are displayed).
  */
 export function MerchantEarnings({ view = 'earnings' }: { view?: 'earnings' | 'performance' }) {
-  const { t } = useLanguage()
   const statsQ = useQuery({ queryKey: ['merchant-stats'], queryFn: fetchMerchantStats })
   const deskQ = useQuery({ queryKey: ['merchant-desk'], queryFn: fetchDesk })
 

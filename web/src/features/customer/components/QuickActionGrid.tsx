@@ -10,7 +10,7 @@ import {
   MoreHorizontal,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 
 interface QuickActionGridProps {
   onOpenMore?: () => void
@@ -18,7 +18,6 @@ interface QuickActionGridProps {
 }
 
 export function QuickActionGrid({ onOpenMore, onAction }: QuickActionGridProps) {
-  const { t } = useLanguage()
 
   const actions = [
     {

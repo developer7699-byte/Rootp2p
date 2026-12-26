@@ -21,7 +21,7 @@ import { Button } from '@/components/ui/button'
 import { BackButton } from '@/components/ui/BackButton'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import { cn } from '@/lib/utils'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 import {
   fetchCatalogue,
   fetchCustomQuote,
@@ -174,7 +174,6 @@ const copyTextToClipboard = async (text: string): Promise<boolean> => {
 }
 
 export function GiftCardsPage() {
-  const { t } = useLanguage()
   const qc = useQueryClient()
   const catalogue = useQuery({
     queryKey: CATALOGUE_KEY,

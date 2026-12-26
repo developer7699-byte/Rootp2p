@@ -72,7 +72,8 @@ it("shows the engine's live rate, not a hardcoded one", async () => {
   mount()
   await openAlerts()
 
-  expect(await screen.findByText(/₹90\.25 \/ USDT/)).toBeInTheDocument()
+  expect(await screen.findByText('₹90.25')).toBeInTheDocument()
+  expect(screen.getByText('per USDT')).toBeInTheDocument()
   expect(screen.queryByText(/88\.50/)).toBeNull()
 })
 
@@ -80,8 +81,9 @@ it('says so when pricing is down rather than printing a price', async () => {
   mount({ alerts: [], currentRateInr: null })
   await openAlerts()
 
-  expect(await screen.findByText(/— \/ USDT/)).toBeInTheDocument()
-  expect(screen.getByText(/Pricing is unavailable/i)).toBeInTheDocument()
+  expect(await screen.findByText(/Pricing is unavailable/i)).toBeInTheDocument()
+  expect(screen.getByText('—')).toBeInTheDocument()
+  expect(screen.queryByText(/₹\d/)).toBeNull()
 })
 
 it('saves an alert through the engine', async () => {

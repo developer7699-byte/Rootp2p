@@ -6,6 +6,7 @@ import {
   MockRateProvider,
   type RateProvider,
 } from './rate.provider';
+import { RateController } from './rate.controller';
 import { RateService } from './rate.service';
 
 export const RATE_PROVIDER = Symbol('RATE_PROVIDER');
@@ -23,6 +24,7 @@ function makeRateProvider(): RateProvider {
 
 @Module({
   imports: [SettingsModule],
+  controllers: [RateController],
   providers: [
     { provide: RATE_PROVIDER, useFactory: makeRateProvider },
     {

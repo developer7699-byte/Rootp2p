@@ -8,13 +8,11 @@ import {
   TrendingUp,
   Moon,
   Sun,
-  Globe,
   ShieldCheck,
   Headphones,
   LogOut,
   ChevronRight,
   Sparkles,
-  Check,
   CheckCircle2,
   X,
   Mail,
@@ -27,7 +25,7 @@ import { BackButton } from '@/components/ui/BackButton'
 import { TelegramAppIcon, XAppIcon } from '@/components/brand/SocialIcons'
 import { useAuth } from '@/lib/auth'
 import { useTheme } from '@/lib/theme'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 import {
   fetchDesk,
   fetchMerchantStats,
@@ -45,7 +43,6 @@ export function MerchantProfile() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const { theme, toggle } = useTheme()
-  const { language, setLanguage, t } = useLanguage()
   const qc = useQueryClient()
   const { data: desk, isError: deskError } = useQuery({
     queryKey: ['merchant-desk'],
@@ -95,7 +92,6 @@ export function MerchantProfile() {
   const deskName = desk?.deskName ?? ''
   const [toastMessage, setToastMessage] = useState<string | null>(null)
   const [isLimitsModalOpen, setIsLimitsModalOpen] = useState(false)
-  const [isLanguageModalOpen, setIsLanguageModalOpen] = useState(false)
   const [isSupportModalOpen, setIsSupportModalOpen] = useState(false)
   const [newMin, setNewMin] = useState('')
   const [newMax, setNewMax] = useState('')
@@ -326,22 +322,6 @@ export function MerchantProfile() {
             </span>
           </button>
 
-          {/* Language */}
-          <button
-            type="button"
-            onClick={() => setIsLanguageModalOpen(true)}
-            className="w-full px-3.5 sm:px-4 py-3.5 flex items-center justify-between gap-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors group cursor-pointer text-left"
-          >
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              <Globe className="w-4 h-4 text-cyan-500 shrink-0" />
-              <span className="font-bold text-slate-900 dark:text-white truncate">{t('merchantProfile.language')}</span>
-            </div>
-            <div className="flex items-center gap-1.5 text-slate-400 shrink-0 whitespace-nowrap">
-              <span>{language === 'hi' ? 'हिंदी (Hindi)' : 'English'}</span>
-              <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-            </div>
-          </button>
-
           {/* Arbitrator Support */}
           <button
             type="button"
@@ -441,62 +421,6 @@ export function MerchantProfile() {
               {limitsMut.isPending ? 'Saving…' : 'Save Limits'}
             </button>
           </form>
-        </div>
-      )}
-
-      {/* Language Modal */}
-      {isLanguageModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/65 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="w-full max-w-[360px] max-h-[90%] overflow-y-auto bg-white dark:bg-[#111827] rounded-[28px] border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-              <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">Select Language</h3>
-              <button
-                type="button"
-                onClick={() => setIsLanguageModalOpen(false)}
-                className="p-1 rounded-full text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setLanguage('en')
-                  setIsLanguageModalOpen(false)
-                  showToast('Language updated to English')
-                }}
-                className={cn(
-                  'w-full p-3 rounded-xl border flex items-center justify-between transition-all cursor-pointer',
-                  language === 'en'
-                    ? 'border-[#f7a83b] bg-[#f7a83b]/15 font-bold text-amber-800 dark:text-[#f7a83b]'
-                    : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-slate-700 dark:text-slate-300'
-                )}
-              >
-                <span>🇬🇧 English</span>
-                {language === 'en' && <Check className="w-4 h-4 text-[#f59e26]" />}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setLanguage('hi')
-                  setIsLanguageModalOpen(false)
-                  showToast('भाषा हिंदी में सेट हो गई है')
-                }}
-                className={cn(
-                  'w-full p-3 rounded-xl border flex items-center justify-between transition-all cursor-pointer',
-                  language === 'hi'
-                    ? 'border-[#f7a83b] bg-[#f7a83b]/15 font-bold text-amber-800 dark:text-[#f7a83b]'
-                    : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-slate-700 dark:text-slate-300'
-                )}
-              >
-                <span>🇮🇳 हिंदी (Hindi)</span>
-                {language === 'hi' && <Check className="w-4 h-4 text-[#f59e26]" />}
-              </button>
-            </div>
-          </div>
         </div>
       )}
 

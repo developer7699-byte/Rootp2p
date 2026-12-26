@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Eye, EyeOff, ArrowDown, ArrowUp, ArrowRight } from 'lucide-react'
 import { UsdtLogo } from '@/components/brand/UsdtLogo'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 
 interface TotalAssetsCardProps {
   totalUsdt?: string
@@ -20,7 +20,6 @@ export function TotalAssetsCard({
   onOpenBuy,
   onOpenSell,
 }: TotalAssetsCardProps) {
-  const { t } = useLanguage()
   const [isVisible, setIsVisible] = useState(true)
 
   return (

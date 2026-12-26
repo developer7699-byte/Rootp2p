@@ -22,7 +22,7 @@ import { AnimatedBalance } from '@/components/ui/AnimatedBalance'
 import { dp2, fetchWallet, grp2 } from '@/features/customer/wallet-adapter'
 import { fetchPaymentMethods, methodDetails } from '@/features/customer/payment-methods-adapter'
 import { DepositLiquidityModal, WithdrawPayoutModal } from './components/MerchantModals'
-import { useLanguage } from '@/lib/language'
+import { t } from '@/lib/copy'
 import { ToastNotification } from '@/components/ui/ToastNotification'
 
 function formatVaultDate(raw: string): string {
@@ -38,7 +38,6 @@ function formatVaultDate(raw: string): string {
 }
 
 export function MerchantWallet({ mode = 'wallet' }: { mode?: 'wallet' | 'settlements' | 'withdrawals' }) {
-  const { t } = useLanguage()
   const qc = useQueryClient()
   const { data: snap, isError: walletError, isFetching, refetch } = useQuery({
     queryKey: ['wallet'],
