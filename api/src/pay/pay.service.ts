@@ -61,6 +61,12 @@ export interface CreatePaymentInput {
   amountInr: string;
   /** "I need proof of payment" (Task 7). Defaults to `false` when absent. */
   evidenceRequired?: boolean;
+  /**
+   * The payload the customer scanned, carried through from `resolvePayee`
+   * so the merchant can be shown the shop's own QR. Absent when the UPI ID
+   * was typed rather than scanned.
+   */
+  payload?: string;
 }
 
 export interface PayPaymentView {
@@ -162,6 +168,7 @@ export class PayService {
     }
 
     const amountInr = await this.assertAboveFloor(input.amountInr);
+    const qrPayload = this.assertSameShop(vpa, input.payload);
     const verifiedName = await this.verifyOrThrow(vpa);
 
     let quote: QuoteSnapshot;
@@ -181,6 +188,7 @@ export class PayService {
           upiVpa: vpa,
           holderName: verifiedName,
           evidenceRequired: input.evidenceRequired ?? false,
+          qrPayload,
         },
       });
     } catch (err) {
@@ -388,6 +396,36 @@ export class PayService {
       );
     }
     return inrString(value);
+  }
+
+  /**
+   * The scanned payload, checked against the VPA it is supposed to belong
+   * to, so the merchant screen can show the shop's own QR (merchant tier
+   * round, Q1). A rebuilt QR would lose `mc`, `tr` and `sign` and scan as a
+   * plain transfer, so the sticker's bytes are what travel.
+   *
+   * A payload naming another shop is refused rather than dropped, and
+   * refused here — before the quote — so nothing is created to clean up.
+   * The two fields come from the same scan; if they disagree, the client
+   * is confused about which shop is being paid, and that is not a thing to
+   * carry into an immutable row a human will be told to pay from.
+   */
+  private assertSameShop(
+    vpa: string,
+    payload: string | undefined,
+  ): string | undefined {
+    const raw = (payload ?? '').trim();
+    if (!raw) return undefined;
+
+    // Not a UPI QR, or no usable VPA in it: `parseUpiQr`'s own refusals,
+    // in its own customer-readable words.
+    if (parseUpiQr(raw).vpa !== vpa) {
+      throw new BadRequestException(
+        'That QR is for a different UPI ID. Scan the shop’s QR again.',
+      );
+    }
+    this.assertRupees(raw);
+    return raw;
   }
 
   /**

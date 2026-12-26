@@ -8,10 +8,13 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../db/schema';
 import { DRIZZLE } from '../ledger/account.service';
-import { VPA } from './upi-qr';
+import { parseUpiQr, VPA } from './upi-qr';
 
 /** The same cap `parseUpiQr` applies to a QR's claimed name (`upi-qr.ts`). */
 const MAX_HOLDER_NAME = 120;
+
+/** The DTO's own cap on a scanned payload (`pay.dto.ts`), applied again here. */
+const MAX_QR_PAYLOAD = 2048;
 
 type Db = NodePgDatabase<typeof schema>;
 
@@ -28,6 +31,8 @@ export interface PaymentInstructionView {
   accountNumber: string | null;
   ifsc: string | null;
   upiVpa: string | null;
+  /** The shop's own QR, when one was scanned (UPI QR pay, PRD §7.8). */
+  qrPayload: string | null;
 }
 
 /** Where to pay a shop that has no account here (UPI QR pay, PRD §7.8). */
@@ -43,6 +48,12 @@ export interface ExternalPayee {
    * than the UTR itself.
    */
   evidenceRequired?: boolean;
+  /**
+   * The shop's QR payload, exactly as scanned, so the merchant can be shown
+   * the identical code rather than one rebuilt from the VPA. Optional: a
+   * customer who typed the UPI ID scanned nothing.
+   */
+  qrPayload?: string;
 }
 
 export interface BindOptions {
@@ -171,6 +182,7 @@ export class PaymentInstructionService implements PaymentInstructionBinder {
       ifsc: null,
       upiVpa: vpa,
       evidenceRequired: externalPayee.evidenceRequired ?? false,
+      qrPayload: qrPayloadFor(vpa, externalPayee.qrPayload),
     };
   }
 
@@ -247,5 +259,26 @@ function toView(
     accountNumber: row.accountNumber,
     ifsc: row.ifsc,
     upiVpa: row.upiVpa,
+    qrPayload: row.qrPayload,
   };
+}
+
+/**
+ * The scanned payload, but only when it really is this payee's own QR.
+ *
+ * Defence in depth, like the VPA shape check above rather than a trust
+ * boundary — `PayService.createPayment` refuses a mismatch outright, before
+ * any money moves. Here the payment is already good and the row is about to
+ * be frozen, so a payload that disagrees with the VPA beside it is dropped
+ * instead: a merchant shown a QR that pays somebody else is worse than a
+ * merchant shown no QR at all, and the VPA line still says where to pay.
+ */
+function qrPayloadFor(vpa: string, payload: string | undefined): string | null {
+  const raw = (payload ?? '').trim();
+  if (!raw || raw.length > MAX_QR_PAYLOAD) return null;
+  try {
+    return parseUpiQr(raw).vpa === vpa ? raw : null;
+  } catch {
+    return null;
+  }
 }

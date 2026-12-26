@@ -302,6 +302,13 @@
       "when": 1798233980734,
       "tag": "0042_faulty_energizer",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798302257826,
+      "tag": "0043_rainy_maximus",
+      "breakpoints": true
     }
   ]
 }

@@ -4554,7 +4554,6 @@ answer('a1plan-full-surface-2026-12-25', {
 round({
   id: 'plan-list-scroll-2026-12-25',
   title: 'How the plan list should scroll',
-  settled: true,
   qs: [
     {
       id: 'Q1',
@@ -4654,4 +4653,75 @@ round({
       why: `Volume alone rewards the wrong desk eventually. A desk can run high volume and still be the one your support team spends its week on, and a tier is a public signal as much as a discount — giving your best rate to a desk with defaults against it is a message to the other desks about what you reward. The dispute tracker already counts defaults for the auto-pause, so the input exists; it needs exposing, not building. Option 0 is simpler and I would accept it as a first version if you want tiers shipped quickly. Option 2 does not scale past the first dozen desks and turns a rate into a negotiation, which is exactly what a published tier table exists to prevent.`,
     },
   ],
+});
+
+round({
+  id: 'qr-scan-primary-2026-12-26',
+  title: 'Scan becomes the primary pay flow, and what the merchant receives',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'What should "send the QR picture to the merchant" actually mean?',
+      ctx: `Today the merchant sees one text line — the shop's VPA — at MerchantOrderDetailPage.tsx:195, and retypes it into their own UPI app. The catch: parseUpiQr deliberately drops every parameter it does not read, so the VPA alone cannot rebuild a signed merchant QR (mc, tr, sign). A QR regenerated from the VPA scans as a plain person-to-person transfer, not a merchant payment — different limits, and possibly a different soundbox announcement, which is the exact thing the customer is meant to read back against the payer name.`,
+      o: [
+        'Regenerate a QR from the VPA on the merchant order screen. qrcode.react is already a dependency, so this is front-end only — no migration, no upload, no storage. Lossy: loses the merchant signature.',
+        'Store the exact raw QR payload with the order and regenerate the identical QR for the merchant. One small migration (a payload column on order_payment_instruction), still no image storage, and the merchant scans byte-for-byte what the customer scanned.',
+        'Capture the actual camera frame as an image, upload it to MinIO, and serve it to the merchant. Reuses the evidence ObjectStore, but needs a new upload path, a new merchant-facing route and its own access control.',
+        'I meant the other direction — let the customer pick a QR photo from their phone gallery and decode it, instead of only the live camera. Nothing new goes to the merchant.',
+      ],
+      r: 1,
+      why: `Option 1 gets you the real thing for the least work. The payload is a short string the customer already sent us, so storing it costs one nullable column and regenerating the QR is pure front-end — and the merchant then scans precisely the QR on the shop counter, signature and all. Option 0 looks cheapest but quietly changes what the payment IS, and that undermines the name-readback the design leans on. Option 2 stores a photo to solve a problem a 60-character string already solves, and drags in upload limits, authz and a second thing that can be stale or unreadable. Option 3 is a good feature and I would happily build it, but it answers a different question than the one your sentence asked, so I have listed it in case I read you wrong.`,
+    },
+    {
+      id: 'Q2',
+      t: 'Should the camera start by itself when the scan page opens?',
+      ctx: `Right now the viewfinder shows "Camera is off" and waits for a "Use camera" tap. Making scan primary normally means the page opens straight into a live viewfinder, the way GPay and PhonePe do — but that fires the browser permission prompt the instant the page loads.`,
+      o: [
+        'Keep the explicit "Use camera" button. No surprise permission prompt, but scan is still a tap behind paste.',
+        'Auto-start the camera on open. The page IS the scanner; the permission prompt appears immediately and is remembered after the first grant.',
+      ],
+      r: 1,
+      why: `If scan is the primary flow then the page should already be scanning — a viewfinder you have to switch on is not primary, it is a feature. The permission prompt is a one-time cost per browser and every UPI app your customers already use pays it the same way. Worth knowing: getUserMedia only runs in a secure context, so this works on localhost and in production over HTTPS, but silently fails if anyone opens the dev server over a LAN IP. That makes Q4 matter more, not less.`,
+    },
+    {
+      id: 'Q3',
+      t: 'Where does the paste field go once it is demoted?',
+      ctx: `You asked for it behind an icon, hidden unless explicitly wanted. There are a few spots for that icon, and they differ in how discoverable it stays.`,
+      o: [
+        'A keyboard icon in the page header that opens a bottom sheet with the field. Out of the way, always reachable, matches how UPI apps hide "enter UPI ID".',
+        'A small "Enter UPI ID manually" link tucked under the viewfinder. Still visible, so slightly less hidden than you asked.',
+        'Its own route (/customer/pay/enter) reached from an icon. Cleanest separation, but a whole screen for a one-field form.',
+      ],
+      r: 0,
+      why: `A header icon plus a sheet keeps the scanner full-bleed and uninterrupted while leaving the manual path one tap away for the desktop case and for a damaged QR. Option 1 is the safest for discoverability but it is not really hidden, which is what you asked for. Option 2 is more structure than a single text input earns, and it also throws away the viewfinder while you type, so a customer who opens it by mistake has to navigate back.`,
+    },
+    {
+      id: 'Q4',
+      t: 'What happens when the camera is unavailable — no webcam, permission denied, insecure origin?',
+      ctx: `Once paste is hidden behind an icon, a customer whose camera will not start can be left staring at a dead viewfinder with no obvious way forward. The page already catches this and shows "Camera access is not available. Paste the QR text instead." — but under your change the paste field it points at is no longer on screen.`,
+      o: [
+        'Detect the failure and reveal the paste field inline automatically, without touching the icon. The customer never hits a dead end.',
+        'Show the error with a button that opens the same paste sheet the icon opens. One extra tap, one code path for the sheet.',
+        'Show the error only. The icon is already there to be found.',
+      ],
+      r: 0,
+      why: `A customer who cannot scan still needs to pay, and a desktop user hits this every single time — this is not a rare error branch, it is the entire non-mobile experience. Revealing the field in place is the one option where they are never stuck. Option 1 is defensible and keeps a single sheet implementation, so I would accept it if you prefer the tighter code; option 2 is how support tickets get made.`,
+    },
+  ],
+});
+
+answer('merchant-tier-commission-2026-12-25', {
+  Q1: [2, ''],
+  Q2: [1, ''],
+});
+
+answer('qr-scan-primary-2026-12-26', {
+  Q1: [1, ''],
+  Q2: [
+    1,
+    'Keep it like PhonePe does — we open, or tap the scan icon, and it opens the camera full size with a box.',
+  ],
+  Q3: [0, ''],
+  Q4: [1, ''],
 });

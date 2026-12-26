@@ -17,7 +17,12 @@ import { createQrPayment, type QrPaymentView, type ResolvedPayee } from './pay-a
 export function QrPayConfirmPage() {
   const navigate = useNavigate()
   const location = useLocation()
-  const resolved = (location.state as { resolved?: ResolvedPayee } | null)?.resolved ?? null
+  const state = location.state as { resolved?: ResolvedPayee; payload?: string } | null
+  const resolved = state?.resolved ?? null
+  // The bytes the shop's QR actually carried, when this payee came from a
+  // scan or a pasted QR. Sent as-is so the merchant is shown that same code
+  // rather than one rebuilt from the VPA.
+  const payload = state?.payload ?? null
 
   const [amountInr, setAmountInr] = useState('')
   const [evidenceRequired, setEvidenceRequired] = useState(false)
@@ -83,7 +88,12 @@ export function QrPayConfirmPage() {
     setError(null)
     try {
       const view = await createQrPayment(
-        { vpa: resolved.vpa, amountInr: amountInr.trim(), evidenceRequired },
+        {
+          vpa: resolved.vpa,
+          amountInr: amountInr.trim(),
+          evidenceRequired,
+          ...(payload ? { payload } : {}),
+        },
         keyRef.current,
       )
       keyRef.current = newIdempotencyKey()

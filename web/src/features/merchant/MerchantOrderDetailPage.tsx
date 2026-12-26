@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Copy, Check, ShieldCheck, ChevronRight } from 'lucide-react'
+import { QRCodeSVG } from 'qrcode.react'
 import { BackButton } from '@/components/ui/BackButton'
 import { ReleaseEscrowModal, DisputeOrderModal } from './components/MerchantModals'
 import { cn } from '@/lib/utils'
@@ -193,6 +194,12 @@ export function MerchantOrderDetail() {
       ? { title: 'Pay the Customer', body: 'Send the rupees to the account below, then record the bank reference.' }
       : { title: 'Order In Progress', body: 'No action needed from you right now.' }
   const payee = d.payeeInstruction
+  // The shop's own QR, stored byte for byte at the customer's scan. Shown
+  // rather than one rebuilt from the VPA: a rebuilt code loses the merchant
+  // parameters (`mc`, `tr`, `sign`) and scans as a plain transfer, which is
+  // a different payment with a different soundbox line. Null on every
+  // ordinary order, and on a QR payment whose UPI ID was typed.
+  const shopQr = payee?.qrPayload ?? null
   const payeeLine = payee
     ? payee.type === 'UPI'
       ? payee.upiVpa
@@ -318,6 +325,21 @@ export function MerchantOrderDetail() {
             </span>
           </div>
         </div>
+
+        {shopQr && (
+          <div className="p-4 rounded-2xl bg-white dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 flex flex-col items-center gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+              Scan to pay the shop
+            </span>
+            {/* White plate behind the code: a QR on a dark card does not scan. */}
+            <div className="p-3 rounded-xl bg-white">
+              <QRCodeSVG value={shopQr} size={168} role="img" aria-label="The shop’s QR code" />
+            </div>
+            <span className="text-[10px] text-slate-500 text-center">
+              The customer scanned this code at the counter.
+            </span>
+          </div>
+        )}
 
         <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 space-y-1.5 text-xs">
           {payeeLine && (

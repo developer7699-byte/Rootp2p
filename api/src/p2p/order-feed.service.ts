@@ -59,6 +59,13 @@ export interface PayeeInstruction {
   accountNumber: string | null;
   ifsc: string | null;
   upiVpa: string | null;
+  /**
+   * The shop's own QR payload, when this order's rupees go to a scanned
+   * shop. The merchant screen renders this code itself rather than one
+   * rebuilt from `upiVpa`: a rebuilt QR drops `mc`, `tr` and `sign` and
+   * scans as a plain transfer. Null on every ordinary order.
+   */
+  qrPayload: string | null;
 }
 
 /** One order as a party to it sees it, snapshot included. */
@@ -341,6 +348,7 @@ export class OrderFeedService {
             accountNumber: instruction.accountNumber,
             ifsc: instruction.ifsc,
             upiVpa: instruction.upiVpa,
+            qrPayload: instruction.qrPayload,
           }
         : null,
       broadcastAt: row.order.broadcastAt,

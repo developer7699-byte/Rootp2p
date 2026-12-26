@@ -208,3 +208,40 @@ it('does not gate accepting a sell on choosing a method, but offers one (pre-fil
     expect(JSON.parse((init as RequestInit).body as string)).toEqual({ paymentMethodId: 'pm-2' })
   })
 })
+
+/* -------------------------------------------------------------------------
+ * Round `qr-scan-primary-2026-12-26` Q1: the merchant is shown the shop's
+ * own QR, rebuilt from nothing — the exact payload the customer scanned is
+ * stored with the order and rendered here. A QR regenerated from the VPA
+ * alone would drop `mc`, `tr` and `sign` and scan as a plain transfer.
+ * ---------------------------------------------------------------------- */
+
+const SHOP_QR = 'upi://pay?pa=shop@okaxis&pn=Chai%20Point&mc=5411&tr=TR1&sign=SIGNED'
+
+it("renders the shop's own scanned QR for the merchant to pay from", async () => {
+  mockApi.mockImplementation(async (path: string) => {
+    if (path === '/p2p/orders/o1') {
+      return qrOrder({
+        payeeInstruction: { ...qrOrder().payeeInstruction, qrPayload: SHOP_QR },
+      }) as never
+    }
+    return {} as never
+  })
+  renderDetail()
+
+  const qr = await screen.findByRole('img', { name: /shop’s qr code/i })
+  expect(qr).toBeInTheDocument()
+  // The VPA line stays: a QR a merchant cannot scan is not a destination.
+  expect(screen.getByText('shop@okaxis')).toBeInTheDocument()
+})
+
+it('shows no QR when the order carries none — an older payment, or a typed UPI ID', async () => {
+  mockApi.mockImplementation(async (path: string) => {
+    if (path === '/p2p/orders/o1') return qrOrder() as never
+    return {} as never
+  })
+  renderDetail()
+
+  expect(await screen.findByText('shop@okaxis')).toBeInTheDocument()
+  expect(screen.queryByRole('img', { name: /shop’s qr code/i })).not.toBeInTheDocument()
+})

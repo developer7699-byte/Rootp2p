@@ -40,4 +40,17 @@ export class CreatePaymentDto {
   @IsOptional()
   @IsBoolean()
   evidenceRequired?: boolean;
+
+  /**
+   * The payload this QR was scanned from, carried through from
+   * `resolvePayee` so the merchant can be shown the shop's own code rather
+   * than one rebuilt from `vpa`, which would lose the merchant parameters.
+   * Optional: a typed UPI ID was scanned from nothing. Refused when its own
+   * `pa` is not `vpa` — the two come from one scan and must agree.
+   */
+  @ApiProperty({ required: false, example: 'upi://pay?pa=shop@okaxis&mc=5411' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  payload?: string;
 }

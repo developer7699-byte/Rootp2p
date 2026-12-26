@@ -1,0 +1,1 @@
+ALTER TABLE "order_payment_instruction" ADD COLUMN "qr_payload" text;

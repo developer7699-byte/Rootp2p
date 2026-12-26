@@ -105,6 +105,18 @@ export const orderPaymentInstruction = pgTable(
      * creating a QR payment can ask for this.
      */
     evidenceRequired: boolean('evidence_required').notNull().default(false),
+    /**
+     * The shop's own QR payload, exactly as the customer scanned it, so the
+     * merchant can be shown the identical code instead of one rebuilt from
+     * `upiVpa`. A rebuilt QR loses the merchant parameters the sticker
+     * carries (`mc`, `tr`, `sign`) and scans as a plain person-to-person
+     * transfer — a different payment, with different limits and a different
+     * soundbox line for the customer to read back.
+     *
+     * Null on every row but a scan-and-pay `PAYEE` one, and null there too
+     * when the customer typed the UPI ID instead of scanning anything.
+     */
+    qrPayload: text('qr_payload'),
     chosenAt: timestamp('chosen_at', { withTimezone: true })
       .notNull()
       .defaultNow(),

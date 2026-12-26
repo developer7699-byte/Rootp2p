@@ -516,3 +516,78 @@ describe('PayService.listPayments / PayService.paymentDetail (Task 8)', () => {
     }
   });
 });
+
+/**
+ * Task: "send the QR picture to the merchant". The merchant screen needs
+ * the shop's own code, byte for byte — one rebuilt from the VPA loses the
+ * merchant parameters and scans as a person-to-person transfer, which is a
+ * different payment with different limits and a different soundbox line.
+ */
+describe('PayService.createPayment — the scanned QR', () => {
+  const QR =
+    'upi://pay?pa=shop@okaxis&pn=Chai%20Point&mc=5411&tr=TR90210&sign=SIGNED';
+
+  it('keeps the scanned payload on the payment, exactly as scanned', async () => {
+    await fund('1000');
+
+    const view = await pay.createPayment(
+      customerId,
+      { vpa: 'shop@okaxis', amountInr: '250', payload: QR },
+      'pay-qr-keep-1',
+    );
+
+    const row = await t.pool.query(
+      `SELECT qr_payload FROM order_payment_instruction
+        WHERE order_id = $1 AND role = 'PAYEE'`,
+      [view.id],
+    );
+    expect((row.rows[0] as { qr_payload: string | null }).qr_payload).toBe(QR);
+  });
+
+  it('pays fine when no payload travels — a typed UPI ID has no QR', async () => {
+    await fund('1000');
+
+    const view = await pay.createPayment(
+      customerId,
+      { vpa: 'shop@okaxis', amountInr: '250' },
+      'pay-qr-none-1',
+    );
+
+    const row = await t.pool.query(
+      `SELECT qr_payload FROM order_payment_instruction
+        WHERE order_id = $1 AND role = 'PAYEE'`,
+      [view.id],
+    );
+    expect(
+      (row.rows[0] as { qr_payload: string | null }).qr_payload,
+    ).toBeNull();
+  });
+
+  /**
+   * The two fields have to agree before any money moves. A payload naming
+   * another shop can only mislead the merchant who scans it, so it is
+   * refused at the boundary rather than quietly dropped — and refused
+   * before the quote, so nothing is created to clean up.
+   */
+  it('refuses a payload that names a different shop than the VPA being paid', async () => {
+    await fund('1000');
+
+    await expect(
+      pay.createPayment(
+        customerId,
+        {
+          vpa: 'shop@okaxis',
+          amountInr: '250',
+          payload: 'upi://pay?pa=other-shop@okaxis&pn=Not%20The%20Shop',
+        },
+        'pay-qr-mismatch-1',
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    const count = await t.pool.query(
+      `SELECT count(*)::int AS n FROM p2p_order WHERE customer_id = $1`,
+      [customerId],
+    );
+    expect((count.rows[0] as { n: number }).n).toBe(0);
+  });
+});

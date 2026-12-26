@@ -41,6 +41,13 @@ export type CreateQrPaymentInput = {
   amountInr: string
   /** "I need proof of payment." Defaults to `false` server-side when absent. */
   evidenceRequired?: boolean
+  /**
+   * The QR this payment was scanned (or pasted) from, byte for byte, so the
+   * merchant can be shown the shop's own code rather than one rebuilt from
+   * `vpa` — a rebuilt one loses `mc`, `tr` and `sign` and scans as a plain
+   * transfer. The server refuses a payload whose own `pa` is not `vpa`.
+   */
+  payload?: string
 }
 
 /** Mirrors the engine's `PayPaymentView`. */

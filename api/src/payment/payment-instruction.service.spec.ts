@@ -230,3 +230,70 @@ it('refuses to bind both a stored method and an external payee', async () => {
   );
   expect((count.rows[0] as { n: number }).n).toBe(0);
 });
+
+/**
+ * The shop's own QR, kept so the merchant can be shown the identical code
+ * rather than a lossy one rebuilt from the VPA alone — a regenerated QR
+ * drops the merchant parameters (`mc`, `tr`, `sign`) and scans as a plain
+ * transfer instead of a merchant payment.
+ */
+it('stores the scanned QR payload beside the external payee', async () => {
+  const orderId = await seedOrder(t.pool, payeeId);
+  const payload =
+    'upi://pay?pa=shop@okhdfcbank&pn=Raj%20Kirana&mc=5411&tr=TR123&sign=abc';
+
+  const bound = await instructions.bind(orderId, payeeId, {
+    externalPayee: {
+      upiVpa: 'shop@okhdfcbank',
+      holderName: 'Raj Kirana Store',
+      qrPayload: payload,
+    },
+  });
+
+  expect(bound.qrPayload).toBe(payload);
+});
+
+/**
+ * Defence in depth, like the VPA shape check above: a payload whose own
+ * `pa` is a different shop would put a QR on the merchant's screen that
+ * pays somebody other than the payee frozen beside it. The row still binds
+ * — the payment is good, the VPA line is what it always was — but the
+ * contradicting QR is not kept.
+ */
+it('drops a QR payload that names a different shop than the payee', async () => {
+  const orderId = await seedOrder(t.pool, payeeId);
+
+  const bound = await instructions.bind(orderId, payeeId, {
+    externalPayee: {
+      upiVpa: 'shop@okhdfcbank',
+      holderName: 'Raj Kirana Store',
+      qrPayload: 'upi://pay?pa=someone-else@okaxis&pn=Not%20The%20Shop',
+    },
+  });
+
+  expect(bound.upiVpa).toBe('shop@okhdfcbank');
+  expect(bound.qrPayload).toBeNull();
+});
+
+it('drops a QR payload that is not a UPI QR at all', async () => {
+  const orderId = await seedOrder(t.pool, payeeId);
+
+  const bound = await instructions.bind(orderId, payeeId, {
+    externalPayee: {
+      upiVpa: 'shop@okhdfcbank',
+      holderName: 'Raj Kirana Store',
+      qrPayload: 'https://example.test/not-a-qr',
+    },
+  });
+
+  expect(bound.qrPayload).toBeNull();
+});
+
+it('binds a stored method with no QR payload', async () => {
+  await methods.add(payeeId, BANK);
+  const orderId = await seedOrder(t.pool, payeeId);
+
+  const bound = await instructions.bind(orderId, payeeId);
+
+  expect(bound.qrPayload).toBeNull();
+});

@@ -11,6 +11,8 @@ export type PayeeInstruction = {
   accountNumber: string | null
   ifsc: string | null
   upiVpa: string | null
+  /** The shop's own QR payload on a scan-and-pay order, null everywhere else. */
+  qrPayload?: string | null
 }
 
 /** A price, snapshotted by the engine (`p2pQuote` row). Money is strings;
