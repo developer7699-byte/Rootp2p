@@ -117,7 +117,7 @@ describe('TelegramInquirySender', () => {
     const call = fetchImpl.mock.calls[0] as FetchCall;
     expect(call[0]).toBe('https://api.telegram.org/bottest-token/sendMessage');
     expect(JSON.parse(call[1].body)).toEqual({
-      chat_id: '@Rootp2pofficial',
+      chat_id: '-1005634241233',
       text: 'Gift Card API inquiry',
       disable_web_page_preview: true,
     });

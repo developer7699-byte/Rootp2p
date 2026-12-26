@@ -35,8 +35,13 @@ export class TelegramInquirySender {
     return Boolean(this.env.TELEGRAM_BOT_TOKEN?.trim());
   }
 
+  /**
+   * The numeric id of the "Rootp2p" channel. A channel can be renamed and its
+   * @username reassigned; the id cannot, so it keeps pointing at the channel
+   * this bot was actually made an administrator of.
+   */
   chatId(): string {
-    return this.env.TELEGRAM_INQUIRY_CHAT_ID?.trim() || '@Rootp2pofficial';
+    return this.env.TELEGRAM_INQUIRY_CHAT_ID?.trim() || '-1005634241233';
   }
 
   async send(text: string): Promise<TelegramDelivery> {

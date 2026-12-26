@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BackButton } from '@/components/ui/BackButton'
-import { TelegramAppIcon, XAppIcon } from '@/components/brand/SocialIcons'
 import {
   User,
   Copy,
@@ -14,7 +13,6 @@ import {
   Bell,
   TrendingUp,
   Compass,
-  MessageSquare,
   FileText,
   LogOut,
   ChevronRight,
@@ -77,7 +75,6 @@ type ModalType =
   | 'notification_settings'
   | 'rate_alerts'
   | 'app_tour'
-  | 'contact_support'
   | 'share_feedback'
   | 'privacy_policy'
   | 'logout_confirm'
@@ -471,7 +468,7 @@ export function CustomerProfilePage({
     },
     {
       title: 'Bank Grade Security',
-      desc: 'All trades are protected by automated smart contract escrow with 24/7 anti-fraud monitoring.',
+      desc: 'Every accepted trade locks the seller\u2019s USDT in platform escrow until the rupees are confirmed or a dispute is resolved.',
       icon: ShieldCheck,
       color: 'bg-blue-500/20 text-blue-400',
     },
@@ -614,7 +611,7 @@ export function CustomerProfilePage({
                 </div>
               </button>
 
-              {/* 4. Help Center */}
+              {/* 4. Help & Support — the single door to /customer/support */}
               <button
                 type="button"
                 onClick={() => navigate('/customer/support')}
@@ -625,7 +622,7 @@ export function CustomerProfilePage({
                     <HelpCircle className="w-4 h-4" />
                   </span>
                   <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {t('profile.helpCenter')}
+                    {t('profile.helpSupport')}
                   </span>
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
@@ -649,23 +646,6 @@ export function CustomerProfilePage({
                   <span>{quotedBuy ? `₹${grp2(quotedBuy)}` : '—'}</span>
                   <ChevronRight className="w-4 h-4 text-slate-400" />
                 </div>
-              </button>
-
-              {/* 7. Contact Support */}
-              <button
-                type="button"
-                onClick={() => setActiveModal('contact_support')}
-                className="w-full min-h-[54px] flex items-center justify-between gap-3 py-3 px-4 hover:bg-amber-50/40 dark:hover:bg-slate-800/40 transition-colors cursor-pointer text-left"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
-                    <MessageSquare className="w-4 h-4" />
-                  </span>
-                  <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {t('profile.contactSupport')}
-                  </span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
               </button>
 
               {/* 8. User feedback */}
@@ -867,21 +847,6 @@ export function CustomerProfilePage({
                 </div>
                 <span className="text-xs font-mono text-slate-600 dark:text-slate-300 truncate max-w-[52%] text-right">
                   {showFullEmail ? userEmail : maskedEmail}
-                </span>
-              </div>
-
-              {/* 5. Account Status */}
-              <div className="min-h-[56px] flex items-center justify-between gap-3 py-3 px-4">
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                    <CheckCircle2 className="w-4 h-4" />
-                  </span>
-                  <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {t('profile.accountStatus')}
-                  </span>
-                </div>
-                <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 shrink-0">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> {t('profile.goodStanding')}
                 </span>
               </div>
 
@@ -1681,97 +1646,6 @@ export function CustomerProfilePage({
               >
                 {tourStep === tourSlides.length - 1 ? 'Finish Tour' : 'Next'}
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 11. CONTACT SUPPORT MODAL (EMAIL SUPPORT ONLY) */}
-      {activeModal === 'contact_support' && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-[#121829] border border-slate-200 dark:border-slate-800 rounded-[28px] w-full max-w-[360px] p-5 space-y-4 shadow-2xl relative max-h-[85%] overflow-y-auto">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <MessageSquare className="w-5 h-5 text-teal-500" />
-                <h3 className="font-extrabold text-base text-slate-900 dark:text-white">
-                  {t('modal.contactSupport')}
-                </h3>
-              </div>
-              <button
-                onClick={() => setActiveModal(null)}
-                className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3.5">
-              <div className="p-4.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 space-y-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
-                    <Mail className="w-4.5 h-4.5" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-black text-slate-900 dark:text-white">
-                      {t('modal.emailSupport')}
-                    </h4>
-                    <p className="text-[10px] text-emerald-500 font-bold flex items-center gap-1 mt-0.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                      24/7 Priority Resolution Desk
-                    </p>
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-2">
-                  <span className="text-xs font-mono font-bold text-slate-800 dark:text-slate-200 truncate">
-                    support@rootp2p.com
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText('support@rootp2p.com')
-                      showToast('Support email copied to clipboard!')
-                    }}
-                    className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1"
-                    title="Copy Email"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span className="text-[10px]">Copy</span>
-                  </button>
-                </div>
-
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                  {t('modal.emailResponse')}
-                </p>
-
-                <a
-                  href="mailto:support@rootp2p.com?subject=Support%20Request%20-%20RootP2P%20User"
-                  className="w-full py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 active:scale-95 text-white text-xs font-bold transition-all shadow-md shadow-teal-600/20 flex items-center justify-center gap-2"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>{t('modal.sendEmail')}</span>
-                </a>
-
-                <a
-                  href="https://t.me/Rootp2pofficial"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-2.5 px-4 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 active:scale-95 text-sky-700 dark:text-sky-300 text-xs font-bold transition-all flex items-center justify-center gap-2"
-                >
-                  <TelegramAppIcon className="w-4 h-4 shrink-0" />
-                  <span>Join Telegram (@Rootp2pofficial)</span>
-                </a>
-
-                <a
-                  href="https://x.com/ROOTP2P"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 active:scale-95 text-slate-800 dark:text-slate-100 text-xs font-bold transition-all flex items-center justify-center gap-2"
-                >
-                  <XAppIcon className="w-4 h-4 shrink-0" />
-                  <span>Follow on X (@ROOTP2P)</span>
-                </a>
-              </div>
             </div>
           </div>
         </div>

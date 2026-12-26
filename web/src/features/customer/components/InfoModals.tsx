@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/lib/auth'
+import { APP_BUILD } from '@/lib/brand'
 import { cn } from '@/lib/utils'
 
 /* =========================================================================
@@ -49,7 +50,7 @@ export function AboutModal({ isOpen, onClose }: { isOpen: boolean; onClose: () =
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
                 About RootP2P
               </h3>
-              <p className="text-[11px] text-slate-500">v2.4.0 (Build 2026.11)</p>
+              <p className="text-[11px] text-slate-500">{APP_BUILD}</p>
             </div>
           </div>
           <button
@@ -80,10 +81,13 @@ export function AboutModal({ isOpen, onClose }: { isOpen: boolean; onClose: () =
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 space-y-2.5">
             <div className="flex items-center gap-2 text-slate-900 dark:text-white font-bold">
               <ShieldCheck className="w-4 h-4 text-emerald-500" />
-              <span>Smart Escrow Guarantee</span>
+              <span>Escrow on Every Order</span>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              Every USDT order is backed by automated smart contracts. Funds are locked safely in escrow until your bank confirms settlement.
+              When an order is accepted the seller&rsquo;s USDT is locked by the
+              platform and neither side can move it. It is released only once
+              the person receiving the rupees confirms they arrived, or once a
+              dispute is resolved.
             </p>
           </div>
 
@@ -94,11 +98,11 @@ export function AboutModal({ isOpen, onClose }: { isOpen: boolean; onClose: () =
             </div>
             <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
               <span className="text-slate-500">Supported Networks</span>
-              <span className="font-bold text-slate-900 dark:text-white">TRC20, BEP20, ERC20, UPI</span>
+              <span className="font-bold text-slate-900 dark:text-white">BEP20 (BSC), UPI</span>
             </div>
             <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
               <span className="text-slate-500">Security Standard</span>
-              <span className="font-bold text-slate-900 dark:text-white">AES-256 GCM + Multi-Sig</span>
+              <span className="font-bold text-slate-900 dark:text-white">AES-256 GCM</span>
             </div>
             <div className="flex justify-between py-1">
               <span className="text-slate-500">Support Desk</span>

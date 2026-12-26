@@ -229,3 +229,22 @@ it('keeps a merchant on the merchant panel', async () => {
   const link = await screen.findByRole('link', { name: new RegExp(TICKET.subject) })
   expect(link).toHaveAttribute('href', `/merchant/support/${TICKET.id}`)
 })
+
+/**
+ * The profile page used to carry a second support surface — a "Contact
+ * Support" modal with the email, Telegram and X links — alongside the row
+ * that opened this one. The channels were merged onto this screen so there
+ * is a single place to go.
+ */
+it('carries the direct channels the profile modal used to hold', async () => {
+  mockApi.mockImplementation(async (path: string) => {
+    if (path === '/support/tickets') return [] as never
+    return {} as never
+  })
+
+  wrap(<SupportDesk />)
+
+  expect(await screen.findByText('support@rootp2p.com')).toBeInTheDocument()
+  expect(screen.getByText(/Join Telegram/)).toBeInTheDocument()
+  expect(screen.getByText(/Follow on X/)).toBeInTheDocument()
+})

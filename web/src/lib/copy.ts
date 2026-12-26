@@ -19,7 +19,6 @@ const translations: Record<string, string> = {
   'nav.menu': 'Menu',
 
   // Top Header
-  'header.search': 'Search Gift Vouchers, bills...',
   'header.scan': 'Scan QR',
   'header.help': 'Help & Support',
   'header.notifications': 'Notifications',
@@ -53,8 +52,6 @@ const translations: Record<string, string> = {
   'dash.mobilePrepaid': 'Mobile Recharge',
   'dash.electricity': 'Electricity',
   'dash.dthRecharge': 'DTH Recharge',
-  'dash.live': 'LIVE',
-  'dash.preview': 'Preview',
 
   // Customer Wallet
   'wallet.title': 'My Wallet Vault',
@@ -105,8 +102,6 @@ const translations: Record<string, string> = {
   'profile.nickname': 'Nickname',
   'profile.uid': 'UID',
   'profile.emailAddress': 'Email Address',
-  'profile.accountStatus': 'Account Status',
-  'profile.goodStanding': 'Good Standing',
   'profile.referralCode': 'Referral Code',
   'profile.regDate': 'Registration Date',
   'profile.twoFa': '2-Factor Authentication',
@@ -131,7 +126,6 @@ const translations: Record<string, string> = {
   'profile.preferenceNotice': 'Payment accounts sync live with P2P Buy & Sell settlement rails.',
   'profile.saved': 'Saved',
   'profile.alwaysOn': 'Always on (no screen lock)',
-  'profile.helpCenter': 'Help Center',
   'profile.tradeMarketOverview': 'Trade market overview',
   'profile.userFeedback': 'User feedback',
   'profile.title': 'Profile & Settings',
@@ -144,9 +138,8 @@ const translations: Record<string, string> = {
   'profile.withdrawAddress': 'Withdraw Address',
   'profile.notificationSettings': 'Notification Settings',
   'profile.rateAlerts': 'Rate Alerts',
-  'profile.helpSupport': 'HELP & SUPPORT',
+  'profile.helpSupport': 'Help & Support',
   'profile.appTour': 'Take the App Tour',
-  'profile.contactSupport': 'Contact Support',
   'profile.shareFeedback': 'Share Feedback',
   'profile.privacyPolicy': 'Privacy Policy',
   'profile.logout': 'Log out',
@@ -158,12 +151,6 @@ const translations: Record<string, string> = {
   'profile.copied': 'Copied!',
 
   // Modals
-  'modal.contactSupport': 'Contact Customer Support',
-  'modal.emailSupport': 'Email Support',
-  'modal.emailDesc': 'Official 24/7 dispute resolution and customer assistance desk.',
-  'modal.emailResponse': 'Response within 2 hours for transaction disputes.',
-  'modal.sendEmail': 'Send Email Now',
-  'modal.copyEmail': 'Copy Email Address',
   'modal.english': 'English',
   'modal.hindi': 'हिंदी (Hindi)',
   'modal.logoutTitle': 'Log out of RootP2P?',

@@ -103,22 +103,22 @@ function catalogue(overrides: Partial<Awaited<ReturnType<typeof fetchCatalogue>>
   }
 }
 
-function mount() {
+function mount(entry = '/customer/gift-cards') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[entry]}>
         <GiftCardsPage />
       </MemoryRouter>
     </QueryClientProvider>,
   )
 }
 
-function mountGameTopup() {
+function mountGameTopup(entry = '/customer/game-topup') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[entry]}>
         <GameTopupPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -770,4 +770,31 @@ it('renders a denomination only the vault holds, saying nothing about the source
   expect(document.body.textContent).not.toMatch(
     /in-house|our own stock|sourced from/i,
   )
+})
+
+/* =========================================================================
+   ?brand= — the header search lands on the brand, not on the grid
+   ========================================================================= */
+
+it('opens the brand named in ?brand= without a click', async () => {
+  mockFetchCatalogue.mockResolvedValue(catalogue())
+  mount('/customer/gift-cards?brand=flipkart')
+
+  // The pack label only renders inside the brand's modal.
+  expect(await screen.findByText(FLIPKART_PACK_IN_STOCK.label)).toBeInTheDocument()
+})
+
+it('ignores a ?brand= the catalogue does not carry', async () => {
+  mockFetchCatalogue.mockResolvedValue(catalogue())
+  mount('/customer/gift-cards?brand=brand-we-never-stocked')
+
+  await screen.findAllByText('Flipkart')
+  expect(screen.queryByText(FLIPKART_PACK_IN_STOCK.label)).toBeNull()
+})
+
+it('opens the game named in ?brand= without a click', async () => {
+  mockFetchCatalogue.mockResolvedValue(topupCatalogue())
+  mountGameTopup('/customer/game-topup?brand=free-fire-diamonds')
+
+  expect(await screen.findByText(FREE_FIRE_PACK.label)).toBeInTheDocument()
 })
