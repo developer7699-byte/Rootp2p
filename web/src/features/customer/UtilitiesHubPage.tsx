@@ -17,17 +17,8 @@ import { BackButton } from '@/components/ui/BackButton'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/copy'
 import { dp2, fetchOverview, grp2 } from './wallet-adapter'
+import { fetchOperators } from '@/features/recharge/recharge-adapter'
 import { OperatorBrandMark, operatorMarkIsWide } from '@/features/recharge/OperatorBrandMark'
-
-const QUICK_OP_CODE: Record<string, string> = {
-  Jio: 'RC',
-  Airtel: 'A',
-  Vi: 'V',
-  BSNL: 'BT',
-  'Tata Play': 'TTV',
-  Dish: 'DTV',
-  Sun: 'STV',
-}
 
 type UtilityServiceId =
   | 'recharge'
@@ -48,33 +39,30 @@ interface UtilityServiceCard {
   iconColor: string
   icon: typeof Smartphone
   liveRoute?: string
-  tag?: string
 }
 
 const UTILITY_SERVICES: UtilityServiceCard[] = [
   {
     id: 'recharge',
     label: 'Mobile Recharge',
-    operators: 'Jio, Airtel, Vi, BSNL',
+    operators: 'Operators from the live list',
     group: 'Live Recharges',
     tint: '#6366f1',
     iconBg: 'bg-indigo-500/15 dark:bg-indigo-500/20',
     iconColor: 'text-indigo-600 dark:text-indigo-300',
     icon: Smartphone,
     liveRoute: '/customer/utilities/mobile-recharge',
-    tag: 'Instant Live',
   },
   {
     id: 'dth',
     label: 'DTH / Cable TV',
-    operators: 'Tata Play, Airtel, Dish, Sun',
+    operators: 'Providers from the live list',
     group: 'Live Recharges',
     tint: '#a855f7',
     iconBg: 'bg-purple-500/15 dark:bg-purple-500/20',
     iconColor: 'text-purple-600 dark:text-purple-300',
     icon: Tv,
     liveRoute: '/customer/utilities/dth',
-    tag: 'Instant Live',
   },
   {
     id: 'electricity',
@@ -86,7 +74,6 @@ const UTILITY_SERVICES: UtilityServiceCard[] = [
     iconColor: 'text-amber-600 dark:text-amber-300',
     icon: Zap,
     liveRoute: '/customer/utilities/electricity',
-    tag: 'Bill fetch',
   },
   {
     id: 'postpaid',
@@ -98,7 +85,6 @@ const UTILITY_SERVICES: UtilityServiceCard[] = [
     iconColor: 'text-sky-600 dark:text-sky-300',
     icon: Phone,
     liveRoute: '/customer/utilities/postpaid',
-    tag: 'Bill fetch',
   },
   {
     id: 'fastag',
@@ -110,7 +96,6 @@ const UTILITY_SERVICES: UtilityServiceCard[] = [
     iconColor: 'text-teal-600 dark:text-teal-300',
     icon: Car,
     liveRoute: '/customer/utilities/fastag',
-    tag: 'Bill fetch',
   },
 ]
 
@@ -123,6 +108,33 @@ const CATEGORIES: Array<'ALL' | ServiceGroup> = [
 
 export function UtilitiesHub() {
   const navigate = useNavigate()
+  /** The vendor's floor, as served. The card prints nothing until it lands. */
+  const operatorTables = useQuery({
+    queryKey: ['recharge', 'operators'],
+    queryFn: fetchOperators,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  })
+  const minAmountInr = operatorTables.data?.minAmountInr ?? null
+  /** The brands the vendor actually carries, per service. Never typed out. */
+  const telecomOperators = useMemo(() => {
+    const rows = operatorTables.data?.operators ?? []
+    return {
+      recharge: rows.filter((o) => o.service === 'MOBILE'),
+      dth: rows.filter((o) => o.service === 'DTH'),
+    }
+  }, [operatorTables.data])
+  const serviceSubtitle = (srv: UtilityServiceCard) => {
+    const live =
+      srv.id === 'recharge'
+        ? telecomOperators.recharge
+        : srv.id === 'dth'
+          ? telecomOperators.dth
+          : []
+    return live.length > 0
+      ? live.slice(0, 4).map((o) => o.name).join(', ')
+      : srv.operators
+  }
   const [searchParams] = useSearchParams()
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<'ALL' | ServiceGroup>('ALL')
@@ -251,10 +263,9 @@ export function UtilitiesHub() {
           <div className="grid grid-cols-2 gap-2.5">
             {liveServices.map((srv) => {
               const Icon = srv.icon
-              const quickOps =
-                srv.id === 'recharge'
-                  ? ['Jio', 'Airtel', 'Vi', 'BSNL']
-                  : ['Tata Play', 'Airtel', 'Dish', 'Sun']
+              const quickOps = (
+                srv.id === 'recharge' ? telecomOperators.recharge : telecomOperators.dth
+              ).slice(0, 4)
               return (
                 <div
                   key={`live-${srv.id}`}
@@ -269,20 +280,14 @@ export function UtilitiesHub() {
                     onClick={() => openService(srv)}
                     className="relative z-10 text-left w-full cursor-pointer"
                   >
-                    <div className="flex items-start justify-between gap-2 w-full">
-                      <div
-                        className={cn(
-                          'w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ring-1 ring-inset ring-black/5 dark:ring-white/10 shadow-sm transition-transform duration-200 group-hover:scale-105',
-                          srv.iconBg,
-                          srv.iconColor,
-                        )}
-                      >
-                        <Icon className="w-5 h-5 stroke-[2.2]" />
-                      </div>
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                        LIVE
-                      </span>
+                    <div
+                      className={cn(
+                        'w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ring-1 ring-inset ring-black/5 dark:ring-white/10 shadow-sm transition-transform duration-200 group-hover:scale-105',
+                        srv.iconBg,
+                        srv.iconColor,
+                      )}
+                    >
+                      <Icon className="w-5 h-5 stroke-[2.2]" />
                     </div>
 
                     <p className="mt-2.5 text-[12.5px] sm:text-[13px] font-black text-slate-900 dark:text-white leading-tight tracking-tight">
@@ -293,20 +298,20 @@ export function UtilitiesHub() {
                   <div className="relative z-10 flex flex-wrap gap-1 mt-2">
                     {quickOps.map((op) => (
                       <Link
-                        key={op}
-                        to={`${srv.liveRoute}?op=${encodeURIComponent(op)}`}
+                        key={op.code}
+                        to={`${srv.liveRoute}?op=${encodeURIComponent(op.code)}`}
                         className="inline-flex items-center gap-1 pl-0.5 pr-1.5 py-0.5 rounded-md bg-slate-100/90 dark:bg-[#1A243C] hover:bg-indigo-500 dark:hover:bg-indigo-500 text-[9.5px] font-bold text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-white/5 transition-colors"
                       >
                         <OperatorBrandMark
-                          code={QUICK_OP_CODE[op] ?? op}
-                          name={op}
+                          code={op.code}
+                          name={op.name}
                           className={
-                            operatorMarkIsWide(QUICK_OP_CODE[op] ?? op)
+                            operatorMarkIsWide(op.code)
                               ? 'h-4 w-8 rounded-sm'
                               : 'w-4 h-4 rounded-md'
                           }
                         />
-                        {op}
+                        {op.name}
                       </Link>
                     ))}
                   </div>
@@ -317,7 +322,7 @@ export function UtilitiesHub() {
                     className="relative z-10 mt-3 pt-2.5 border-t border-slate-200/70 dark:border-[#1E2D45] flex items-center justify-between gap-1 w-full cursor-pointer"
                   >
                     <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
-                      Min ₹10
+                      {minAmountInr ? `Min ₹${grp2(minAmountInr).replace(/\.00$/, '')}` : ''}
                     </span>
                     <span className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full bg-gradient-to-r from-[#FFD23F] to-[#FF9500] text-[10px] font-black text-slate-950 shadow-sm shadow-amber-500/20 group-hover:brightness-105 transition-all">
                       Recharge
@@ -453,7 +458,7 @@ export function UtilitiesHub() {
                         {srv.label}
                       </p>
                       <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 line-clamp-1">
-                        {srv.operators}
+                        {serviceSubtitle(srv)}
                       </p>
                     </div>
 

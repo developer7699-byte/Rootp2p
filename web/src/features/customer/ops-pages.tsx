@@ -36,6 +36,7 @@ import {
   ArrowUpRight,
   ArrowRight,
   Gamepad2,
+  Mail,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -47,6 +48,7 @@ import { useAuth } from '@/lib/auth'
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { BackButton } from '@/components/ui/BackButton'
+import { TelegramAppIcon, XAppIcon } from '@/components/brand/SocialIcons'
 import { useNotifications } from '@/lib/notifications'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import { fetchReferrals } from './referral-adapter'
@@ -1937,6 +1939,13 @@ export function NoticeCenter() {
  *
  * The FAQ stays as written copy. It answers nothing from the engine and is
  * not pretending to.
+ *
+ * This screen is the only support surface the signed-in app has. The profile
+ * page used to carry a second one — a "Contact Support" modal holding the
+ * email, Telegram and X links — so a customer chasing one problem met two
+ * doors that knew nothing of each other. Those channels live at the bottom of
+ * this page now, under the ticket form that is the channel support can
+ * actually answer against an account.
  */
 export function SupportDesk({ basePath = '/customer' }: { basePath?: string } = {}) {
   const qc = useQueryClient()
@@ -1945,6 +1954,7 @@ export function SupportDesk({ basePath = '/customer' }: { basePath?: string } = 
   const [subject, setSubject] = useState('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [copiedEmail, setCopiedEmail] = useState(false)
 
   const tickets = useQuery({
     queryKey: ['support-tickets'],
@@ -2148,6 +2158,74 @@ export function SupportDesk({ basePath = '/customer' }: { basePath?: string } = 
               </p>
             </details>
           ))}
+        </div>
+      </div>
+
+      {/* Direct channels, for anything a ticket does not suit */}
+      <div className="space-y-2 pt-1">
+        <h3 className="text-xs font-black uppercase tracking-wider text-slate-400">
+          Reach Us Directly
+        </h3>
+
+        <div className="p-4 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 space-y-3 shadow-2xs">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+              <Mail className="w-4.5 h-4.5" />
+            </span>
+            <div className="min-w-0">
+              <h4 className="text-xs font-black text-slate-900 dark:text-white">Email Support</h4>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                A ticket is faster — support can see your account beside it.
+              </p>
+            </div>
+          </div>
+
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-2">
+            <span className="text-xs font-mono font-bold text-slate-800 dark:text-slate-200 truncate">
+              support@rootp2p.com
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText('support@rootp2p.com')
+                setCopiedEmail(true)
+                setTimeout(() => setCopiedEmail(false), 2000)
+              }}
+              className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-all shrink-0 cursor-pointer flex items-center gap-1"
+              title={copiedEmail ? 'Copied' : 'Copy the support address'}
+            >
+              {copiedEmail ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span className="text-[10px] font-bold">{copiedEmail ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
+
+          <a
+            href="mailto:support@rootp2p.com?subject=Support%20Request%20-%20RootP2P%20User"
+            className="w-full py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 active:scale-95 text-white text-xs font-bold transition-all shadow-md shadow-teal-600/20 flex items-center justify-center gap-2"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>Send Email</span>
+          </a>
+
+          <a
+            href="https://t.me/Rootp2pofficial"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full py-2.5 px-4 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 active:scale-95 text-sky-700 dark:text-sky-300 text-xs font-bold transition-all flex items-center justify-center gap-2"
+          >
+            <TelegramAppIcon className="w-4 h-4 shrink-0" />
+            <span>Join Telegram (@Rootp2pofficial)</span>
+          </a>
+
+          <a
+            href="https://x.com/ROOTP2P"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 active:scale-95 text-slate-800 dark:text-slate-100 text-xs font-bold transition-all flex items-center justify-center gap-2"
+          >
+            <XAppIcon className="w-4 h-4 shrink-0" />
+            <span>Follow on X (@ROOTP2P)</span>
+          </a>
         </div>
       </div>
     </div>

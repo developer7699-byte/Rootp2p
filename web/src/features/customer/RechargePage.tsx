@@ -121,7 +121,12 @@ export function RechargePage({ service }: { service: TelecomService }) {
     () => (tables.data?.operators ?? []).filter((o) => o.service === service),
     [tables.data, service],
   )
-  const minAmountInr = tables.data?.minAmountInr ?? '10'
+  /**
+   * The vendor's floor, as served (`GET v1/recharge/operators`). Null until
+   * it lands: the screen prints no figure it was not given, and the purchase
+   * route checks the floor again anyway.
+   */
+  const minAmountInr = tables.data?.minAmountInr ?? null
 
   const [number, setNumber] = useState('')
   const [operatorCode, setOperatorCode] = useState<string | null>(null)
@@ -294,8 +299,10 @@ export function RechargePage({ service }: { service: TelecomService }) {
     (planCircleCode === '' || mobileAmountFallback)
 
   const amountIsWhole = WHOLE_RUPEES.test(amount.trim())
+  const typedRupees = amountIsWhole ? BigInt(amount.trim() || '0') : 0n
   const clearsFloor =
-    amountIsWhole && BigInt(amount.trim() || '0') >= BigInt(minAmountInr)
+    typedRupees > 0n &&
+    (minAmountInr === null || typedRupees >= BigInt(minAmountInr))
   const debouncedAmount = useDebounced(clearsFloor ? amount.trim() : '', QUOTE_DEBOUNCE_MS)
 
   const quote = useQuery({
@@ -781,9 +788,11 @@ export function RechargePage({ service }: { service: TelecomService }) {
               >
                 Recharge Amount (₹)
               </label>
-              <span className="text-[10px] font-semibold text-slate-400">
-                Min ₹{minAmountInr}
-              </span>
+              {minAmountInr && (
+                <span className="text-[10px] font-semibold text-slate-400">
+                  Min ₹{minAmountInr}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-50 dark:bg-[#0E1626] border border-slate-200 dark:border-[#24324D] focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all">
               <span className="text-lg font-black text-indigo-500/80 dark:text-[#FFD233]">₹</span>
@@ -795,7 +804,9 @@ export function RechargePage({ service }: { service: TelecomService }) {
                 onChange={(e) =>
                   setAmount(e.target.value.replace(/[^0-9]/g, ''))
                 }
-                placeholder={`Enter amount (₹${minAmountInr}+)`}
+                placeholder={
+                  minAmountInr ? `Enter amount (₹${minAmountInr}+)` : 'Enter amount'
+                }
                 className="flex-1 min-w-0 bg-transparent text-xl font-black tracking-tight tabular-nums text-slate-900 dark:text-white placeholder:text-slate-400 placeholder:text-sm placeholder:font-semibold focus:outline-none"
               />
             </div>
@@ -825,7 +836,7 @@ export function RechargePage({ service }: { service: TelecomService }) {
                 Enter a whole rupee amount.
               </p>
             )}
-            {amountIsWhole && !clearsFloor && (
+            {minAmountInr && typedRupees > 0n && typedRupees < BigInt(minAmountInr) && (
               <p className="text-[11px] font-bold text-rose-500">
                 Minimum recharge is ₹{minAmountInr}.
               </p>
@@ -1077,21 +1088,9 @@ export function RechargePage({ service }: { service: TelecomService }) {
             </div>
             {(service === 'MOBILE' || service === 'DTH') && (
               <div className="flex flex-wrap gap-1.5">
-                {(service === 'MOBILE'
-                  ? [
-                      { code: 'RC', name: 'Jio' },
-                      { code: 'A', name: 'Airtel' },
-                      { code: 'V', name: 'Vi' },
-                      { code: 'BT', name: 'BSNL' },
-                    ]
-                  : [
-                      { code: 'TTV', name: 'Tata Play' },
-                      { code: 'ATV', name: 'Airtel' },
-                      { code: 'DTV', name: 'Dish TV' },
-                      { code: 'STV', name: 'Sun Direct' },
-                      { code: 'VTV', name: 'd2h' },
-                    ]
-                ).map((op) => (
+                {/* The brands the vendor actually carries for this service,
+                    from the same operator table the picker above reads. */}
+                {operators.slice(0, service === 'MOBILE' ? 4 : 5).map((op) => (
                   <span
                     key={op.code}
                     // DTH shows the mark alone: every one of the five logos is

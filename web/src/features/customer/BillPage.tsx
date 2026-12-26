@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   Car,
@@ -101,6 +101,8 @@ function billErrorText(error: unknown): string {
 
 export function BillPage({ service }: { service: BillService }) {
   const copy = COPY[service]
+  const [searchParams] = useSearchParams()
+  const prefillOp = searchParams.get('op') ?? ''
   const [query, setQuery] = useState('')
   const [operatorCode, setOperatorCode] = useState<string | null>(null)
   const [consumer, setConsumer] = useState('')
@@ -132,6 +134,34 @@ export function BillPage({ service }: { service: BillService }) {
   }, [billers.data, query])
 
   const selected = billers.data?.find((row) => row.code === operatorCode) ?? null
+
+  /**
+   * The search hint names three boards from the served list rather than three
+   * this file believes in — the vendor's electricity catalogue alone runs to
+   * eighty-eight boards and is not the same in every state.
+   */
+  const billerHint = useMemo(() => {
+    const rows = billers.data ?? []
+    if (rows.length === 0) return 'Search the list'
+    return rows.slice(0, 3).map((row) => row.name).join(', ')
+  }, [billers.data])
+
+  /**
+   * `?op=<code>` preselects a board, so a search for BESCOM lands on BESCOM
+   * rather than on a list of eighty-eight boards. Matched on the code or the
+   * name, as the recharge screen matches it, and only while the customer has
+   * not already picked one themselves.
+   */
+  useEffect(() => {
+    if (operatorCode || !prefillOp) return
+    const rows = billers.data ?? []
+    if (rows.length === 0) return
+    const q = prefillOp.toLowerCase()
+    const matched = rows.find(
+      (row) => row.code.toLowerCase() === q || row.name.toLowerCase().includes(q),
+    )
+    if (matched) setOperatorCode(matched.code)
+  }, [billers.data, operatorCode, prefillOp])
 
   const bill = useMutation({
     mutationFn: () =>
@@ -374,13 +404,7 @@ export function BillPage({ service }: { service: BillService }) {
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={
-                  service === 'electricity'
-                    ? 'BESCOM, Tata Power, BSES'
-                    : service === 'postpaid'
-                      ? 'Airtel, Jio, BSNL'
-                      : 'ICICI, HDFC, Axis'
-                }
+                placeholder={billerHint}
                 className="flex-1 min-w-0 bg-transparent text-[13px] font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
               />
             </span>

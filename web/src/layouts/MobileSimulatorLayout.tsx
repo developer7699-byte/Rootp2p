@@ -22,7 +22,6 @@ import {
   Monitor,
   Store,
   Layers,
-  Search,
   ArrowRight,
   CheckCircle2,
   X,
@@ -44,7 +43,7 @@ import {
   Menu,
   HelpCircle,
 } from 'lucide-react'
-import { SearchTokenModal } from '@/features/customer/components/SearchTokenModal'
+import { GlobalSearch } from '@/features/customer/components/GlobalSearch'
 import { Logo } from '@/components/brand/Logo'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/lib/auth'
@@ -156,7 +155,6 @@ export function MobileSimulatorLayout({
   // Layout & Device View States
   const [viewMode, setViewMode] = useState<'phone' | 'tablet' | 'fluid'>('phone')
   const isPhoneFrame = viewMode === 'phone'
-  const [isSearchModalOpen, setIsSearchModalOpen] = useState(false)
   const [sellRate, setSellRate] = useState('97.32')
   const [isRateUp, setIsRateUp] = useState(true)
   const [showDownloadModal, setShowDownloadModal] = useState(false)
@@ -377,25 +375,8 @@ export function MobileSimulatorLayout({
                     </div>
                   </NavLink>
 
-                  {/* 2. Middle Search Bar Pill: 🔍 Search Gift Vouchers */}
-                  <div className="flex-1 min-w-0 max-w-md">
-                    <button
-                      type="button"
-                      onClick={() => setIsSearchModalOpen(true)}
-                      className={cn(
-                        'w-full flex items-center gap-1.5 min-[380px]:gap-2 px-2.5 min-[380px]:px-3.5 py-1.5 sm:py-2 rounded-full text-left transition-all duration-200 cursor-pointer shadow-xs',
-                        'bg-slate-100/90 dark:bg-slate-800/70 border border-slate-200/60 dark:border-slate-700/60',
-                        'hover:bg-slate-200/70 dark:hover:bg-slate-800',
-                        'text-slate-500 dark:text-slate-400'
-                      )}
-                      aria-label="Search Gift Vouchers, Bills and Services"
-                    >
-                      <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 shrink-0" />
-                      <span className="text-[11.5px] min-[380px]:text-xs sm:text-sm font-medium tracking-tight truncate">
-                        {t('header.search')}
-                      </span>
-                    </button>
-                  </div>
+                  {/* 2. Middle Search Bar: types straight into the results */}
+                  <GlobalSearch className="flex-1 min-w-0 max-w-md" />
 
                   {/* 3. Right Action Icons (Theme Toggle, Scan QR, Help ?, Notification Bell 9+) */}
                   <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
@@ -605,12 +586,6 @@ export function MobileSimulatorLayout({
                 )}
               </div>
             )}
-
-          {/* Global Interactive Search Modal (Inside Phone Frame) */}
-          <SearchTokenModal
-            isOpen={isSearchModalOpen}
-            onClose={() => setIsSearchModalOpen(false)}
-          />
 
           {/* Download Mobile App Interactive Modal */}
           {showDownloadModal && (

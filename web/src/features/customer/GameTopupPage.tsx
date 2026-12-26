@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowRight,
@@ -64,6 +64,7 @@ export function GameTopupPage() {
     retry: false,
   })
 
+  const [searchParams, setSearchParams] = useSearchParams()
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null)
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null)
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -195,6 +196,21 @@ export function GameTopupPage() {
     setCopied(false)
     setIsModalOpen(true)
   }
+
+  /** `?brand=<keyword>` opens that game's modal once. See GiftCardsPage. */
+  useEffect(() => {
+    const brand = searchParams.get('brand')
+    if (!brand) return
+    const match = gamingProducts.find(
+      (p) => p.keyword.toLowerCase() === brand.toLowerCase(),
+    )
+    if (!match) return
+    openGameModal(match)
+    const next = new URLSearchParams(searchParams)
+    next.delete('brand')
+    setSearchParams(next, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, gamingProducts, setSearchParams])
 
   function closeModal() {
     setIsModalOpen(false)

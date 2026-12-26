@@ -10,6 +10,7 @@ import {
   type GiftCardProduct,
 } from '@/features/store/store-adapter'
 import { brandAsset } from '@/features/store/brand-assets'
+import { fetchOperators } from '@/features/recharge/recharge-adapter'
 import { dp2, grp2 } from '../wallet-adapter'
 
 interface QuickUtilitiesSectionProps {
@@ -37,6 +38,24 @@ export function QuickUtilitiesSection({ onOpenBills }: QuickUtilitiesSectionProp
     staleTime: 60_000,
   })
 
+  // The brands under the Mobile and DTH tiles are the vendor's own table,
+  // on the key the recharge screens already use. Electricity names no board:
+  // the boards live behind `GET v1/recharge/billers`, and fetching eighty-
+  // eight of them to print two names on a dashboard tile is not worth a call.
+  const operators = useQuery({
+    queryKey: ['recharge', 'operators'],
+    queryFn: fetchOperators,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  })
+  const brandsFor = (service: 'MOBILE' | 'DTH', fallback: string) => {
+    const names = (operators.data?.operators ?? [])
+      .filter((o) => o.service === service)
+      .slice(0, 3)
+      .map((o) => o.name)
+    return names.length > 0 ? names.join(' • ') : fallback
+  }
+
   const utilityItems = [
     {
       id: 'gaming',
@@ -46,38 +65,34 @@ export function QuickUtilitiesSection({ onOpenBills }: QuickUtilitiesSectionProp
       color: 'text-rose-600 dark:text-rose-400',
       bg: 'bg-rose-500/12',
       cat: 'gaming' as const,
-      live: true,
       badge: 'HOT',
     },
     {
       id: 'recharge',
       name: t('dash.mobilePrepaid'),
-      desc: 'Jio • Airtel • Vi',
+      desc: brandsFor('MOBILE', 'Prepaid & postpaid'),
       icon: Smartphone,
       color: 'text-[#d97706] dark:text-[#ffd166]',
       bg: 'bg-amber-500/12',
       cat: 'recharge' as const,
-      live: true,
     },
     {
       id: 'electricity',
       name: t('dash.electricity'),
-      desc: 'BESCOM • Adani',
+      desc: 'Fetch your board’s bill',
       icon: Zap,
       color: 'text-amber-600 dark:text-amber-400',
       bg: 'bg-yellow-500/15',
       cat: 'electricity' as const,
-      live: true,
     },
     {
       id: 'dth',
       name: t('dash.dthRecharge'),
-      desc: 'Tata Play • Airtel',
+      desc: brandsFor('DTH', 'TV & cable'),
       icon: Tv,
       color: 'text-blue-600 dark:text-blue-400',
       bg: 'bg-blue-500/12',
       cat: 'dth' as const,
-      live: true,
     },
   ]
 
@@ -125,18 +140,11 @@ export function QuickUtilitiesSection({ onOpenBills }: QuickUtilitiesSectionProp
                   >
                     <Icon className="w-4 h-4 stroke-[2.2]" />
                   </div>
-                  <span
-                    className={cn(
-                      'px-1.5 py-0.5 rounded-full text-[8.5px] font-black border shrink-0',
-                      'badge' in item && item.badge
-                        ? 'bg-gradient-to-r from-amber-400 to-[#f7a83b] text-slate-950 border-amber-400/50 shadow-xs'
-                        : item.live
-                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25'
-                          : 'bg-slate-200/70 dark:bg-slate-700/60 text-slate-500 dark:text-slate-300 border-slate-300/60 dark:border-slate-600',
-                    )}
-                  >
-                    {'badge' in item && item.badge ? item.badge : item.live ? t('dash.live') : t('dash.preview')}
-                  </span>
+                  {'badge' in item && item.badge && (
+                    <span className="px-1.5 py-0.5 rounded-full text-[8.5px] font-black border shrink-0 bg-gradient-to-r from-amber-400 to-[#f7a83b] text-slate-950 border-amber-400/50 shadow-xs">
+                      {item.badge}
+                    </span>
+                  )}
                 </div>
 
                 <div className="min-w-0">

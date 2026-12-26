@@ -28,7 +28,6 @@ import { FullServicesMenu } from './components/FullServicesMenu'
 // Interactive Feature Modals
 import { DepositModal } from './components/DepositModal'
 import { CardlessCashModal } from './components/CardlessCashModal'
-import { SearchTokenModal } from './components/SearchTokenModal'
 import {
   AboutModal,
   BecomeMerchantModal,
@@ -61,7 +60,6 @@ export function CustomerDashboard() {
   const [isDepositOpen, setIsDepositOpen] = useState(false)
   const [isCashOpen, setIsCashOpen] = useState(false)
   const [isCardsOpen, setIsCardsOpen] = useState(false)
-  const [isSearchOpen, setIsSearchOpen] = useState(false)
   const [isAboutOpen, setIsAboutOpen] = useState(false)
   const [isMerchantOpen, setIsMerchantOpen] = useState(false)
   const [isPayoutApiOpen, setIsPayoutApiOpen] = useState(false)
@@ -360,11 +358,6 @@ export function CustomerDashboard() {
       <CardlessCashModal
         isOpen={isCashOpen}
         onClose={() => setIsCashOpen(false)}
-      />
-
-      <SearchTokenModal
-        isOpen={isSearchOpen}
-        onClose={() => setIsSearchOpen(false)}
       />
 
       <AboutModal

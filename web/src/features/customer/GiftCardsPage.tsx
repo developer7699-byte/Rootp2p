@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   Copy,
   Check,
@@ -181,6 +181,7 @@ export function GiftCardsPage() {
     retry: false,
   })
 
+  const [searchParams, setSearchParams] = useSearchParams()
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null)
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null)
   const [isCustomSelected, setIsCustomSelected] = useState(false)
@@ -429,6 +430,29 @@ export function GiftCardsPage() {
     setCopiedField(null)
     setIsModalOpen(true)
   }
+
+  /**
+   * `?brand=<keyword>` opens that brand's modal, once.
+   *
+   * The global search in the header sends a customer straight to the voucher
+   * they typed rather than to this grid, so the param is consumed as soon as
+   * the catalogue holds a match and then dropped from the URL — a second
+   * search for the same brand is a fresh navigation that opens it again.
+   */
+  useEffect(() => {
+    const brand = searchParams.get('brand')
+    if (!brand) return
+    const match = products.find(
+      (p) => p.keyword.toLowerCase() === brand.toLowerCase(),
+    )
+    if (!match) return
+    openProductModal(match)
+    const next = new URLSearchParams(searchParams)
+    next.delete('brand')
+    setSearchParams(next, { replace: true })
+    // openProductModal only sets state, so it is stable enough to leave out.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, products, setSearchParams])
 
   function closeModal() {
     setIsModalOpen(false)

@@ -4704,3 +4704,90 @@ answer('profilemock1', {
   Q1: [1, ''],
   Q2: [0, ''],
 });
+
+round({
+  id: 'homemock1',
+  title: 'Home — the search modal and the Live badges',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'The "Search gift vouchers, bills, recharges" modal: put it on the real catalogue, or strip it back to a plain shortcut list?',
+      ctx: 'web/src/features/customer/components/SearchTokenModal.tsx holds a 17-row hardcoded SEARCH_CATALOG and never calls an API. It invents numbers — "5% Cashback" for Amazon, "4% Cashback" for Flipkart, "Rs 91.45" for USDT — and it invents products: Bitcoin P2P Trading, Ethereum P2P Swaps, FASTag, Piped Cooking Gas, Request Money. The platform trades USDT only. A brand the vault actually stocks today does not appear unless it happens to be one of the seven typed into that array. The dashboard already fetches the real catalogue for the Popular Vouchers tiles (queryKey ["store","catalogue"]), so the data is in the cache already and costs nothing extra to read, and fetchPlatformRates() serves a real buy/sell price that is null when no price is set.',
+      o: [
+        'Rewire it: gift rows come from fetchCatalogue(), the USDT row from fetchPlatformRates() (and the row hides when the rate is null), bills rows from the real biller/operator list. Rows for things we do not sell — Bitcoin, Ethereum, Request Money — go.',
+        'Keep it a static shortcut list, but delete every invented number and every product we do not sell. It becomes an honest navigation menu, not a product search.',
+        'Take the search bar off the home page until there is something real to search.',
+      ],
+      r: 0,
+      why: 'A search box that returns Bitcoin and a 5% cashback we never promised is a sales claim, not a UI stub — the same reason the invented referral commission came out. Option 0 is cheap here specifically because the catalogue query is already in flight on this screen; the modal reads the cache. Option 1 is the honest minimum and I would take it if you want this closed in one commit. Option 2 throws away a search the design clearly wants.',
+    },
+    {
+      id: 'Q2',
+      t: 'The green "Live" badge on the four bill-pay tiles is a hardcoded literal. Keep it, drop it, or derive it?',
+      ctx: 'In QuickUtilitiesSection.tsx all four tiles carry live: true in the source. As of today that is true: Mobile and DTH hit GET v1/recharge/operators + quote + orders, Electricity hits GET v1/recharge/billers + bill, Game Topup reads the store catalogue and places real orders. So the badge is not lying — it is just a constant. The live: false branch that would print "Preview" is dead code no tile reaches. Separately docs/UI-API-STATUS.md (dated 2026-12-17) still lists /customer/utilities/electricity as mock; the bill routes landed after that doc was written.',
+      o: [
+        'Leave the badge as design, delete the dead "Preview" branch, and correct the stale electricity line in docs/UI-API-STATUS.md.',
+        'Drop the Live badges. A word that appears identically on every tile tells the customer nothing; keep only the HOT badge on Game Topup.',
+        'Derive it per tile from its own operator/catalogue query, so a tile greys to "Preview" when its vendor feed is down.',
+      ],
+      r: 0,
+      why: 'The badge is truthful now, so there is no integrity problem to fix — the real bug is the doc that still calls electricity mock. Option 1 is a fair design argument and I would not push back if you want it. Option 2 adds four vendor-feed probes to the first paint of the home screen to decorate a 8.5px pill, and a feed blip would then tell the customer a working page is a preview.',
+    },
+  ],
+});
+
+answer('homemock1', {
+  Q1: [0, ''],
+  Q2: [1, 'Keep only the HOT badge on Game Topup.'],
+});
+
+round({
+  id: 'aboutmodal1',
+  title: 'About modal — the version string and what is left of the claims',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'Three claims in the About modal were false. I have corrected them. Confirm, or pick differently.',
+      ctx: 'Already changed, pending your word: (a) "Every USDT order is backed by automated smart contracts" — there is no contract anywhere in api/ or engine/; escrow is a double-entry lock, AVAILABLE to LOCKED, in Postgres. It now says the platform locks the seller\'s USDT and neither side can move it, which is what the support FAQ already told customers. (b) "TRC20, BEP20, ERC20, UPI" — the chain client knows BSC_MAINNET and BSC_TESTNET and nothing else, so it now reads "BEP20 (BSC), UPI". (c) "AES-256 GCM + Multi-Sig" — zero hits for multi-sig in the codebase; the Multi-Sig half is gone. The same smart-contract sentence was also on the profile page\'s feature list and is corrected there too.',
+      o: [
+        'Correct. Keep all three as changed.',
+        'Correct, and go further: drop the whole spec table (Architecture / Networks / Security / Support). A customer does not read it and every row is a claim to maintain.',
+        'Revert — these lines are aspirational marketing and the client wants them as they were.',
+      ],
+      r: 0,
+      why: 'A custody claim is the one thing a money app cannot be loose about: "backed by smart contracts" tells a customer their funds are enforced by code nobody can override, when in fact the platform can and does move them — that is the same reasoning that took out the anti-phishing code. Option 1 is a real alternative and tempting, because "AES-256 GCM" as a whole-platform Security Standard is still a stretch: that cipher seals gift-card codes at rest (api/src/store/secret-box.ts) and nothing else.',
+    },
+    {
+      id: 'Q2',
+      t: 'The version reads "v2.4.0 (Build 2026.11)". web/package.json says 0.0.0. Where should the real one come from?',
+      ctx: 'Nothing sets 2.4.0 — it is typed into InfoModals.tsx. Vite can inject the package version and the build commit at build time with `define`, which costs one line in vite.config.ts and makes the line true on every deploy. The version in package.json would then need to actually be bumped, which it never has been.',
+      o: [
+        'Inject it: `define` the package version and the short git SHA at build time, and print "v<version> (<sha>)". Bump package.json when you cut a release.',
+        'Print the build commit alone — "Build 4f2a9c1" — so a support ticket can name exactly what the customer is running without anyone maintaining a version number.',
+        'Drop the line. A customer has no use for a version string on a web app that is always the latest.',
+      ],
+      r: 1,
+      why: 'The reason to show a build at all is a support ticket: "what are you running?" A commit SHA answers that exactly and needs nobody to remember to bump anything, which is the failure mode option 0 already has — 2.4.0 was typed once and never touched again. Option 0 is right if you intend to publish release notes customers can match a number against. Option 2 is honest but throws away the support value.',
+    },
+    {
+      id: 'Q3',
+      t: 'Two claims left in the modal depend on business facts I cannot read from the code. What is true?',
+      ctx: '"...gift vouchers at 0% extra fee" — the engine computes a platformFeeUsdt on every P2P quote and settles it as its own ledger leg, and vouchers are sold at a margin off face value. "24/7 Live Arbitrators" — disputes are resolved by an admin through the dispute routes; nothing in the code says anyone is on at 3am. "Hybrid Decentralized Rails" as the Architecture row I cannot judge either way; it does not describe anything in this codebase.',
+      o: [
+        'Fee line goes (we do charge), arbitrator line becomes "Disputes reviewed by our team", Architecture row goes.',
+        'All three stay — they are marketing copy on a marketing screen, and the client approved this wording.',
+        'Fee line stays because the fee is inside the quoted rate rather than added on top; fix only the arbitrator and architecture lines.',
+      ],
+      r: 0,
+      why: 'Option 2 is the one I would believe if you tell me the fee is baked into the rate — "0% extra fee" is then defensible, and it is a normal thing for an exchange to say. I cannot tell from the code which it is, so I am recommending the conservative reading. "24/7" is the one I would not keep either way: it is a staffing promise, and the first customer who waits nine hours for a dispute screenshots it.',
+    },
+  ],
+});
+
+answer('aboutmodal1', {
+  Q1: [0, 'Correct. Keep all three corrections as changed.'],
+  Q2: [0, 'go with first but now it should be 0 only — version comes from package.json, which is 0.0.0, so the modal reads v0.0.0 (<sha>) until a release is cut.'],
+  Q3: [1, 'All three stay — marketing copy on a marketing screen, client approved the wording.'],
+});
