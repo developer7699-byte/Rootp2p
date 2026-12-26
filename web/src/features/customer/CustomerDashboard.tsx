@@ -34,7 +34,6 @@ import {
   BecomeMerchantModal,
   PayoutApiModal,
   BulkPayoutModal,
-  AffiliateModal,
 } from './components/InfoModals'
 import { GiftCardApiModal } from './components/GiftCardApiModal'
 
@@ -68,7 +67,6 @@ export function CustomerDashboard() {
   const [isPayoutApiOpen, setIsPayoutApiOpen] = useState(false)
   const [isGiftCardApiOpen, setIsGiftCardApiOpen] = useState(false)
   const [isBulkPayoutOpen, setIsBulkPayoutOpen] = useState(false)
-  const [isAffiliateOpen, setIsAffiliateOpen] = useState(false)
 
   // Balance updates
   const q = useQuery({
@@ -203,7 +201,6 @@ export function CustomerDashboard() {
             onOpenPayoutApi={() => setIsPayoutApiOpen(true)}
             onOpenGiftCardApi={() => setIsGiftCardApiOpen(true)}
             onOpenBulkPayout={() => setIsBulkPayoutOpen(true)}
-            onOpenAffiliate={() => setIsAffiliateOpen(true)}
           />
         </div>
       ) : activeTab === 'leaderboard' ? (
@@ -395,11 +392,6 @@ export function CustomerDashboard() {
       <BulkPayoutModal
         isOpen={isBulkPayoutOpen}
         onClose={() => setIsBulkPayoutOpen(false)}
-      />
-
-      <AffiliateModal
-        isOpen={isAffiliateOpen}
-        onClose={() => setIsAffiliateOpen(false)}
       />
     </div>
   )

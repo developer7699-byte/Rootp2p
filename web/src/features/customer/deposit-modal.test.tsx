@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 vi.mock('@/lib/api', async () => {
@@ -49,6 +50,16 @@ it('says so when the address cannot be read, rather than showing one', async () 
   })
   expect(await screen.findByText(/could not load your deposit address/i)).toBeInTheDocument()
   expect(screen.queryByText(/^0x[a-fA-F0-9]{40}$/)).toBeNull()
+})
+
+it('keeps the row compact and reveals the full address in a tooltip', async () => {
+  const user = userEvent.setup()
+  mount(() => ({ address: DERIVED, network: 'BSC' }))
+  const row = await screen.findByRole('button', { name: /show full deposit address/i })
+  expect(row).toHaveClass('truncate')
+  expect(screen.queryByRole('tooltip')).toBeNull()
+  await user.click(row)
+  expect(screen.getByRole('tooltip')).toHaveTextContent(DERIVED)
 })
 
 it('never renders a hardcoded address', async () => {

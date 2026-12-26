@@ -9,7 +9,6 @@ import {
   Store,
   Layers,
   Code2,
-  Crown,
   Zap,
   ArrowRight,
   Copy,
@@ -352,96 +351,6 @@ export function BulkPayoutModal({ isOpen, onClose }: { isOpen: boolean; onClose:
             className="w-full py-2.5 rounded-xl font-bold bg-purple-600 hover:bg-purple-700 text-white text-xs"
           >
             Got It
-          </Button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-/* =========================================================================
-   5. AFFILIATE MODAL (Replaces jumping out to /merchant)
-   ========================================================================= */
-export function AffiliateModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
-  if (!isOpen) return null
-  const [copiedLink, setCopiedLink] = useState(false)
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/65 backdrop-blur-sm animate-in fade-in duration-200">
-      <div
-        className="w-full max-w-[360px] bg-white dark:bg-[#111827] rounded-[28px] border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[85%]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full bg-amber-500/10 text-amber-500 flex items-center justify-center font-bold">
-              <Crown className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                Affiliate Partner Program
-              </h3>
-              <p className="text-[11px] text-slate-500">Earn 40% lifetime revenue share</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs">
-          <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-center space-y-1">
-            <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider">
-              Your Commission Tier
-            </span>
-            <h4 className="text-2xl font-black text-slate-900 dark:text-white font-mono">
-              40% Rebate
-            </h4>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Credited instantly on every friend's trade & bill pay
-            </p>
-          </div>
-
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
-            <div className="flex justify-between items-center text-[10px] font-bold text-slate-400">
-              <span>YOUR UNIQUE AFFILIATE LINK</span>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText('https://rootp2p.io/ref/VIP8829')
-                  setCopiedLink(true)
-                  setTimeout(() => setCopiedLink(false), 2000)
-                }}
-                className="text-amber-600 dark:text-amber-400 font-bold hover:underline"
-              >
-                {copiedLink ? 'Copied!' : 'Copy Link'}
-              </button>
-            </div>
-            <code className="text-xs font-mono font-bold text-slate-900 dark:text-white block bg-slate-100 dark:bg-slate-900 p-2 rounded-xl truncate">
-              https://rootp2p.io/ref/VIP8829
-            </code>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 text-center">
-            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-              <span className="text-[10px] text-slate-400 block">Invited Friends</span>
-              <span className="text-base font-black text-slate-900 dark:text-white font-mono">24</span>
-            </div>
-            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-              <span className="text-[10px] text-slate-400 block">Total Rebate</span>
-              <span className="text-base font-black text-emerald-600 font-mono">$184.50</span>
-            </div>
-          </div>
-
-          <Button
-            onClick={onClose}
-            className="w-full py-2.5 rounded-xl font-bold bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs shadow-md shadow-amber-500/20"
-          >
-            Close
           </Button>
         </div>
       </div>
