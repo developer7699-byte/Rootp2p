@@ -21,6 +21,18 @@ export type SessionUser = {
    * even though the value was there at runtime.
    */
   emailVerifiedAt?: string | null
+  /**
+   * The code this account shares to invite others, and the day it opened.
+   * Both are columns on the user row; `/auth/me` returns them so the profile
+   * can show what the engine holds instead of a constant.
+   */
+  referralCode?: string
+  createdAt?: string
+  /**
+   * The word this account expects in every email from the platform. Null
+   * until the owner picks one, and the emails claim nothing while it is.
+   */
+  antiPhishingCode?: string | null
 }
 
 /** The three flows that end at the one-time-code screen. */
@@ -81,6 +93,14 @@ export type AuthContextValue = {
     method: SecurityMethod
     passcode?: string
     totpCode?: string
+  }) => Promise<SessionUser>
+  /**
+   * Change your display name, your anti-phishing code, or both
+   * (`PATCH /auth/me`). Returns the account as stored.
+   */
+  updateProfile: (fields: {
+    displayName?: string
+    antiPhishingCode?: string
   }) => Promise<SessionUser>
   // Reload /auth/me (e.g. after opening a merchant desk grants the MERCHANT role).
   refreshUser: () => Promise<SessionUser>

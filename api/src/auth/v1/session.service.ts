@@ -10,6 +10,12 @@ import { DRIZZLE } from '../../ledger/account.service';
 type Db = NodePgDatabase<typeof schema>;
 
 export interface DeviceInfo {
+  /**
+   * A label the client keeps for itself, so the same browser is recognised
+   * across sign-ins. Advisory, like the other two: it decides which of this
+   * user's own sessions a new one replaces, never who the caller is.
+   */
+  deviceId?: string | null;
   userAgent?: string | null;
   ipAddress?: string | null;
 }
@@ -29,7 +35,32 @@ export class SessionService {
 
   constructor(@Inject(DRIZZLE) private readonly db: Db) {}
 
+  /**
+   * Start a session.
+   *
+   * A device that signs in again replaces its own previous session rather
+   * than adding to it. The browser overwrote its tokens the moment this
+   * returned, so the family it held is unreachable by anything — leaving it
+   * live only puts a row in "Signed-In Devices" that no client is behind.
+   *
+   * The replacement is a *new* family, not a reuse of the old id: a tab
+   * still holding the retired refresh token will trip reuse detection, and
+   * that must kill the session nobody is using rather than the live one.
+   */
   async issue(userId: string, device: DeviceInfo = {}): Promise<TokenPair> {
+    if (device.deviceId) {
+      await this.db
+        .update(schema.session)
+        .set({ revokedAt: new Date() })
+        .where(
+          and(
+            eq(schema.session.userId, userId),
+            eq(schema.session.deviceId, device.deviceId),
+            isNull(schema.session.revokedAt),
+          ),
+        );
+    }
+
     return this.mint(userId, randomUUID(), device);
   }
 
@@ -71,6 +102,7 @@ export class SessionService {
     }
 
     const next = await this.mint(match.userId, match.familyId, {
+      deviceId: match.deviceId,
       userAgent: match.userAgent,
       ipAddress: match.ipAddress,
     });
@@ -214,6 +246,7 @@ export class SessionService {
       userId,
       familyId,
       refreshTokenHash: await bcrypt.hash(refreshToken, 10),
+      deviceId: device.deviceId ?? null,
       userAgent: device.userAgent ?? null,
       ipAddress: device.ipAddress ?? null,
       expiresAt: new Date(Date.now() + REFRESH_TTL_MS),

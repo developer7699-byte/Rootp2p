@@ -82,6 +82,24 @@ export const user = pgTable('user', {
    * while the address itself stays the same — matching on email alone would
    * hand that person the previous holder's account.
    */
+  /**
+   * The word this account expects to see in every email the platform sends
+   * it (questions round profilemock1, Q1).
+   *
+   * Issued at sign-up rather than left for the owner to choose, by the same
+   * generator and for the same reasons as `referral_code`: an anti-phishing
+   * code only works if the reader has had one from their very first email,
+   * and a check nobody switched on protects nobody. Its alphabet excludes
+   * I, L, O and U, which matters here — this code is compared by eye against
+   * an email, and `0`/`O` read alike.
+   *
+   * The owner can replace it with something memorable; the templates still
+   * handle an empty one, because a column default is a promise about new
+   * rows and not about every row that will ever exist.
+   */
+  antiPhishingCode: text('anti_phishing_code')
+    .notNull()
+    .default(sql`gen_display_id('SAFE')`),
   googleSub: text('google_sub').unique(),
   googleLinkedAt: timestamp('google_linked_at', { withTimezone: true }),
   /**
@@ -145,6 +163,18 @@ export const session = pgTable('session', {
    */
   familyId: uuid('family_id').notNull().defaultRandom(),
   replacedById: uuid('replaced_by_id'),
+  /**
+   * Which browser or app this session belongs to, as that client reports it
+   * — a value it keeps for itself across sign-ins.
+   *
+   * A family is one sign-in, not one device: logging out drops the tokens in
+   * the browser and leaves the family live until it expires, and signing in
+   * again mints another. Without this, one laptop used for a week appears in
+   * the device list ten times, each row offering to sign out a session no
+   * client still holds. Nullable because it is a label the client supplies;
+   * a caller that sends none simply gets a session per sign-in.
+   */
+  deviceId: text('device_id'),
   userAgent: text('user_agent'),
   ipAddress: text('ip_address'),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
@@ -152,7 +182,16 @@ export const session = pgTable('session', {
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+}, (t) => [
+  /**
+   * What a sign-in looks up: this device's live session, if it has one.
+   * Partial on `revoked_at IS NULL`, so the index stays the size of the
+   * sessions in flight rather than of every rotation ever written.
+   */
+  index('session_device_live_idx')
+    .on(t.userId, t.deviceId)
+    .where(sql`${t.revokedAt} IS NULL`),
+]);
 
 export const otpChallenge = pgTable(
   'otp_challenge',

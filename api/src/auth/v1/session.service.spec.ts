@@ -202,3 +202,77 @@ describe('SessionService device list', () => {
     await expect(sessions.rotate(keep.refreshToken)).resolves.toBeDefined();
   });
 });
+
+/**
+ * One browser is one row.
+ *
+ * Signing in mints a family; nothing retired the previous one, and logging
+ * out only dropped the tokens in the browser. A week of ordinary use left a
+ * single laptop sitting in "Signed-In Devices" ten times over, each row
+ * offering to sign out a session no client still holds. The browser sends a
+ * device id it keeps for itself, so a fresh sign-in replaces that device's
+ * session instead of adding to it.
+ */
+describe('SessionService device identity', () => {
+  const browser = {
+    userAgent: 'Mozilla/5.0 (Macintosh) Chrome/120',
+    ipAddress: '::1',
+    deviceId: 'dev-mac-chrome',
+  };
+
+  it('signing in again from the same browser leaves one device, not two', async () => {
+    await sessions.issue(userId, browser);
+    await sessions.issue(userId, browser);
+
+    await expect(sessions.devices(userId)).resolves.toHaveLength(1);
+  });
+
+  it('keeps the newest session of that browser alive', async () => {
+    await sessions.issue(userId, browser);
+    const second = await sessions.issue(userId, browser);
+
+    await expect(sessions.rotate(second.refreshToken)).resolves.toBeDefined();
+  });
+
+  /**
+   * The replaced session is dead, and dead means dead: presenting its token
+   * must not take the live one down with it. The old family is revoked on
+   * its own, so an abandoned tab cannot sign the browser out.
+   */
+  it('a token from the replaced session cannot revive or poison the new one', async () => {
+    const first = await sessions.issue(userId, browser);
+    const second = await sessions.issue(userId, browser);
+
+    await expect(sessions.rotate(first.refreshToken)).rejects.toThrow();
+    await expect(sessions.rotate(second.refreshToken)).resolves.toBeDefined();
+  });
+
+  it('a different browser is still its own device', async () => {
+    await sessions.issue(userId, browser);
+    await sessions.issue(userId, {
+      userAgent: 'Mozilla/5.0 (iPhone) Safari/17',
+      ipAddress: '49.36.120.91',
+      deviceId: 'dev-iphone-safari',
+    });
+
+    await expect(sessions.devices(userId)).resolves.toHaveLength(2);
+  });
+
+  /** A caller that sends no device id keeps the old behaviour exactly. */
+  it('without a device id, each sign-in is its own device', async () => {
+    await sessions.issue(userId, device);
+    await sessions.issue(userId, device);
+
+    await expect(sessions.devices(userId)).resolves.toHaveLength(2);
+  });
+
+  it('signing out ends that device, so the list drops it', async () => {
+    const pair = await sessions.issue(userId, browser);
+    const [live] = await sessions.devices(userId);
+
+    await sessions.revokeDevice(userId, live.id);
+
+    await expect(sessions.devices(userId)).resolves.toHaveLength(0);
+    await expect(sessions.rotate(pair.refreshToken)).rejects.toThrow();
+  });
+});

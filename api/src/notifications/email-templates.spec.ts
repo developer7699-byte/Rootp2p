@@ -61,6 +61,90 @@ describe('email-templates (multi-event mail system)', () => {
     );
   });
 
+  /**
+   * The anti-phishing code (questions round profilemock1, Q1).
+   *
+   * The profile screen promised that an email without this exact code is
+   * fraudulent. Nothing printed one, so the promise was false for every
+   * message. These are the templates that make it true.
+   */
+  describe('the anti-phishing code', () => {
+    const purposes: OtpEmailPurpose[] = [
+      'REGISTER',
+      'LOGIN',
+      'RESET_PASSWORD',
+      'ADMIN_2FA',
+    ];
+
+    it.each(purposes)('prints the account\'s code in a %s email', (purpose) => {
+      const res = renderOtpEmail({
+        purpose,
+        code: '482913',
+        ttlMinutes: 10,
+        recipientEmail: 'user@example.com',
+        displayName: 'Aarav',
+        antiPhishingCode: 'ROOT-SAFE-92',
+      });
+
+      expect(res.html).toContain('ROOT-SAFE-92');
+      expect(res.html).toContain('Anti-phishing code');
+      expect(res.text).toContain('ROOT-SAFE-92');
+    });
+
+    it('prints it in a notification email too', () => {
+      const res = renderNotificationEmail({
+        type: 'ORDER_COMPLETED',
+        title: 'Order complete',
+        body: 'Your order settled.',
+        recipientEmail: 'user@example.com',
+        displayName: 'Neha',
+        antiPhishingCode: 'NEHA-99',
+      });
+
+      expect(res.html).toContain('NEHA-99');
+      expect(res.text).toContain('NEHA-99');
+    });
+
+    it('prints it in the welcome email', () => {
+      const res = renderWelcomeEmail({
+        recipientEmail: 'user@example.com',
+        displayName: 'Rohan',
+        antiPhishingCode: 'ROHAN-7',
+      });
+
+      expect(res.html).toContain('ROHAN-7');
+      expect(res.text).toContain('ROHAN-7');
+    });
+
+    /** An account that set none must not be told to look for one. */
+    it('claims nothing when the account has not set a code', () => {
+      const res = renderOtpEmail({
+        purpose: 'LOGIN',
+        code: '482913',
+        ttlMinutes: 10,
+        recipientEmail: 'user@example.com',
+        displayName: 'Aarav',
+      });
+
+      expect(res.html).not.toContain('Anti-phishing code');
+      expect(res.text.toLowerCase()).not.toContain('anti-phishing');
+    });
+
+    /** It lands in the email as markup; a crafted code must not. */
+    it('escapes the code rather than trusting it', () => {
+      const res = renderOtpEmail({
+        purpose: 'LOGIN',
+        code: '482913',
+        ttlMinutes: 10,
+        recipientEmail: 'user@example.com',
+        antiPhishingCode: '<b>X</b>',
+      });
+
+      expect(res.html).not.toContain('<b>X</b>');
+      expect(res.html).toContain('&lt;b&gt;X&lt;/b&gt;');
+    });
+  });
+
   describe('transactional & operational notification templates', () => {
     const events: {
       type: NotificationEventType;

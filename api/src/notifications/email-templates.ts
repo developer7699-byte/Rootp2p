@@ -65,6 +65,8 @@ export interface OtpEmailInput {
   ttlMinutes: number;
   recipientEmail: string;
   displayName?: string | null;
+  /** The account's own code, printed so the reader can check this email. */
+  antiPhishingCode?: string | null;
   config?: Partial<EmailBrandConfig>;
 }
 
@@ -74,6 +76,7 @@ export interface NotificationEmailInput {
   body: string;
   recipientEmail: string;
   displayName?: string | null;
+  antiPhishingCode?: string | null;
   createdAt?: Date | string | null;
   ctaLabel?: string;
   ctaPath?: string;
@@ -83,6 +86,7 @@ export interface NotificationEmailInput {
 export interface WelcomeEmailInput {
   recipientEmail: string;
   displayName?: string | null;
+  antiPhishingCode?: string | null;
   config?: Partial<EmailBrandConfig>;
 }
 
@@ -367,6 +371,18 @@ export function emailBrandConfigFrom(
   };
 }
 
+/**
+ * The plain-text half of the anti-phishing check.
+ *
+ * A reader on a text-only client is exactly the reader a phishing email
+ * hopes for, so the code goes in both renderings or in neither. Empty when
+ * no code is set, which spreads to nothing.
+ */
+function antiPhishingLines(code?: string | null): string[] {
+  if (!code) return [];
+  return [``, `Anti-phishing code: ${code} — an email from us without it is not from us.`];
+}
+
 export function escapeHtml(raw: string): string {
   return raw
     .replace(/&/g, '&amp;')
@@ -472,6 +488,12 @@ function wrapEmailShell(params: {
   centerBlockHtml: string;
   cta?: { label: string; url: string; colorHex: string };
   securityTip: string;
+  /**
+   * Printed under the security notice when the account has set one. Absent
+   * means absent: an email that tells the reader to look for a code they
+   * never chose teaches them to wave the check through.
+   */
+  antiPhishingCode?: string | null;
   recipientEmail: string;
 }): string {
   const {
@@ -488,6 +510,7 @@ function wrapEmailShell(params: {
     centerBlockHtml,
     cta,
     securityTip,
+    antiPhishingCode,
     recipientEmail,
   } = params;
 
@@ -495,6 +518,19 @@ function wrapEmailShell(params: {
   const appHref = safeHref(brand.appUrl);
   const supportHref = safeHref(`mailto:${brand.supportEmail}`);
   const securityHref = safeHref(`${brand.appUrl}/customer/profile`);
+
+  /**
+   * The account's own word, in the one box a reader already looks at for
+   * safety advice. Nothing is printed when no code is set — see the field's
+   * note on the parameter.
+   */
+  const antiPhishingHtml = antiPhishingCode
+    ? `<div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid #fde68a; font-size: 12px; line-height: 1.55; color: #78350f;">
+                      Anti-phishing code:
+                      <strong style="font-family: 'SFMono-Regular', Consolas, monospace; letter-spacing: 0.08em;">${escapeHtml(antiPhishingCode)}</strong>
+                      — an email from us without it is not from us.
+                    </div>`
+    : '';
 
   const ctaHtml = cta
     ? `
@@ -611,6 +647,7 @@ function wrapEmailShell(params: {
                     <p style="margin: 0; font-size: 12px; line-height: 1.55; color: #78350f;">
                       ${escapeHtml(securityTip)}
                     </p>
+                    ${antiPhishingHtml}
                   </td>
                 </tr>
               </table>
@@ -707,6 +744,7 @@ export function renderOtpEmail(input: OtpEmailInput): RenderedEmail {
     intro,
     centerBlockHtml,
     securityTip: meta.securityTip,
+    antiPhishingCode: input.antiPhishingCode,
     recipientEmail: input.recipientEmail,
   });
 
@@ -717,6 +755,7 @@ export function renderOtpEmail(input: OtpEmailInput): RenderedEmail {
     `${intro}`,
     ``,
     `Security Notice: ${meta.securityTip}`,
+    ...antiPhishingLines(input.antiPhishingCode),
     ``,
     buildSocialPlainTextFooter(brand),
   ].join('\n');
@@ -784,6 +823,7 @@ export function renderNotificationEmail(
       colorHex: theme.accentHex,
     },
     securityTip: theme.securityNote,
+    antiPhishingCode: input.antiPhishingCode,
     recipientEmail: input.recipientEmail,
   });
 
@@ -798,6 +838,7 @@ export function renderNotificationEmail(
     `${ctaLabel}: ${ctaUrl}`,
     ``,
     `Note: ${theme.securityNote}`,
+    ...antiPhishingLines(input.antiPhishingCode),
     ``,
     buildSocialPlainTextFooter(brand),
   ].join('\n');
@@ -859,6 +900,7 @@ export function renderWelcomeEmail(input: WelcomeEmailInput): RenderedEmail {
       colorHex: '#4f46e5',
     },
     securityTip: `Protect your funds by enrolling a TOTP authenticator app inside your Security Center before your first withdrawal.`,
+    antiPhishingCode: input.antiPhishingCode,
     recipientEmail: input.recipientEmail,
   });
 
@@ -869,6 +911,7 @@ export function renderWelcomeEmail(input: WelcomeEmailInput): RenderedEmail {
     `Your account is active. Enable 2FA in Security Center to unlock full wallet and P2P escrow features.`,
     ``,
     `Launch ${brand.platformName}: ${ctaUrl}`,
+    ...antiPhishingLines(input.antiPhishingCode),
     ``,
     buildSocialPlainTextFooter(brand),
   ].join('\n');

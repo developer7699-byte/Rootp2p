@@ -41,6 +41,28 @@ describe('sending a code (PRD §9.1)', () => {
     expect(sent[0].body).toContain(CODE);
   });
 
+  /**
+   * The anti-phishing check, on the first email an account ever gets.
+   *
+   * The code is issued by a column default at sign-up, so it exists before
+   * the verification email is rendered — which is the point: "verify your
+   * address" and "here is your sign-in code" are the two messages a
+   * phishing kit most wants to imitate, and they are the two an account
+   * receives before it has configured anything.
+   */
+  it("carries the account's anti-phishing code", async () => {
+    const { rows } = await t.pool.query<{ anti_phishing_code: string }>(
+      `SELECT anti_phishing_code FROM "user" WHERE id = $1`,
+      [userId],
+    );
+    const code = rows[0].anti_phishing_code;
+    expect(code).toMatch(/^SAFE/);
+
+    await otp.request(userId, EMAIL, 'REGISTER');
+
+    expect(sent[0].body).toContain(code);
+  });
+
   /** A development shortcut in a response body is the same in production. */
   it('never returns the code', async () => {
     const result = await otp.request(userId, EMAIL, 'LOGIN');

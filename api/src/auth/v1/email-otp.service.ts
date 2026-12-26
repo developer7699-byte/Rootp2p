@@ -115,11 +115,28 @@ export class EmailOtpService {
       expiresAt: new Date(Date.now() + TTL_MINUTES * 60_000),
     });
 
+    /**
+     * The name to greet, and the code that proves this email is ours. Read
+     * here because `request` is the only place that holds the user id —
+     * without it an OTP email is the one message a phishing kit would most
+     * like to imitate and the one the reader has no way to check.
+     */
+    const [owner] = await this.db
+      .select({
+        displayName: schema.user.displayName,
+        antiPhishingCode: schema.user.antiPhishingCode,
+      })
+      .from(schema.user)
+      .where(eq(schema.user.id, userId))
+      .limit(1);
+
     const rendered = renderOtpEmail({
       purpose,
       code,
       ttlMinutes: TTL_MINUTES,
       recipientEmail: email,
+      displayName: owner?.displayName,
+      antiPhishingCode: owner?.antiPhishingCode,
     });
 
     try {

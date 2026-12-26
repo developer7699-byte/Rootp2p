@@ -211,3 +211,41 @@ it('reuses a freshly rotated token when a delayed 401 arrives after refresh fini
 
   expect(refreshCalls).toBe(1)
 })
+
+/**
+ * The engine cannot tell a second sign-in from this browser apart from a
+ * sign-in on a new laptop, so every sign-in used to add a row to
+ * "Signed-In Devices" that nothing ever removed.
+ */
+it('sends a device id, and the same one on every request', async () => {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: async () => ({ success: true, data: {} }),
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  await api('/auth/me')
+  await api('/wallet/balances')
+
+  const first = new Headers(fetchMock.mock.calls[0][1].headers).get('X-Device-Id')
+  const second = new Headers(fetchMock.mock.calls[1][1].headers).get('X-Device-Id')
+  expect(first).toBeTruthy()
+  expect(second).toBe(first)
+  expect(localStorage.getItem('nx.device')).toBe(first)
+})
+
+it('keeps the device id it already stored, across sign-ins', async () => {
+  localStorage.setItem('nx.device', 'device-abc')
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: async () => ({ success: true, data: {} }),
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  await api('/auth/me')
+
+  const headers = new Headers(fetchMock.mock.calls[0][1].headers)
+  expect(headers.get('X-Device-Id')).toBe('device-abc')
+})

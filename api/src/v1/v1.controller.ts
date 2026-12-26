@@ -8,6 +8,7 @@ import {
   NotFoundException,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Put,
   UseGuards,
@@ -48,6 +49,7 @@ import {
   ResendOtpDto,
   ResetPasswordDto,
   SetupPasscodeDto,
+  UpdateProfileDto,
   VerifyChangePasswordOtpDto,
   VerifyResetOtpDto,
   VerifySecurityChangeOtpDto,
@@ -309,6 +311,22 @@ export class V1Controller {
   }
 
   /**
+   * Change your display name, your anti-phishing code, or both. Returns the
+   * whole account, so the browser replaces the session user with what the
+   * database now holds rather than with what it hoped it wrote.
+   */
+  @Patch('auth/me')
+  @UseGuards(V1AuthGuard)
+  async updateMe(@CurrentUser() user: AuthUser, @Body() dto: UpdateProfileDto) {
+    return ok(
+      await this.v1.updateProfile(user.sub, {
+        displayName: dto.displayName,
+        antiPhishingCode: dto.antiPhishingCode,
+      }),
+    );
+  }
+
+  /**
    * The devices signed in to this account (PRD §19), newest refresh first.
    * `current` marks the one asking, which is the device this list must not
    * offer to sign out from under the user by accident.
@@ -323,6 +341,21 @@ export class V1Controller {
         current: device.id === user.sid,
       })),
     );
+  }
+
+  /**
+   * Sign out.
+   *
+   * Dropping the tokens in the browser is not the same thing: the refresh
+   * token stays valid for its full week, so the session kept appearing in
+   * the device list with nothing behind it. This ends the family the caller
+   * is on. The access token it holds is a stateless JWT and lives out its
+   * fifteen minutes, which is why money operations re-check a factor.
+   */
+  @Post('auth/logout')
+  @UseGuards(V1AuthGuard)
+  async logout(@CurrentUser() user: AuthUser) {
+    return ok({ ended: await this.sessions.revokeDevice(user.sub, user.sid) });
   }
 
   /**

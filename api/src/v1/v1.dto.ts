@@ -183,3 +183,18 @@ export class DenyCapabilityDto {
   @IsNotEmpty()
   reason!: string;
 }
+
+/**
+ * The self-service profile edit. Shape only — the trim, the bounds and the
+ * code's alphabet live in `V1Service.updateProfile`, so one place owns them
+ * whatever the caller. Either field may be sent alone.
+ */
+export class UpdateProfileDto {
+  @IsOptional()
+  @IsString()
+  displayName?: string;
+
+  @IsOptional()
+  @IsString()
+  antiPhishingCode?: string;
+}

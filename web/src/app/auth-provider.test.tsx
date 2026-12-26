@@ -25,6 +25,7 @@ function engineHappyPath() {
     if (path === '/auth/register') return { userId: 'u1' } as never
     if (path === '/auth/register/verify')
       return { accessToken: 'a', refreshToken: 'r' } as never
+    if (path === '/auth/logout') return { ended: true } as never
     if (path === '/auth/mfa/begin') return { secret: 'SECRET123' } as never
     if (path === '/auth/mfa/confirm') return { enrolled: true } as never
     throw new Error('unexpected ' + path)
@@ -149,13 +150,35 @@ it('clears the session if /auth/me fails right after verify', async () => {
   expect(localStorage.getItem('nx.access')).toBeNull()
 })
 
-it('logout clears tokens and user', async () => {
+/**
+ * Dropping the tokens here left the refresh token valid for its full week,
+ * so a browser that had signed out still sat in the device list.
+ */
+it('logout ends the session on the engine, then clears tokens and user', async () => {
   const u = userEvent.setup()
   renderAuth()
   await u.click(screen.getByText('login'))
   await u.click(screen.getByText('vlogin'))
   await waitFor(() => expect(screen.getByTestId('user')).toHaveTextContent('ADMIN'))
   await u.click(screen.getByText('logout'))
+  await waitFor(() => expect(screen.getByTestId('user')).toHaveTextContent('null'))
+  expect(mockApi).toHaveBeenCalledWith('/auth/logout', { method: 'POST' })
+  expect(localStorage.getItem('nx.access')).toBeNull()
+})
+
+it('signs out locally even when the engine cannot be reached', async () => {
+  const u = userEvent.setup()
+  renderAuth()
+  await u.click(screen.getByText('login'))
+  await u.click(screen.getByText('vlogin'))
+  await waitFor(() => expect(screen.getByTestId('user')).toHaveTextContent('ADMIN'))
+
+  mockApi.mockImplementation(async (path: string) => {
+    if (path === '/auth/logout') throw new Error('network down')
+    return {} as never
+  })
+  await u.click(screen.getByText('logout'))
+
   await waitFor(() => expect(screen.getByTestId('user')).toHaveTextContent('null'))
   expect(localStorage.getItem('nx.access')).toBeNull()
 })

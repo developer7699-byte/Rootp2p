@@ -17,6 +17,7 @@ interface Claimed extends Record<string, unknown> {
   email: string;
   type: string;
   displayName: string | null;
+  antiPhishingCode: string | null;
   title: string;
   body: string;
   createdAt: Date | string;
@@ -86,6 +87,7 @@ export class DeliveryService {
           body: row.body,
           recipientEmail: row.email,
           displayName: row.displayName,
+          antiPhishingCode: row.antiPhishingCode,
           createdAt: row.createdAt,
         });
         await this.email.send(
@@ -152,6 +154,7 @@ export class DeliveryService {
                   u.email AS email,
                   n.type AS type,
                   u.display_name AS "displayName",
+                  u.anti_phishing_code AS "antiPhishingCode",
                   n.title,
                   n.body,
                   n.created_at AS "createdAt",

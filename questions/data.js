@@ -4655,3 +4655,52 @@ round({
     },
   ],
 });
+
+round({
+  id: 'profilemock1',
+  title: 'Profile — the last two mock rows',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'Anti-Phishing Code: build it, or take the row out?',
+      ctx: 'The row shows ROOT-SAFE-92 for every account and the modal saves to React state only. There is no column, no route, and no email carries a per-user code — the modal itself says "if an email does not contain this exact code, it is fraudulent", which today is a promise no email can keep. The PRD never mentions anti-phishing.',
+      o: [
+        'Take the row out of Security now. It is a safety claim nothing backs, and a fake one is worse than none.',
+        'Build it fully: anti_phishing_code column, a PATCH route, and print the code in every transactional email template.',
+        'Keep the row but disable it and label it "coming soon".',
+      ],
+      r: 0,
+      why: 'Same reasoning that removed the invented referral commission: a security promise with nothing behind it teaches the customer to trust an email that has no code in it. Option 1 is real work I can do — it needs the email templates changed too, or the code means nothing.',
+    },
+    {
+      id: 'Q2',
+      t: 'Device Management row: link to the real Sessions page, or rebuild the modal on live data?',
+      ctx: 'The profile modal lists a hardcoded Chrome/Windows and Safari/iPhone and "terminates" them in local state. A full, live device screen already exists at /customer/sessions (GET /auth/sessions, sign out one, sign out others).',
+      o: [
+        'Row shows the real device count and opens /customer/sessions. One screen owns devices; the fake modal goes.',
+        'Keep the modal in the profile and wire it to the same API, so the user never leaves the page.',
+      ],
+      r: 0,
+      why: 'The live screen already does everything the modal pretended to do, including signing out a single device. Two copies of the same screen drift apart.',
+    },
+  ],
+});
+
+/* Third time: `plan-list-scroll-2026-12-25` (round 71) was declared with
+   `settled: true`, a thousand lines below the sweep that exists to catch
+   exactly that. `esc(true)` throws `s.replace is not a function` inside
+   `ROUNDS.forEach`, so round 71 and every round after it — the UPI round,
+   the merchant-tier round, this profile round — rendered as blank space at
+   the bottom of the page.
+
+   The file is append-only, so the sweep is repeated once more, here, below
+   every round declared so far. */
+ROUNDS.forEach((r) => {
+  if (r.settled && typeof r.settled !== 'string') delete r.settled;
+});
+
+answer('profilemock1', {
+  Q1: [1, ''],
+  Q2: [0, ''],
+});

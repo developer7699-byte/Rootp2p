@@ -27,6 +27,17 @@ import { resolveNetwork } from '../chain/chain.config';
 
 type Db = NodePgDatabase<typeof schema>;
 
+/** What the nickname input accepts, and therefore what the engine stores. */
+export const DISPLAY_NAME_MAX = 24;
+
+/**
+ * The anti-phishing code's shape: four to sixteen characters, letters,
+ * digits and dashes only. It is read off a screen and compared by eye
+ * against an email, so punctuation and case would only make a genuine
+ * message look wrong.
+ */
+const ANTI_PHISHING_PATTERN = /^[A-Z0-9-]{4,16}$/;
+
 const UNIQUE_VIOLATION = '23505';
 function isUniqueViolation(err: unknown): boolean {
   let cur: unknown = err;
@@ -873,6 +884,9 @@ export class V1Service {
         mfaEnrolledAt: schema.user.mfaEnrolledAt,
         securityMethod: schema.user.securityMethod,
         passcodeHash: schema.user.passcodeHash,
+        antiPhishingCode: schema.user.antiPhishingCode,
+        referralCode: schema.user.referralCode,
+        createdAt: schema.user.createdAt,
       })
       .from(schema.user)
       .where(eq(schema.user.id, userId))
@@ -891,6 +905,20 @@ export class V1Service {
       id: row?.id,
       email: row?.email,
       displayName: row?.displayName,
+      /**
+       * The code this account shares, and the day it opened. Both are
+       * columns on the row this method already reads; the profile screen
+       * showed one hard-coded code and one hard-coded month because they
+       * were never returned, not because the engine did not know them.
+       */
+      referralCode: row?.referralCode,
+      /**
+       * Null until the owner sets one, and the email templates print
+       * nothing while it is. The screen says so rather than inventing a
+       * default, because a code everyone shares detects nothing.
+       */
+      antiPhishingCode: row?.antiPhishingCode ?? null,
+      createdAt: row?.createdAt,
       emailVerifiedAt: row?.emailVerifiedAt,
       mfaEnrolledAt: row?.mfaEnrolledAt,
       securityMethod: effectiveMethod,
@@ -905,6 +933,98 @@ export class V1Service {
       roles: roles.map((r) => r.name).sort(),
       capabilities: [...(await this.capabilities.effective(userId))].sort(),
     };
+  }
+
+  /**
+   * The two things an account can change about itself.
+   *
+   * One method because one route owns them: the display name a counterparty
+   * reads on an order, and the anti-phishing code every outgoing email
+   * carries. Both rules live here rather than in the DTO alone, so every
+   * caller gets the same trim and the same bounds.
+   */
+  async updateProfile(
+    userId: string,
+    fields: { displayName?: string; antiPhishingCode?: string },
+  ) {
+    const [before] = await this.db
+      .select({
+        displayName: schema.user.displayName,
+        antiPhishingCode: schema.user.antiPhishingCode,
+      })
+      .from(schema.user)
+      .where(eq(schema.user.id, userId))
+      .limit(1);
+
+    if (!before) {
+      throw new UnauthorizedException('Sign in again.');
+    }
+
+    const changes: { displayName?: string; antiPhishingCode?: string } = {};
+
+    if (fields.displayName !== undefined) {
+      const name = fields.displayName.trim();
+      if (!name) {
+        throw new BadRequestException('A display name cannot be blank.');
+      }
+      if (name.length > DISPLAY_NAME_MAX) {
+        throw new BadRequestException(
+          `A display name is at most ${DISPLAY_NAME_MAX} characters.`,
+        );
+      }
+      if (name !== before.displayName) changes.displayName = name;
+    }
+
+    if (fields.antiPhishingCode !== undefined) {
+      const code = fields.antiPhishingCode.trim().toUpperCase();
+      if (!ANTI_PHISHING_PATTERN.test(code)) {
+        throw new BadRequestException(
+          'An anti-phishing code is 4 to 16 letters, digits or dashes.',
+        );
+      }
+      if (code !== before.antiPhishingCode) changes.antiPhishingCode = code;
+    }
+
+    if (Object.keys(changes).length === 0) return this.me(userId);
+
+    await this.db
+      .update(schema.user)
+      .set({ ...changes, updatedAt: new Date() })
+      .where(eq(schema.user.id, userId));
+
+    if (changes.displayName) {
+      // Not a privileged action, but it changes who the other side of a
+      // trade thinks they are dealing with — the same reason the password
+      // change leaves a row.
+      await this.audit.record({
+        actorId: userId,
+        action: 'DISPLAY_NAME_UPDATED',
+        entity: 'user',
+        entityId: userId,
+        reason: 'SELF_SERVICE_PROFILE_UPDATE',
+        oldValue: { displayName: before.displayName },
+        newValue: { displayName: changes.displayName },
+      });
+    }
+
+    if (changes.antiPhishingCode) {
+      /**
+       * That it changed, never to what. The trail is read by staff, and a
+       * staff member who can read the code can write the email it exists to
+       * expose — so the one value worth hiding from this table is this one.
+       */
+      await this.audit.record({
+        actorId: userId,
+        action: 'ANTI_PHISHING_CODE_UPDATED',
+        entity: 'user',
+        entityId: userId,
+        reason: 'SELF_SERVICE_PROFILE_UPDATE',
+        oldValue: { antiPhishingCode: before.antiPhishingCode ? 'set' : null },
+        newValue: { antiPhishingCode: 'set' },
+      });
+    }
+
+    return this.me(userId);
   }
 
   async walletBalances(userId: string) {

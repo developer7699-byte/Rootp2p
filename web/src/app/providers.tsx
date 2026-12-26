@@ -4,7 +4,6 @@ import { api } from '@/lib/api'
 import { AuthContext, type OtpMode, type SecurityMethod, type SessionUser } from '@/lib/auth'
 import { clearReferralCode, pendingReferralCode } from '@/lib/referral-code'
 import { ThemeProvider } from '@/lib/theme'
-import { LanguageProvider } from '@/lib/language'
 
 const queryClient = new QueryClient()
 
@@ -250,13 +249,34 @@ export function AppProviders({ children }: { children: ReactNode }) {
         setUser(me)
         return me
       },
+      updateProfile: async (fields: {
+        displayName?: string
+        antiPhishingCode?: string
+      }) => {
+        const me = normalizeUser(
+          await api<SessionUser>('/auth/me', {
+            method: 'PATCH',
+            body: JSON.stringify(fields),
+          }),
+        )
+        setUser(me)
+        return me
+      },
       refreshUser: async () => {
         const me = normalizeUser(await api<SessionUser>('/auth/me'))
         setUser(me)
         return me
       },
       logout: async () => {
-        // The engine has no logout route; a session ends by dropping its tokens.
+        // Ends the session server-side as well. Dropping the tokens here
+        // leaves the refresh token valid for its full week, which is what
+        // kept signed-out browsers listed as signed-in devices. Best effort:
+        // a failed call must not strand the user signed in locally.
+        try {
+          await api('/auth/logout', { method: 'POST' })
+        } catch {
+          // Already expired or unreachable — the local session goes anyway.
+        }
         clearSession()
         setUser(null)
       },
@@ -267,9 +287,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <LanguageProvider>
-          <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
-        </LanguageProvider>
+        <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
       </ThemeProvider>
     </QueryClientProvider>
   )

@@ -33,6 +33,24 @@ const PUBLIC_AUTH_PATHS = new Set([
   '/auth/google',
 ])
 
+/**
+ * This browser's id for itself.
+ *
+ * A session family is one sign-in, not one device, and the engine cannot
+ * tell a second sign-in from this browser apart from a sign-in on a new
+ * laptop. Without this, "Signed-In Devices" grew a row every time you signed
+ * in here and never lost one, since logging out only dropped the tokens.
+ * Kept across sign-outs on purpose — that is what makes it a device.
+ */
+export function deviceId(): string {
+  let id = localStorage.getItem('nx.device')
+  if (!id) {
+    id = crypto.randomUUID()
+    localStorage.setItem('nx.device', id)
+  }
+  return id
+}
+
 let refreshPromise: Promise<string | null> | null = null
 
 async function doRefresh(failedToken: string): Promise<string | null> {
@@ -49,7 +67,7 @@ async function doRefresh(failedToken: string): Promise<string | null> {
   try {
     const refreshRes = await fetch(`${API}/auth/refresh`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Device-Id': deviceId() },
       body: JSON.stringify({ refreshToken }),
     })
     const refreshBody = (await refreshRes.json().catch(() => ({}))) as Envelope<{
@@ -94,6 +112,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const token = localStorage.getItem('nx.access')
   const headers = new Headers(init?.headers)
   headers.set('Content-Type', 'application/json')
+  headers.set('X-Device-Id', deviceId())
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
   let res = await fetch(`${API}${path}`, { ...init, headers })

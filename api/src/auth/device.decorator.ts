@@ -20,7 +20,17 @@ export const Device = createParamDecorator(
     }>();
 
     const agent = req.headers['user-agent'];
+    const device = req.headers['x-device-id'];
+    const deviceId = Array.isArray(device) ? device[0] : device;
+
     return {
+      /**
+       * The browser's own id for itself, so a second sign-in from it
+       * replaces that device's session instead of adding another row to the
+       * device list. Capped because it is written to a column and shown back
+       * to the account's owner; a longer one is junk, not a device.
+       */
+      deviceId: deviceId && deviceId.length <= 64 ? deviceId : null,
       userAgent: (Array.isArray(agent) ? agent[0] : agent) ?? null,
       ipAddress: req.ip ?? null,
     };
