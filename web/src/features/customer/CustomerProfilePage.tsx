@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BackButton } from '@/components/ui/BackButton'
 import {
@@ -98,6 +98,7 @@ export function CustomerProfilePage({
     confirmPasswordChange,
   } = useAuth()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const { theme, toggle } = useTheme()
 
   // State
@@ -105,6 +106,10 @@ export function CustomerProfilePage({
   const [activeModal, setActiveModal] = useState<ModalType>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
   const [profileTab, setProfileTab] = useState<'my_info' | 'security' | 'preference' | 'general'>(initialTab)
+
+  useEffect(() => {
+    if (searchParams.get('panel') === 'payments') setActiveModal('manage_payments')
+  }, [searchParams])
 
   // Full User Info & Security states
   const [showFullEmail, setShowFullEmail] = useState(false)
@@ -162,7 +167,11 @@ export function CustomerProfilePage({
   // delete. Add carries holderName + bank/UPI fields (client-approved
   // 2026-12-02); a UPI id is verified server-side via POST .../validate-upi.
   const qc = useQueryClient()
-  const { data: paymentMethods = [] } = useQuery({
+  const {
+    data: paymentMethods = [],
+    isError: paymentMethodsError,
+    refetch: refetchPaymentMethods,
+  } = useQuery({
     queryKey: ['payment-methods'],
     queryFn: fetchPaymentMethods,
   })
@@ -1057,7 +1066,18 @@ export function CustomerProfilePage({
             </div>
 
             <div className="space-y-3">
-              {paymentMethods.length === 0 ? (
+              {paymentMethodsError ? (
+                <div className="text-center py-6 space-y-2">
+                  <p className="text-rose-500 text-xs font-semibold">Could not load payment methods.</p>
+                  <button
+                    type="button"
+                    onClick={() => void refetchPaymentMethods()}
+                    className="text-xs font-bold text-emerald-600"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : paymentMethods.length === 0 ? (
                 <div className="text-center py-6 text-slate-400 text-xs font-semibold">
                   No saved payment methods yet.
                 </div>

@@ -169,7 +169,7 @@ export function CustomerDashboard() {
 
   return (
     <div className="space-y-3.5 sm:space-y-4 max-w-5xl mx-auto w-full pb-1 overflow-x-clip min-w-0 transition-all">
-      {/* View Switcher based on query param: ?tab=menu or ?tab=leaderboard or Home */}
+      {/* View Switcher based on query param: ?tab=menu or Home */}
       {activeTab === 'menu' ? (
         /* ================= 1. FULL SERVICES MENU (SCREENSHOTS 1 & 2) ================= */
         <div className="space-y-4 animate-in fade-in duration-200">
@@ -200,95 +200,6 @@ export function CustomerDashboard() {
             onOpenGiftCardApi={() => setIsGiftCardApiOpen(true)}
             onOpenBulkPayout={() => setIsBulkPayoutOpen(true)}
           />
-        </div>
-      ) : activeTab === 'leaderboard' ? (
-        /* ================= 2. RICH LEADERBOARD VIEW ================= */
-        <div className="space-y-3.5 animate-in fade-in duration-200">
-          {/* Header */}
-          <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <span className="text-amber-500">🏆</span> Trader Leaderboard
-              </h2>
-              <p className="text-[11px] text-slate-400">Top volume makers & verified merchants</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSearchParams({})}
-              className="px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
-            >
-              Back to Home
-            </button>
-          </div>
-
-          {/* User Rank Card */}
-          <div className="p-3.5 rounded-2xl bg-gradient-to-r from-[#f7a83b] to-amber-400 text-slate-950 font-bold flex items-center justify-between shadow-xs">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-white/40 text-slate-950 flex items-center justify-center font-black text-sm shadow-2xs">
-                #42
-              </div>
-              <div>
-                <span className="text-xs font-black block text-slate-950">Your Performance</span>
-                <span className="text-[11px] text-slate-900 font-semibold">Volume: $1,250 USDT</span>
-              </div>
-            </div>
-            <div className="text-right">
-              <span className="text-[10px] text-slate-900 block font-semibold">Rebate Earned</span>
-              <span className="text-xs font-black font-mono text-slate-950">₹1,140</span>
-            </div>
-          </div>
-
-          {/* Top Ranked Traders List */}
-          <div className="space-y-2">
-            {[
-              { rank: 1, name: 'CryptoRider_IND', volume: '$124,500', profit: '+₹1,18,000', badge: '🥇 Top Maker' },
-              { rank: 2, name: 'DexPro_Mumbai', volume: '$98,200', profit: '+₹94,500', badge: '🥈 High Volume' },
-              { rank: 3, name: 'RootP2PMerchant_99', volume: '$87,400', profit: '+₹82,100', badge: '🥉 Verified Desk' },
-              { rank: 4, name: 'BangaloreSwaps', volume: '$62,100', profit: '+₹58,400', badge: '⚡ <45s Fast' },
-              { rank: 5, name: 'DelhiP2P_Trader', volume: '$54,800', profit: '+₹51,000', badge: '🛡️ 100% Escrow' },
-              { rank: 6, name: 'Kolkata_CryptoHub', volume: '$46,300', profit: '+₹42,800', badge: '⭐ 4.98' },
-            ].map((t) => (
-              <div
-                key={t.rank}
-                className="p-3 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 flex items-center justify-between shadow-xs"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className={
-                      t.rank === 1
-                        ? 'w-6 h-6 rounded-full bg-amber-400 text-amber-950 flex items-center justify-center text-xs font-black shrink-0'
-                        : t.rank === 2
-                          ? 'w-6 h-6 rounded-full bg-slate-300 text-slate-800 flex items-center justify-center text-xs font-black shrink-0'
-                          : t.rank === 3
-                            ? 'w-6 h-6 rounded-full bg-amber-700 text-white flex items-center justify-center text-xs font-black shrink-0'
-                            : 'w-6 h-6 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center text-xs font-bold shrink-0'
-                    }
-                  >
-                    {t.rank}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                        {t.name}
-                      </span>
-                      <span className="text-[9px] font-extrabold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.2 rounded-full shrink-0">
-                        {t.badge}
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-slate-400 font-mono block">
-                      Vol: {t.volume}
-                    </span>
-                  </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <span className="text-xs font-black text-emerald-600 dark:text-emerald-400 font-mono block">
-                    {t.profit}
-                  </span>
-                  <span className="text-[9px] text-slate-400">Net Earned</span>
-                </div>
-              </div>
-            ))}
-          </div>
         </div>
       ) : (
         /* ================= 3. HOME DASHBOARD (SCREENSHOT 3 EXACT LAYOUT) ================= */
@@ -334,7 +245,7 @@ export function CustomerDashboard() {
                   Instant UPI & QR Settlements
                 </span>
                 <span className="text-[10.5px] min-[380px]:text-[11px] text-slate-500 dark:text-slate-400 block leading-tight mt-0.5 line-clamp-2">
-                  Scan any merchant QR code to pay with USDT at zero fee
+                  Scan a merchant QR and pay with USDT
                 </span>
               </div>
             </div>

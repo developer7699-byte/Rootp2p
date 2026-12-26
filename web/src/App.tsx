@@ -11,9 +11,7 @@ import {
   AddressesFlow,
   DepositFlow,
   QuoteFlow,
-  ConvertFlow,
   ReceiveFlow,
-  SendFlow,
   TransactionDetailFlow,
   TransactionsFlow,
   WithdrawFlow,
@@ -45,7 +43,6 @@ import { QrPayScanPage } from '@/features/pay/QrPayScanPage'
 import { QrPayConfirmPage } from '@/features/pay/QrPayConfirmPage'
 import { QrPayStatusPage } from '@/features/pay/QrPayStatusPage'
 import { QrPayListPage } from '@/features/pay/QrPayListPage'
-import { RequestMoneyPage } from '@/features/customer/RequestMoneyPage'
 import { GiftCardsPage } from '@/features/customer/GiftCardsPage'
 import { GameTopupPage } from '@/features/customer/GameTopupPage'
 import { RechargePage } from '@/features/customer/RechargePage'
@@ -173,19 +170,19 @@ export function AppRoutes() {
           <Route path="wallet" element={<WalletHome />} />
           <Route path="wallet/deposit" element={<DepositFlow />} />
           <Route path="wallet/withdraw" element={<WithdrawFlow />} />
-          <Route path="wallet/send" element={<SendFlow />} />
+          <Route path="wallet/send" element={<Navigate to="/customer/wallet/withdraw" replace />} />
           <Route path="wallet/receive" element={<ReceiveFlow />} />
           <Route path="wallet/addresses" element={<AddressesFlow />} />
           <Route path="buy" element={<QuoteFlow side="BUY" />} />
           <Route path="sell" element={<QuoteFlow side="SELL" />} />
-          <Route path="convert" element={<ConvertFlow />} />
+          <Route path="convert" element={<Navigate to="/customer/dashboard" replace />} />
           <Route path="pay" element={<PayHome />} />
           <Route path="pay/scan" element={<QrPayScanPage />} />
           <Route path="pay/confirm" element={<QrPayConfirmPage />} />
           <Route path="pay/payments" element={<QrPayListPage />} />
           <Route path="pay/payments/:paymentId" element={<QrPayStatusPage />} />
-          <Route path="pay/request" element={<RequestMoneyPage />} />
-          <Route path="request" element={<RequestMoneyPage />} />
+          <Route path="pay/request" element={<Navigate to="/customer/dashboard" replace />} />
+          <Route path="request" element={<Navigate to="/customer/dashboard" replace />} />
           <Route path="orders" element={<OrdersList />} />
           <Route path="orders/:orderId" element={<OrderDetail />} />
           <Route path="transactions" element={<TransactionsFlow />} />
@@ -206,7 +203,7 @@ export function AppRoutes() {
           <Route path="support" element={<SupportDesk />} />
           <Route path="support/:ticketId" element={<TicketDetail />} />
           <Route path="referrals" element={<AccountLive title="Referrals" section="referrals" />} />
-          <Route path="rewards" element={<AccountLive title="Rewards" section="rewards" />} />
+          <Route path="rewards" element={<Navigate to="/customer/referrals" replace />} />
           <Route path="profile" element={<CustomerProfilePage />} />
           <Route path="settings" element={<AccountLive title="Settings" section="settings" />} />
           <Route path="security" element={<CustomerProfilePage initialTab="security" />} />

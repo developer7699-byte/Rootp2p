@@ -138,6 +138,34 @@ it('waits out an API that is not listening yet, instead of losing the button', a
   expect(mockApi).toHaveBeenCalledTimes(2)
 })
 
+it('keeps waiting past the first backoff, so a slow restart does not drop the button', async () => {
+  // Six refusals is longer than the old budget. The button used to be written
+  // off here, and stayed gone after the API came back until a reload.
+  vi.useFakeTimers()
+  try {
+    let calls = 0
+    mockApi.mockImplementation(async () => {
+      calls += 1
+      if (calls <= 6) throw new ApiError(502, 'ERROR', 'Request failed')
+      return { configured: true, clientId: 'abc' } as never
+    })
+
+    renderButton()
+    await vi.waitFor(() => expect(mockApi).toHaveBeenCalledTimes(1))
+    expect(screen.getByTestId('google-button-placeholder')).toBeTruthy()
+
+    for (const ms of [500, 1_000, 2_000, 4_000, 8_000, 8_000]) {
+      await vi.advanceTimersByTimeAsync(ms)
+    }
+
+    await vi.waitFor(() => expect(rendered).toBe(true))
+    expect(mockApi.mock.calls.length).toBeGreaterThan(6)
+    expect(screen.getByText(/or continue with email/i)).toBeTruthy()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('does not retry an API that answered, only one that did not', async () => {
   // A listening API saying no is a real answer. Asking it five more times
   // makes the same mistake slower.

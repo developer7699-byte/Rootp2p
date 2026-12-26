@@ -343,8 +343,9 @@ export async function buyRecharge(
 }
 
 /** The caller's own recharges, newest first. */
-export async function fetchMyRecharges(): Promise<RechargeOrder[]> {
-  return api<RechargeOrder[]>('/recharge/orders')
+export async function fetchMyRecharges(offset = 0, limit = 25): Promise<RechargeOrder[]> {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+  return api<RechargeOrder[]>(`/recharge/orders?${query}`)
 }
 
 

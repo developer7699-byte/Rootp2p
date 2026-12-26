@@ -675,7 +675,7 @@ export function GiftCardsPage() {
                   </h2>
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] font-semibold text-slate-200">
                     <span className="px-2 py-0.5 rounded-lg bg-white/10 border border-white/10">
-                      {products.length} Live Brands
+                      {inStockBrandCount} Live Brands
                     </span>
                     <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
                       Sealed Code &amp; PIN

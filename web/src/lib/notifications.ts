@@ -46,7 +46,10 @@ function group(type: string): AppNotification['type'] {
   return type === 'SETTLEMENT' ||
     type === 'DEPOSIT' ||
     type === 'DISPUTE' ||
-    type === 'GIFT_CARD'
+    type === 'GIFT_CARD' ||
+    type === 'RECHARGE' ||
+    type === 'WITHDRAWAL' ||
+    type === 'RATE_ALERT'
     ? 'ORDERS'
     : 'SYSTEM'
 }
@@ -103,7 +106,12 @@ function toAppNotification(row: ServerNotification): AppNotification {
     rawType: row.type,
     unread: row.readAt === null,
     ...(isReadyVoucher
-      ? { actionTo: '/customer/gift-cards/orders', actionLabel: 'Reveal Voucher' }
+      ? {
+          actionTo: /game|uid|top-?up/i.test(`${row.title} ${row.body}`)
+            ? '/customer/game-topup/orders'
+            : '/customer/gift-cards/orders',
+          actionLabel: /game|uid|top-?up/i.test(`${row.title} ${row.body}`) ? 'View game order' : 'Reveal Voucher',
+        }
       : {}),
   }
 }
@@ -111,7 +119,7 @@ function toAppNotification(row: ServerNotification): AppNotification {
 export function useNotifications() {
   const client = useQueryClient()
 
-  const { data } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['notifications'],
     queryFn: () => api<NotificationsResponse>('/notifications'),
     refetchInterval: POLL_MS,
@@ -141,6 +149,9 @@ export function useNotifications() {
   return {
     notifications: (data?.rows ?? []).map(toAppNotification),
     unreadCount: data?.unreadCount ?? 0,
+    isLoading,
+    isError,
+    refetch,
     markAllAsRead,
     markAsRead,
     /**

@@ -15,7 +15,7 @@ export function QrPayListPage() {
   return (
     <div className="max-w-lg mx-auto w-full flex-1 flex flex-col gap-3.5 min-w-0">
       <div className="flex items-center gap-2.5 pb-2.5 border-b border-slate-100 dark:border-slate-800/80">
-        <BackButton fallback="/customer/pay" />
+        <BackButton fallback="/customer/pay/scan" />
         <h1 className="text-base font-black text-slate-900 dark:text-white">Your payments</h1>
       </div>
 

@@ -17,7 +17,7 @@ import { BackButton } from '@/components/ui/BackButton'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/copy'
 import { dp2, fetchOverview, grp2 } from './wallet-adapter'
-import { fetchOperators } from '@/features/recharge/recharge-adapter'
+import { fetchBillers, fetchOperators } from '@/features/recharge/recharge-adapter'
 import { OperatorBrandMark, operatorMarkIsWide } from '@/features/recharge/OperatorBrandMark'
 
 type UtilityServiceId =
@@ -124,13 +124,41 @@ export function UtilitiesHub() {
       dth: rows.filter((o) => o.service === 'DTH'),
     }
   }, [operatorTables.data])
+  const electricityBillers = useQuery({
+    queryKey: ['recharge', 'billers', 'electricity'],
+    queryFn: () => fetchBillers('electricity'),
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  })
+  const fastagBillers = useQuery({
+    queryKey: ['recharge', 'billers', 'fastag'],
+    queryFn: () => fetchBillers('fastag'),
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  })
+  const postpaidBillers = useQuery({
+    queryKey: ['recharge', 'billers', 'postpaid'],
+    queryFn: () => fetchBillers('postpaid'),
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  })
   const serviceSubtitle = (srv: UtilityServiceCard) => {
+    const billers =
+      srv.id === 'electricity'
+        ? electricityBillers
+        : srv.id === 'fastag'
+          ? fastagBillers
+          : srv.id === 'postpaid'
+            ? postpaidBillers
+            : null
+    if (billers?.isError) return 'Could not load the live list'
+    if (billers?.isLoading) return 'Loading live list…'
     const live =
       srv.id === 'recharge'
         ? telecomOperators.recharge
         : srv.id === 'dth'
           ? telecomOperators.dth
-          : []
+          : (billers?.data ?? [])
     return live.length > 0
       ? live.slice(0, 4).map((o) => o.name).join(', ')
       : srv.operators

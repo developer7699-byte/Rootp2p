@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 vi.mock('@/lib/api', () => ({ api: vi.fn() }))
 
-import { QuoteFlow, ConvertFlow } from './wallet-flows'
+import { QuoteFlow } from './wallet-flows'
 import { api } from '@/lib/api'
 
 const mockApi = vi.mocked(api)
@@ -399,12 +399,6 @@ it('Escape closes the drawer and preserves the typed amount', async () => {
   fireEvent.keyDown(window, { key: 'Escape' })
   await waitFor(() => expect(screen.queryByRole('dialog', { name: /Confirm Buy/i })).toBeNull())
   expect(screen.getByPlaceholderText('0.00')).toHaveValue('100')
-})
-
-it('CONVERT stays a flagged mock (ConvertFlow), no v1 call', async () => {
-  mount(<ConvertFlow />)
-  expect(screen.getByText('Convert')).toBeInTheDocument()
-  expect(mockApi).not.toHaveBeenCalled()
 })
 
 it('BUY with no quote shows no fabricated rate or total in header or CONFIRM summary', async () => {

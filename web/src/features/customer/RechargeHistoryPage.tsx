@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Clock, CheckCircle2, AlertTriangle } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
@@ -59,13 +60,20 @@ function statusLabel(order: RechargeOrder): {
 }
 
 export function RechargeHistoryPage() {
+  const [pages, setPages] = useState(1)
   const orders = useQuery({
-    queryKey: ['recharge', 'orders'],
-    queryFn: fetchMyRecharges,
+    queryKey: ['recharge', 'orders', pages],
+    queryFn: async () => {
+      const chunks = await Promise.all(
+        Array.from({ length: pages }, (_, index) => fetchMyRecharges(index * 25, 25)),
+      )
+      return chunks.flat()
+    },
     retry: false,
   })
 
   const rows = orders.data ?? []
+  const canLoadMore = rows.length === pages * 25
 
   return (
     <div className="space-y-4 max-w-lg mx-auto w-full pb-24">
@@ -199,6 +207,15 @@ export function RechargeHistoryPage() {
           )
         })}
       </div>
+      {canLoadMore && (
+        <button
+          type="button"
+          onClick={() => setPages((n) => n + 1)}
+          className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200"
+        >
+          Load more
+        </button>
+      )}
     </div>
   )
 }

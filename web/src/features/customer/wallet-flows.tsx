@@ -455,10 +455,6 @@ function Outbound({ kind }: { kind: 'SEND' | 'WITHDRAW' }) {
   )
 }
 
-export function SendFlow() {
-  return <Outbound kind="SEND" />
-}
-
 export function WithdrawFlow() {
   const navigate = useNavigate()
   const auth = useContext(AuthContext)
@@ -909,12 +905,12 @@ export function ReceiveFlow() {
 
 export function AddressesFlow() {
   const [copiedId, setCopiedId] = useState<string | null>(null)
-
-  const addresses = [
-    { id: 'addr-1', label: 'Primary TRC20 Vault', network: 'TRC20 (Tron)', address: 'TLvM8vPq7uN9eX2xK92bA8m1pQ4rT9vW', isDefault: true },
-    { id: 'addr-2', label: 'Secondary BEP20 Vault', network: 'BEP20 (BNB)', address: '0x71C889e2F1d46788B2c99aF0394A723eF10', isDefault: false },
-    { id: 'addr-3', label: 'Cold Storage Vault', network: 'ERC20 (ETH)', address: '0x992Bcd12E8a8b191c77F142A9e89d02E1B', isDefault: false },
-  ]
+  const allowlist = useQuery({
+    queryKey: ['allowlist'],
+    queryFn: () => fetchAllowlist(),
+    retry: false,
+  })
+  const addresses = allowlist.data ?? []
 
   return (
     <div className="space-y-4 max-w-lg mx-auto w-full pb-4">
@@ -922,42 +918,69 @@ export function AddressesFlow() {
         <BackButton fallback="/customer/wallet" />
         <div>
           <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
-            Whitelisted Addresses
+            Withdrawal Addresses
           </h1>
-          <p className="text-[11px] text-slate-500">Your verified crypto vault endpoints</p>
+          <p className="text-[11px] text-slate-500">Addresses saved for withdrawals</p>
         </div>
       </div>
 
-      <div className="space-y-2.5">
-        {addresses.map((a) => (
-          <div
-            key={a.id}
-            className="p-3.5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 space-y-2 shadow-2xs"
+      {allowlist.isLoading ? (
+        <p className="text-xs text-slate-500">Loading addresses…</p>
+      ) : allowlist.isError ? (
+        <div className="p-4 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 text-center space-y-2">
+          <p className="text-xs font-semibold text-rose-500">Could not load your withdrawal addresses.</p>
+          <button
+            type="button"
+            onClick={() => void allowlist.refetch()}
+            className="text-xs font-bold text-emerald-600"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-slate-900 dark:text-white">{a.label}</span>
-              <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                {a.network}
-              </span>
-            </div>
+            Retry
+          </button>
+        </div>
+      ) : addresses.length === 0 ? (
+        <div className="p-5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 text-center space-y-3">
+          <p className="text-xs text-slate-500">No withdrawal addresses saved yet.</p>
+          <Link
+            to="/customer/wallet/withdraw"
+            className="inline-block px-4 py-2 rounded-xl bg-[#0a2316] text-white font-bold text-xs"
+          >
+            Add on Withdraw
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {addresses.map((a) => (
+            <div
+              key={a.id}
+              className="p-3.5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 space-y-2 shadow-2xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-black text-slate-900 dark:text-white truncate">
+                  {a.label || 'Saved address'}
+                </span>
+                <span className="text-[10px] font-bold text-slate-500 shrink-0">
+                  {isCooling(a.usableFrom) ? 'Cooling down' : 'Ready'}
+                </span>
+              </div>
 
-            <div className="p-2.5 bg-slate-50 dark:bg-slate-900 rounded-xl font-mono text-[11px] text-slate-600 dark:text-slate-300 break-all flex items-center justify-between">
-              <span>{a.address}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(a.address)
-                  setCopiedId(a.id)
-                  setTimeout(() => setCopiedId(null), 2000)
-                }}
-                className="ml-2 text-xs font-bold text-emerald-600 hover:underline shrink-0 cursor-pointer"
-              >
-                {copiedId === a.id ? 'Copied' : 'Copy'}
-              </button>
+              <div className="p-2.5 bg-slate-50 dark:bg-slate-900 rounded-xl font-mono text-[11px] text-slate-600 dark:text-slate-300 break-all flex items-center justify-between">
+                <span>{a.address}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(a.address)
+                    setCopiedId(a.id)
+                    setTimeout(() => setCopiedId(null), 2000)
+                  }}
+                  className="ml-2 text-xs font-bold text-emerald-600 hover:underline shrink-0 cursor-pointer"
+                >
+                  {copiedId === a.id ? 'Copied' : 'Copy'}
+                </button>
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -966,11 +989,6 @@ export function AddressesFlow() {
  *  client sign-off to add the amount/quote/confirm controls mirroring BUY). */
 export function QuoteFlow({ side }: { side: 'BUY' | 'SELL' }) {
   return <QuoteScreen side={side} />
-}
-
-/** CONVERT: client-side demo mock, identical markup, not wired to v1. */
-export function ConvertFlow() {
-  return <QuoteScreen side="CONVERT" />
 }
 
 function QuoteScreen({ side }: { side: 'BUY' | 'SELL' | 'CONVERT' }) {
@@ -2027,10 +2045,10 @@ export function TransactionsFlow() {
     const matchesFilter =
       filterType === 'ALL' ||
       (filterType === 'DEPOSIT' && r.type === 'DEPOSIT') ||
-      (filterType === 'BUY' && r.type === 'BUY') ||
-      (filterType === 'SELL' && r.type === 'SELL') ||
-      (filterType === 'BILLS' && (r.type === 'BILL_PAY' || r.type === 'RECHARGE')) ||
-      (filterType === 'GIFTS' && r.type === 'GIFT_CARD')
+      (filterType === 'WITHDRAWAL' && r.type === 'WITHDRAWAL') ||
+      (filterType === 'ESCROW' && r.type === 'ESCROW') ||
+      (filterType === 'SETTLEMENT' && r.type === 'SETTLEMENT') ||
+      (filterType === 'DISPUTE' && r.type === 'DISPUTE')
 
     const matchesSearch =
       r.type.toLowerCase().includes(search.toLowerCase()) ||
@@ -2061,7 +2079,7 @@ export function TransactionsFlow() {
 
       {/* Filter Chips Bar */}
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-        {['ALL', 'DEPOSIT', 'BUY', 'SELL', 'BILLS', 'GIFTS'].map((tab) => (
+        {['ALL', 'DEPOSIT', 'WITHDRAWAL', 'ESCROW', 'SETTLEMENT', 'DISPUTE'].map((tab) => (
           <button
             key={tab}
             type="button"
@@ -2086,7 +2104,7 @@ export function TransactionsFlow() {
           </div>
         ) : (
           filtered.map((item) => {
-            const isPositive = item.type === 'DEPOSIT' || item.type === 'BUY'
+            const isPositive = item.direction === 'CREDIT'
 
             return (
               <Link
@@ -2195,7 +2213,7 @@ export function TransactionDetailFlow() {
         <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 text-left text-xs space-y-2">
           <div className="flex justify-between">
             <span className="text-slate-500">Transaction ID:</span>
-            <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{transactionId || 'TXN-892104'}</span>
+            <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{row.displayId || transactionId}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Type:</span>
@@ -2206,8 +2224,8 @@ export function TransactionDetailFlow() {
             <span className="font-mono text-slate-700 dark:text-slate-300">{new Date(row.createdAt).toLocaleString()}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-slate-500">Escrow Network:</span>
-            <span className="font-bold text-emerald-600 dark:text-emerald-400">TRC20 Verified</span>
+            <span className="text-slate-500">Direction:</span>
+            <span className="font-bold text-slate-800 dark:text-slate-200">{row.direction}</span>
           </div>
         </div>
 
