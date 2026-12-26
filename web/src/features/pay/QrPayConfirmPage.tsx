@@ -61,6 +61,12 @@ export function QrPayConfirmPage() {
           <p className="text-xs text-slate-400 mt-0.5">to {paid.payeeName ?? resolved.verifiedName}</p>
         </div>
         <Link
+          to={`/customer/pay/payments/${paid.id}`}
+          className="w-full py-3 rounded-2xl bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 font-black text-xs"
+        >
+          Track this payment
+        </Link>
+        <Link
           to="/customer/dashboard"
           className="w-full py-3 rounded-2xl bg-[#0a2316] text-white hover:bg-emerald-950 font-black text-xs"
         >

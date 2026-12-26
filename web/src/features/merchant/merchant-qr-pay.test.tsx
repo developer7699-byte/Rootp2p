@@ -174,7 +174,7 @@ function renderFeed() {
   )
 }
 
-it('accepting a sell requires choosing a paying method before it can be confirmed', async () => {
+it('does not gate accepting a sell on choosing a method, but offers one (pre-filled with the default) that can override it', async () => {
   mockApi.mockImplementation(async (path: string) => {
     if (path === '/p2p/merchant/feed') return [sellFeedOrder()] as never
     if (path === '/wallet/payment-methods') return methods as never
@@ -186,13 +186,20 @@ it('accepting a sell requires choosing a paying method before it can be confirme
   await userEvent.click(await screen.findByRole('button', { name: /^accept order$/i }))
   const confirm = await screen.findByRole('button', { name: /accept order & lock escrow/i })
 
-  // Nothing chosen yet — confirming is not available.
-  expect(confirm).toBeDisabled()
-
-  const select = await screen.findByLabelText(/pay from/i)
-  await userEvent.selectOptions(select, 'pm-2')
+  // A merchant with saved methods is not blocked — confirming works with
+  // zero clicks beyond confirm, exactly as it always has for an ordinary
+  // sell (the engine discards the choice unless the payee turns out to be
+  // external).
   expect(confirm).not.toBeDisabled()
 
+  // The picker pre-fills with the merchant's own default rather than a
+  // blank, since that is what the server will use if left alone.
+  const select = await screen.findByLabelText(/pay from/i)
+  await waitFor(() => expect(select).toHaveValue('pm-1'))
+
+  // Overriding it is still possible, for the one case (QR pay) where it
+  // actually matters.
+  await userEvent.selectOptions(select, 'pm-2')
   await userEvent.click(confirm)
   await waitFor(() => {
     const call = mockApi.mock.calls.find(([p]) => (p as string).endsWith('/accept'))
