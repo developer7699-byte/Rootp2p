@@ -5,6 +5,7 @@ import {
   Controller,
   Get,
   Inject,
+  Logger,
   NotFoundException,
   Param,
   ParseIntPipe,
@@ -48,6 +49,7 @@ import {
   type RankableProduct,
 } from './recommendations';
 import { ReplacementService } from './replacement.service';
+import { errorName, StoreSettlementService } from './settlement.service';
 import { SourcingService } from './sourcing.service';
 import { SecretBox } from './secret-box';
 import { StorefrontService } from './storefront.service';
@@ -102,12 +104,15 @@ const MAX_VAULT_PAGE = 200;
 @Controller()
 @UseGuards(V1AuthGuard)
 export class StoreController {
+  private readonly log = new Logger(StoreController.name);
+
   constructor(
     @Inject(DRIZZLE) private readonly db: Db,
     private readonly storefront: StorefrontService,
     private readonly sourcing: SourcingService,
     private readonly replacements: ReplacementService,
     private readonly purchases: PurchaseService,
+    private readonly settlement: StoreSettlementService,
     private readonly secretBox: SecretBox,
     private readonly audit: AuditService,
     @Inject(ENGINE_ADMIN) private readonly engine: EngineAdminClient | null,
@@ -292,17 +297,34 @@ export class StoreController {
     @Body() dto: BuyGiftCardDto,
     @IdempotencyKey() idempotencyKey: string,
   ) {
-    return ok(
-      await this.purchases.buy({
-        userId: user.sub,
-        optionId: dto.optionId,
-        sourcing: dto.sourcing,
-        shownPriceInr: dto.shownPriceInr,
-        shownUsdt: dto.shownUsdt,
-        gamingUid: dto.gamingUid,
-        idempotencyKey,
-      }),
-    );
+    const order = await this.purchases.buy({
+      userId: user.sub,
+      optionId: dto.optionId,
+      sourcing: dto.sourcing,
+      shownPriceInr: dto.shownPriceInr,
+      shownUsdt: dto.shownUsdt,
+      gamingUid: dto.gamingUid,
+      idempotencyKey,
+    });
+
+    // The purchase only locks the money. Handing the row to the provider used
+    // to wait for the polling sweep, so a card that Rooter can issue in about
+    // half a minute sat untouched for up to a minute before checkout even
+    // started — and a second purchase queued behind that same wait. Submit
+    // now. A provider fault leaves the row PENDING for the sweep; it must not
+    // undo a purchase that has already committed.
+    if (order.status !== 'PENDING' || order.source !== 'PROVIDER') {
+      return ok(order);
+    }
+    try {
+      const started = await this.settlement.advance(order.id);
+      return ok(publicGiftCardOrder(started));
+    } catch (err) {
+      this.log.error(
+        `Gift card order ${order.id} could not be started (${errorName(err)}).`,
+      );
+      return ok(order);
+    }
   }
 
   /**

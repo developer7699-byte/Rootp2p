@@ -39,6 +39,9 @@ _DELIVERED_RE = re.compile(r"(\d+)\s*/\s*(\d+)\s+items?\s+delivered successfully
 _ORDER_FAILED_RE = re.compile(r"Order Failed|Payment Failed", re.I)
 # "Coupon Codes\n\nCode #01\n\n8HEVMJF0NYD51LBW"
 _COUPON_CODE_RE = re.compile(r"Code\s*#\s*0*\d+\s*\n+\s*([A-Z0-9][A-Z0-9-]{7,31})\b")
+# Rooter's order page prints the pin on the line under its own label, the
+# same shape the receipt scraper already reads.
+_COUPON_PIN_RE = re.compile(r"(?:^|\n)\s*Pin\s*\n+\s*([A-Z0-9]{4,12})\b", re.I)
 
 
 def parse_order_outcome(page_text: str, expected_order_id: str) -> dict:
@@ -56,7 +59,7 @@ def parse_order_outcome(page_text: str, expected_order_id: str) -> dict:
     verdict on the wrong order and release a voucher that was never bought.
     """
     if not expected_order_id or expected_order_id not in page_text:
-        return {"status": "UNKNOWN", "code": None, "reason": "order id is not on the page"}
+        return {"status": "UNKNOWN", "code": None, "pin": None, "reason": "order id is not on the page"}
 
     delivered = _DELIVERED_RE.search(page_text)
     if delivered:
@@ -64,14 +67,20 @@ def parse_order_outcome(page_text: str, expected_order_id: str) -> dict:
         if got >= 1 and got == want:
             coupon = _COUPON_CODE_RE.search(page_text)
             if coupon:
-                return {"status": "DELIVERED", "code": coupon.group(1), "reason": delivered.group(0)}
-            return {"status": "UNKNOWN", "code": None, "reason": "delivered but no code is shown"}
-        return {"status": "UNKNOWN", "code": None, "reason": f"partial delivery {got}/{want}"}
+                pin = _COUPON_PIN_RE.search(page_text)
+                return {
+                    "status": "DELIVERED",
+                    "code": coupon.group(1),
+                    "pin": pin.group(1) if pin else None,
+                    "reason": delivered.group(0),
+                }
+            return {"status": "UNKNOWN", "code": None, "pin": None, "reason": "delivered but no code is shown"}
+        return {"status": "UNKNOWN", "code": None, "pin": None, "reason": f"partial delivery {got}/{want}"}
 
     if _ORDER_FAILED_RE.search(page_text):
-        return {"status": "FAILED", "code": None, "reason": "Rooter reports the order failed"}
+        return {"status": "FAILED", "code": None, "pin": None, "reason": "Rooter reports the order failed"}
 
-    return {"status": "UNKNOWN", "code": None, "reason": "no terminal wording on the page"}
+    return {"status": "UNKNOWN", "code": None, "pin": None, "reason": "no terminal wording on the page"}
 
 
 async def fetch_order_outcome(context, provider_order_id: str) -> dict:
@@ -90,9 +99,16 @@ async def fetch_order_outcome(context, provider_order_id: str) -> dict:
             timeout=_ms(45000),
         )
         await _pause(page, 2500)
+        try:
+            show_pin = page.locator("text=Show Pin").first
+            if await _wait_visible(show_pin, timeout=700):
+                await show_pin.click(force=True)
+                await _pause(page, 1400)
+        except Exception:
+            pass
         text = await page.inner_text("body")
     except Exception as e:
-        return {"status": "UNKNOWN", "code": None, "reason": f"lookup failed: {str(e)[:120]}"}
+        return {"status": "UNKNOWN", "code": None, "pin": None, "reason": f"lookup failed: {str(e)[:120]}"}
     finally:
         try:
             await page.close()
@@ -1909,14 +1925,14 @@ async def purchase_product(
             # Step 0: Homepage warmup (sets valid Indian session cookies & region)
             try:
                 await page.goto("https://shop.rooter.gg/", wait_until="domcontentloaded", timeout=_ms(35000))
-                await _pause(page, 1500)
+                await _pause(page, 400)
                 await handle_popup_and_banners(page)
             except Exception:
                 pass
 
             prod_response = await page.goto(clean_url, wait_until="domcontentloaded", timeout=_ms(60000))
             prod_status = prod_response.status if prod_response else 0
-            await _pause(page, 2800)
+            await _pause(page, 800)
             await handle_popup_and_banners(page)
 
             auth_state = await _extract_wallet_and_auth_state(page)
@@ -1989,7 +2005,7 @@ async def purchase_product(
                     return {"success": False, "status": "FAILED", "error_code": "OUT_OF_STOCK", "error": "Pack is Out of Stock", "screenshot_path": shot}
                 selected_card_details = card_info.get("text", "")
 
-            await _pause(page, 1200)
+            await _pause(page, 400)
             clean_details = normalize_text(selected_card_details) or f"₹{target_str}"
 
             # Secondary OOS text double-check on selected pack card
@@ -2047,7 +2063,7 @@ async def purchase_product(
             await _click_past_overlays(
                 page, checkout_btn, "[data-bot-checkout='1']", 10000
             )
-            await _pause(page, 2500)
+            await _pause(page, 800)
 
             if not uid_verified:
                 uid_verified, uid_err = await _handle_uid_verification_if_visible(page, provided_uid, uid_input_callback, _notify, run_id)
@@ -2237,24 +2253,27 @@ async def purchase_product(
                 )
                 payment_attempted = True
                 await pay_el.dispatch_event("click")
-                await _pause(page, 2800)
+                await _pause(page, 800)
             else:
                 await page.mouse.move(btn_info["x"], btn_info["y"])
                 await _pause(page, 150)
                 payment_attempted = True
                 await page.mouse.click(btn_info["x"], btn_info["y"])
-            await _pause(page, 2800)
+            # The receipt poll below is what waits for the code. A long settle
+            # here only delays a purchase whose network reply already carries it.
+            if not api_codes:
+                await _pause(page, 800)
 
-            if not order_request_fired and await _wait_visible(page.locator("text=Delivery Details").first, timeout=800):
+            if not api_codes and not order_request_fired and await _wait_visible(page.locator("text=Delivery Details").first, timeout=800):
                 try:
                     modal_btn = page.locator("[data-bot-modal-pay='1']").first
                     if await _wait_visible(modal_btn, timeout=1000) and not await modal_btn.is_disabled():
                         await modal_btn.click(timeout=_ms(5000))
-                        await _pause(page, 3000)
+                        await _pause(page, 800)
                 except Exception as fallback_err:
                     logger.debug("Fallback modal click skipped/closed safely: %s", fallback_err)
-            else:
-                await _pause(page, 1500)
+            elif not api_codes:
+                await _pause(page, 400)
 
             # Step 8: Post-Payment Extraction (API-first + DOM fallback)
             code_found = api_codes[0] if api_codes else None
@@ -2280,6 +2299,15 @@ async def purchase_product(
                     code_found = api_codes[0]
                 if api_pins and not pin_found:
                     pin_found = api_pins[0]
+                # Finish immediately only when the pin arrived with the code.
+                # Flipkart often returns the code first and keeps the pin
+                # behind Show Pin. Breaking on the code alone handed the
+                # customer a card they could not redeem. The receipt loop
+                # below still stops after one Show Pin attempt if no pin
+                # appears, so a brand that issues none is not held for the
+                # whole confirmation window.
+                if code_found and (pin_found or is_topup_mode):
+                    break
 
                 try:
                     recheck_btn = page.locator("text=/recheck/i").first
@@ -2296,7 +2324,7 @@ async def purchase_product(
                 except Exception:
                     pass
 
-                await _pause(page, 1800)
+                await _pause(page, 700)
 
                 extracted = await page.evaluate(r"""
                     () => {
@@ -2494,7 +2522,7 @@ async def purchase_product(
                         "status": "COMPLETED",
                         "delivery_type": "VOUCHER",
                         "code": verdict["code"],
-                        "pin": None,
+                        "pin": verdict.get("pin"),
                         "payable_price": live_payable or expected_payable_price or target_float,
                         "provider_order_id": provider_order_id,
                         "wallet_after": wallet_after,

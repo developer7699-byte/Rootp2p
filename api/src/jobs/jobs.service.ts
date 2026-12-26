@@ -171,11 +171,13 @@ export class JobsService {
    * what makes that a delay of a minute rather than an order stuck in PENDING
    * with the customer's USDT locked behind it.
    *
-   * A minute rather than fifteen seconds, because nothing waits on it now:
-   * it exists to catch the callback that never came, and four times a minute
-   * was four chances to submit an order the webhook had already settled.
+   * Fifteen seconds, not a minute. The purchase now submits immediately and
+   * the signed callback still settles the ordinary case, but this clock is
+   * what starts an order whose immediate submit failed and what reads back
+   * an order whose callback never arrived. A minute on that path is the wait
+   * the customer sees as a gift card that never shows up.
    */
-  @Interval(60_000)
+  @Interval(15_000)
   pollStoreOrders(): Promise<void> {
     return this.run('store-orders', () => this.targets.pollStoreOrders());
   }
@@ -183,9 +185,8 @@ export class JobsService {
   /**
    * Every thirty seconds, not sixty.
    *
-   * `pollStoreOrders` can afford a minute because a signed callback settles
-   * the ordinary case within a second and the sweep only catches what the
-   * webhook missed. Recharge has no such callback — A1Topup's is unsigned and
+   * `pollStoreOrders` can settle from the signed callback, and its own sweep
+   * is the faster safety net behind that. Recharge has no such callback — A1Topup's is unsigned and
    * therefore believed about nothing — so this interval *is* how fast a
    * customer learns their recharge landed, and their money sits in `LOCKED`
    * until it does.
