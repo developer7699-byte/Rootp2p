@@ -157,8 +157,8 @@ it('SELL/ACCEPTED does not render the transfer-INR panel; BUY/ACCEPTED does', as
 it('BUY/PAYMENT_SUBMITTED never offers confirm-receipt', async () => {
   engine(order({ side: 'BUY', status: 'PAYMENT_SUBMITTED', utr: 'U1' }))
   detail()
-  const btn = await screen.findByRole('button', { name: /simulate merchant release/i })
-  expect(btn).toBeDisabled()
+  expect(await screen.findByText(/UTR Submitted/i)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /confirm receipt/i })).toBeNull()
 })
 
 it('submits a UTR on a BUY in ACCEPTED', async () => {
@@ -180,7 +180,7 @@ it('confirms receipt on a SELL in PAYMENT_SUBMITTED with an Idempotency-Key', as
     p === '/p2p/orders/o1/confirm' && i?.method === 'POST' ? order({ status: 'COMPLETED' }) : undefined,
   )
   detail()
-  await userEvent.click(await screen.findByRole('button', { name: /simulate merchant release/i }))
+  await userEvent.click(await screen.findByRole('button', { name: /confirm receipt/i }))
   await waitFor(() => {
     const c = calls((p) => p === '/p2p/orders/o1/confirm')
     expect(c).toHaveLength(1)
@@ -288,12 +288,10 @@ it('a failed order load shows the error, not a fabricated order', async () => {
   expect(screen.queryByText(/UTR99482019482/)).toBeNull()
 })
 
-it('keeps the cancel broadcast button visible, shows the flagged no-op, makes no request', async () => {
+it('does not offer cancel broadcast, because an unmatched order expires on its own', async () => {
   engine(order({ status: 'AWAITING_MERCHANT' }))
   detail()
-  const cancelBroadcast = await screen.findByRole('button', { name: /cancel broadcast/i })
-  mockApi.mockClear()
-  await userEvent.click(cancelBroadcast)
-  expect(await screen.findByText(/cancel isn't available/i)).toBeInTheDocument()
-  expect(mockApi).not.toHaveBeenCalled()
+  expect(await screen.findByText(/expires on its own/i)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /cancel broadcast/i })).toBeNull()
+  expect(mockApi.mock.calls.some((c) => String(c[0]).includes('/cancel'))).toBe(false)
 })

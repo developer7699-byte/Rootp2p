@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { ArrowDown, ArrowUp, ArrowUpRight, RefreshCw } from 'lucide-react'
+import { ArrowDown, ArrowUp, RefreshCw } from 'lucide-react'
 import { UsdtLogo } from '@/components/brand/UsdtLogo'
 import { BackButton } from '@/components/ui/BackButton'
 import { AnimatedBalance } from '@/components/ui/AnimatedBalance'
@@ -25,14 +25,6 @@ const WALLET_ACTIONS = [
     icon: ArrowUp,
     style:
       'bg-slate-100 dark:bg-slate-800/90 text-slate-900 dark:text-white border border-slate-200/80 dark:border-slate-700/80',
-  },
-  {
-    key: 'wallet.send',
-    label: 'Send',
-    to: '/customer/wallet/send',
-    icon: ArrowUpRight,
-    style:
-      'bg-amber-50 dark:bg-[#f7a83b]/15 text-amber-800 dark:text-[#f7a83b] border border-amber-200/80 dark:border-[#f7a83b]/30',
   },
 ] as const
 
@@ -181,7 +173,7 @@ export function WalletHome() {
       </div>
 
       {/* Wallet Quick Actions */}
-      <div className="grid grid-cols-3 gap-2 pt-1 text-center">
+      <div className="grid grid-cols-2 gap-2 pt-1 text-center">
         {WALLET_ACTIONS.map((btn) => {
           const Icon = btn.icon
           return (

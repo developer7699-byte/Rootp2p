@@ -134,7 +134,7 @@ export function OrdersList() {
   })
   const rechargeQuery = useQuery({
     queryKey: ['recharge', 'orders'],
-    queryFn: fetchMyRecharges,
+    queryFn: () => fetchMyRecharges(),
     retry: false,
   })
   // QR payments are an ordinary sell order underneath, so they would
@@ -374,6 +374,7 @@ export function OrdersList() {
                 void q.refetch()
                 void giftQuery.refetch()
                 void rechargeQuery.refetch()
+                void qrQuery.refetch()
               }}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 text-xs font-black cursor-pointer transition-transform active:scale-95"
             >
@@ -620,12 +621,6 @@ export function OrderDetail() {
     utrMut.mutate(utrInput.trim())
   }
 
-  // v1 has no cancel transition: an unmatched order expires on its own.
-  const handleCancelBroadcast = () => {
-    setActionDone(null)
-    setFormError("Cancel isn't available - an unmatched order expires automatically.")
-  }
-
   const isBroadcasting = o.status === 'AWAITING_MERCHANT'
   const isEscrowLocked = o.status === 'ACCEPTED'
   const isUtrSubmitted = o.status === 'PAYMENT_SUBMITTED'
@@ -677,29 +672,16 @@ export function OrderDetail() {
               Broadcasting to Online Merchants...
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-300 max-w-sm mx-auto leading-relaxed">
-              Your purchase of <strong className="text-slate-900 dark:text-white font-mono">{o.usdtAmount} USDT</strong> (₹{o.inrAmount}) has been sent to <strong>14 verified merchant desks</strong>.
+              Your purchase of <strong className="text-slate-900 dark:text-white font-mono">{o.usdtAmount} USDT</strong> (₹{o.inrAmount}) is waiting for a merchant to accept.
             </p>
             <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400 pt-1">
               ⚡ Whichever merchant accepts first will lock your USDT in escrow immediately.
             </p>
           </div>
 
-          <div className="flex items-center justify-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={handleCancelBroadcast}
-              className="py-2 px-4 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
-            >
-              Cancel Broadcast
-            </button>
-            <button
-              type="button"
-              disabled
-              className="py-2 px-4 rounded-xl text-xs font-black bg-[#f7a83b] hover:bg-[#f59e26] disabled:opacity-40 text-slate-950 shadow-md shadow-amber-400/20 cursor-pointer flex items-center gap-1.5"
-            >
-              <span>⚡ Accept as 'Orbit Desk LLP'</span>
-            </button>
-          </div>
+          <p className="text-[11px] text-slate-500">
+            An unmatched order expires on its own. Cancel is not available.
+          </p>
         </div>
       )}
 
@@ -709,7 +691,7 @@ export function OrderDetail() {
           <div className="flex items-center justify-between">
             <span className="text-xs text-amber-300 font-medium">Escrow Protected Asset</span>
             <span className="text-xs font-black text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
-              🛡️ Multi-Sig Vault Locked
+              Escrow locked
             </span>
           </div>
 
@@ -846,18 +828,19 @@ export function OrderDetail() {
             </div>
           </div>
 
-          {/* Developer / Demo Quick Release */}
-          <div className="pt-2 border-t border-blue-200/60 dark:border-blue-900/40 flex items-center justify-between">
-            <span className="text-[10px] text-blue-700 dark:text-blue-300 font-medium">Demo Testing Shortcut:</span>
-            <button
-              type="button"
-              disabled={action !== 'CONFIRM_RECEIPT' || confirmMut.isPending}
-              onClick={() => confirmMut.mutate()}
-              className="py-1.5 px-3 rounded-lg text-xs font-black bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white shadow-xs cursor-pointer flex items-center gap-1"
-            >
-              <span>⚡ Simulate Merchant Release</span>
-            </button>
-          </div>
+          {d?.side === 'SELL' && (
+            <div className="pt-2 border-t border-blue-200/60 dark:border-blue-900/40 flex items-center justify-between">
+              <span className="text-[10px] text-blue-700 dark:text-blue-300 font-medium">Confirm only after the rupees arrive.</span>
+              <button
+                type="button"
+                disabled={action !== 'CONFIRM_RECEIPT' || confirmMut.isPending}
+                onClick={() => confirmMut.mutate()}
+                className="py-1.5 px-3 rounded-lg text-xs font-black bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white shadow-xs cursor-pointer flex items-center gap-1"
+              >
+                <span>Confirm receipt</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -869,7 +852,9 @@ export function OrderDetail() {
             Order Successfully Settled!
           </h3>
           <p className="text-xs text-emerald-800/90 dark:text-emerald-300/80 font-mono">
-            +{o.usdtAmount} USDT has been credited to your wallet balance.
+            {d?.side === 'SELL'
+              ? `${o.usdtAmount} USDT was released from escrow.`
+              : `+${o.usdtAmount} USDT has been credited to your wallet balance.`}
           </p>
           <div className="pt-1">
             <Link
@@ -1126,14 +1111,14 @@ function orderStatusBadge(status: GiftCardOrder['status']) {
       cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
     }
   }
-  if (status === 'FAILED') {
+  if (status === 'FAILED' || status === 'CANCELLED') {
     return {
-      label: 'Refunded',
+      label: status === 'CANCELLED' ? 'Cancelled' : 'Refunded',
       cls: 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300/60 dark:border-slate-700',
     }
   }
   return {
-    label: 'In progress',
+    label: status === 'SOURCING' ? 'Finding a seller' : 'In progress',
     cls: 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/25',
   }
 }
@@ -1193,15 +1178,17 @@ function GiftHistoryCode({ order }: { order: GiftCardOrder }) {
       </div>
     )
   }
-  if (order.status === 'FAILED') {
+  if (order.status === 'FAILED' || order.status === 'CANCELLED') {
     return (
       <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2">
-        <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Refunded</span>
+        <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+          {order.status === 'CANCELLED' ? 'Cancelled' : 'Refunded'}
+        </span>
         <span className="text-[10px] font-medium text-slate-400">Returned to wallet</span>
       </div>
     )
   }
-  if (order.status === 'PENDING' || order.status === 'PROCESSING') {
+  if (order.status === 'PENDING' || order.status === 'PROCESSING' || order.status === 'SOURCING') {
     return (
       <div className="p-3 rounded-2xl bg-sky-50/70 dark:bg-sky-950/25 border border-sky-200/70 dark:border-sky-900/50 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -1376,8 +1363,8 @@ export function GiftHistory({ scope = 'vouchers' }: { scope?: 'vouchers' | 'gami
   const filteredOrders = orders.filter((o) => {
     if (filter === 'ALL') return true
     if (filter === 'COMPLETED') return o.status === 'COMPLETED'
-    if (filter === 'FAILED') return o.status === 'FAILED'
-    return o.status === 'PENDING' || o.status === 'PROCESSING' || o.status === 'MANUAL_REVIEW'
+    if (filter === 'FAILED') return o.status === 'FAILED' || o.status === 'CANCELLED'
+    return o.status === 'PENDING' || o.status === 'PROCESSING' || o.status === 'MANUAL_REVIEW' || o.status === 'SOURCING'
   })
 
   const backTarget = isGamingScope ? '/customer/game-topup' : '/customer/gift-cards'
@@ -1756,7 +1743,7 @@ export function UtilityFlow({ service }: { service: 'ELECTRICITY' | 'BILL' }) {
    ========================================================================= */
 export function NoticeCenter() {
   const [filter, setFilter] = useState<'ALL' | 'ORDERS' | 'SYSTEM'>('ALL')
-  const { notifications, unreadCount, markAllAsRead, markAsRead } = useNotifications()
+  const { notifications, unreadCount, markAllAsRead, markAsRead, isLoading, isError, refetch } = useNotifications()
 
   const filtered = notifications.filter((n) => filter === 'ALL' || n.type === filter)
 
@@ -1919,7 +1906,18 @@ export function NoticeCenter() {
           )
         })}
 
-        {filtered.length === 0 && (
+        {isLoading && (
+          <p className="text-xs text-slate-500 text-center py-8">Loading notifications…</p>
+        )}
+        {isError && (
+          <div className="p-6 text-center space-y-2">
+            <p className="text-xs font-semibold text-rose-500">Could not load notifications.</p>
+            <button type="button" onClick={() => void refetch()} className="text-xs font-bold text-emerald-600">
+              Retry
+            </button>
+          </div>
+        )}
+        {!isLoading && !isError && filtered.length === 0 && (
           <div className="p-10 text-center rounded-3xl bg-white dark:bg-[#111827] border border-dashed border-slate-200 dark:border-slate-800 text-slate-400 space-y-2 shadow-xs">
             <div className="w-11 h-11 rounded-2xl bg-[#f7a83b]/15 text-[#b45309] dark:text-[#ffd166] flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-5 h-5" />

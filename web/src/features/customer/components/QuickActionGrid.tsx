@@ -4,7 +4,7 @@ import {
   ArrowDownToLine,
   Gift,
   Receipt,
-  Percent,
+  QrCode,
   Gamepad2,
   Users,
   MoreHorizontal,
@@ -45,10 +45,10 @@ export function QuickActionGrid({ onOpenMore, onAction }: QuickActionGridProps) 
       actionId: 'bills',
     },
     {
-      id: 'offers',
-      label: t('dash.offers') || 'Offers',
-      icon: Percent,
-      actionId: 'offers',
+      id: 'scan',
+      label: 'Scan & Pay',
+      icon: QrCode,
+      to: '/customer/pay/scan',
     },
     {
       id: 'gaming',

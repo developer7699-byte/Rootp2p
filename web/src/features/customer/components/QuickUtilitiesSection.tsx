@@ -18,13 +18,6 @@ interface QuickUtilitiesSectionProps {
   onOpenGifts?: () => void
 }
 
-const FALLBACK_VOUCHERS = [
-  { id: 'flipkart', name: 'Flipkart', logo: '/brands/flipkart.svg', colour: '#2874F0', tag: 'Popular' },
-  { id: 'myntra', name: 'Myntra', logo: '/brands/myntra.svg', colour: '#FF3F6C', tag: 'Fashion' },
-  { id: 'swiggy', name: 'Swiggy', logo: '/brands/swiggy.svg', colour: '#FC8019', tag: 'Food' },
-  { id: 'blinkit', name: 'Blinkit', logo: '/brands/blinkit.svg', colour: '#F8CB46', tag: '10-Min' },
-] as const
-
 function formatInrShort(value: string): string {
   const formatted = grp2(value)
   return formatted.endsWith('.00') ? formatted.slice(0, -3) : formatted
@@ -194,7 +187,7 @@ export function QuickUtilitiesSection({ onOpenBills }: QuickUtilitiesSectionProp
               return (
                 <Link
                   key={p.productId ?? p.keyword}
-                  to="/customer/gift-cards"
+                  to={`/customer/gift-cards?brand=${encodeURIComponent(p.keyword)}`}
                   className="p-2.5 sm:p-3 rounded-2xl border border-slate-100 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/45 hover:border-[#f7a83b]/60 hover:bg-amber-50/50 dark:hover:bg-slate-800 text-left transition-all group cursor-pointer block min-w-0 space-y-2 hover:-translate-y-0.5 active:scale-[0.98]"
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -235,32 +228,9 @@ export function QuickUtilitiesSection({ onOpenBills }: QuickUtilitiesSectionProp
             })}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-2.5">
-            {FALLBACK_VOUCHERS.map((v) => (
-              <Link
-                key={v.id}
-                to="/customer/gift-cards"
-                className="p-2.5 sm:p-3 rounded-2xl border border-slate-100 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/45 hover:border-[#f7a83b]/60 text-left transition-all group cursor-pointer block min-w-0 space-y-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-white p-1 border border-slate-100 shadow-2xs shrink-0 flex items-center justify-center">
-                    <img src={v.logo} alt="" className="w-full h-full object-contain" />
-                  </div>
-                  <span className="text-[8.5px] font-black px-2 py-0.5 rounded-full bg-[#f7a83b]/15 text-[#b45309] dark:text-[#ffd166] border border-[#f7a83b]/25 shrink-0">
-                    {v.tag}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[11.5px] sm:text-xs font-black text-slate-900 dark:text-white truncate">
-                    {v.name}
-                  </span>
-                  <span className="text-[10px] font-bold text-[#d97706] dark:text-[#ffd166] shrink-0">
-                    Shop →
-                  </span>
-                </div>
-              </Link>
-            ))}
-          </div>
+          <p className="text-[11px] text-slate-500 px-0.5">
+            {catalogue.isError ? 'Could not load gift cards right now.' : 'No gift cards are in stock right now.'}
+          </p>
         )}
       </div>
     </div>

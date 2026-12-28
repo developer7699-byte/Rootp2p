@@ -132,7 +132,6 @@ export const DASHBOARD_CONFIG = {
   // 6. Bottom Dock Items matching Screenshot 1, 2 & 3
   bottomNav: [
     { id: 'home', label: 'Home', icon: 'LayoutGrid', to: '/customer/dashboard' },
-    { id: 'leaderboard', label: 'Leaderboard', icon: 'Trophy', to: '/customer/dashboard?tab=leaderboard' },
     { id: 'scan', label: '', icon: 'QrCode', to: '/customer/pay/scan', isCenter: true },
     { id: 'transactions', label: 'Transactions', icon: 'ReceiptText', to: '/customer/transactions' },
     { id: 'menu', label: 'Menu', icon: 'Menu', to: '/customer/dashboard?tab=menu' },

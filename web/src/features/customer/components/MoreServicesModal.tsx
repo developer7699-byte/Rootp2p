@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom'
 import {
   X,
-  Repeat,
   Rocket,
   ArrowLeftRight,
   Gift,
@@ -31,8 +30,7 @@ export function MoreServicesModal({ isOpen, onClose }: MoreServicesModalProps) {
       items: [
         { label: 'Buy USDT', desc: 'Instant fiat onramp', icon: Rocket, to: '/customer/buy', color: 'text-amber-500 bg-amber-50 dark:bg-amber-950/40' },
         { label: 'Sell USDT', desc: 'Instant INR payout', icon: ArrowLeftRight, to: '/customer/sell', color: 'text-emerald-500 bg-emerald-50 dark:bg-emerald-950/40' },
-        { label: 'Convert', desc: 'Zero fee swap', icon: Repeat, to: '/customer/convert', color: 'text-blue-500 bg-blue-50 dark:bg-blue-950/40' },
-        { label: 'Scan & Pay', desc: 'UPI QR settlements', icon: QrCode, to: '/customer/pay', color: 'text-indigo-500 bg-indigo-50 dark:bg-indigo-950/40' },
+        { label: 'Scan & Pay', desc: 'UPI QR settlements', icon: QrCode, to: '/customer/pay/scan', color: 'text-indigo-500 bg-indigo-50 dark:bg-indigo-950/40' },
       ],
     },
     {

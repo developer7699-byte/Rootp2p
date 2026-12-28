@@ -82,7 +82,6 @@ const DESTINATIONS: SearchItem[] = [
   { id: 'nav-wallet', title: 'Wallet', category: 'Pages', meta: 'Balance, deposits and withdrawals', link: '/customer/wallet' },
   { id: 'nav-deposit', title: 'Deposit USDT', category: 'Pages', meta: 'Add funds, top up, receive on chain', link: '/customer/wallet/deposit' },
   { id: 'nav-withdraw', title: 'Withdraw USDT', category: 'Pages', meta: 'Cash out, send to an external address', link: '/customer/wallet/withdraw' },
-  { id: 'nav-send', title: 'Send USDT', category: 'Pages', meta: 'Transfer to another address', link: '/customer/wallet/send' },
   { id: 'nav-receive', title: 'Receive USDT', category: 'Pages', meta: 'Your deposit address and QR', link: '/customer/wallet/receive' },
   { id: 'nav-addresses', title: 'Withdrawal Addresses', category: 'Pages', meta: 'Allowlist, saved wallets', link: '/customer/wallet/addresses' },
   { id: 'nav-buy', title: 'Buy USDT', category: 'Pages', meta: 'P2P purchase with UPI or bank', link: '/customer/buy' },

@@ -109,7 +109,7 @@ export function FullServicesMenu({
     {
       title: 'Business Services',
       items: [
-        { id: 'merchant', label: 'Merchant Desk', icon: Store, to: '/merchant/dashboard', badge: 'Live', badgeColor: 'bg-[#f7a83b] text-slate-950 font-black' },
+        { id: 'merchant', label: 'Become Merchant', icon: Store, to: '/become-merchant' },
         { id: 'payout-api', label: 'Payout API', icon: Link2, action: onOpenPayoutApi },
         { id: 'gift-card-api', label: 'Gift Card API', icon: Gift, action: onOpenGiftCardApi },
         // Hidden for now — uncomment to re-enable Bulk Payout
@@ -126,11 +126,11 @@ export function FullServicesMenu({
       title: 'Account & Support',
       items: [
         { id: 'profile', label: 'Profile', icon: User, to: '/customer/profile' },
-        { id: 'payment-method', label: 'Payment Method', icon: Landmark, to: '/customer/profile' },
+        { id: 'payment-method', label: 'Payment Method', icon: Landmark, to: '/customer/profile?panel=payments' },
         { id: 'orders', label: 'My Orders', icon: Clock, to: '/customer/orders' },
         { id: 'transactions', label: 'Transactions', icon: Clock, to: '/customer/transactions' },
-        { id: 'security', label: 'Security', icon: ShieldCheck, to: '/customer/profile' },
-        { id: 'settings', label: 'Settings', icon: Settings, to: '/customer/profile' },
+        { id: 'security', label: 'Security', icon: ShieldCheck, to: '/customer/security' },
+        { id: 'settings', label: 'Settings', icon: Settings, to: '/customer/settings' },
         { id: 'community', label: 'Telegram', icon: TelegramAppIcon, href: 'https://t.me/Rootp2pofficial' },
         { id: 'twitter', label: 'X / Twitter', icon: XAppIcon, href: 'https://x.com/ROOTP2P' },
         { id: 'support', label: 'Support', icon: HelpCircle, to: '/customer/support' },

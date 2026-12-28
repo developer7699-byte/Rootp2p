@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   Smartphone,
   Tv,
-  Wifi,
+  Car,
   Zap,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -108,10 +108,10 @@ const BANNER_SLIDES: BannerSlide[] = [
   {
     id: 'bills',
     tagline: 'Pay • Recharge • Save',
-    topPills: ['⚡ Instant BBPS', '💸 0% Fee'],
+    topPills: ['⚡ Instant BBPS', 'Live billers'],
     headline: 'UTILITY BILLS',
     accentLine: 'Made Easy!',
-    subline: 'Mobile, Electricity, DTH & Fiber via USDT',
+    subline: 'Mobile, Electricity, DTH and FASTag via USDT',
     cta: 'Pay Bills Now',
     link: '/customer/utilities',
     themeGlow:
@@ -148,9 +148,9 @@ const BANNER_SLIDES: BannerSlide[] = [
         tilt: 'rotate-2 -translate-y-0.5',
       },
       {
-        id: 'fiber',
-        title: 'Fiber',
-        sub: 'Broadband',
+        id: 'fastag',
+        title: 'FASTag',
+        sub: 'Toll recharge',
         bg: 'from-indigo-500/90 via-violet-700/85 to-indigo-950/95',
         border: 'border-indigo-300/60',
         accent: 'text-indigo-200',
@@ -161,7 +161,7 @@ const BANNER_SLIDES: BannerSlide[] = [
   {
     id: 'gifts',
     tagline: 'Shop • Gift • Save',
-    topPills: ['🎟️ 100+ Brands', '🔥 6% Back'],
+    topPills: ['Live catalogue', 'Sealed PIN'],
     headline: 'GIFT CARDS',
     accentLine: 'Instant PIN!',
     subline: 'Amazon, Flipkart, Swiggy & More in Seconds',
@@ -171,12 +171,12 @@ const BANNER_SLIDES: BannerSlide[] = [
       'from-[#1a0928] via-[#32114b] to-[#120822] border-pink-400/40 shadow-[0_14px_34px_-8px_rgba(236,72,153,0.4)]',
     accentText: 'from-amber-200 via-pink-200 to-rose-300',
     ctaGradient: 'from-amber-400 via-orange-500 to-rose-500 shadow-orange-500/35',
-    bottomChips: ['🔐 Instant PIN', '🪙 USDT Back'],
+    bottomChips: ['🔐 Sealed PIN', 'Live stock'],
     cards: [
       {
         id: 'amazon',
         title: 'Amazon',
-        sub: '5% Back',
+        sub: 'Gift card',
         bg: 'from-amber-500/90 via-amber-700/90 to-stone-950/95',
         border: 'border-amber-300/60',
         accent: 'text-amber-200',
@@ -185,7 +185,7 @@ const BANNER_SLIDES: BannerSlide[] = [
       {
         id: 'flipkart',
         title: 'Flipkart',
-        sub: '4% Back',
+        sub: 'Gift card',
         bg: 'from-blue-500/90 via-blue-700/90 to-indigo-950/95',
         border: 'border-blue-300/60',
         accent: 'text-blue-200',
@@ -194,7 +194,7 @@ const BANNER_SLIDES: BannerSlide[] = [
       {
         id: 'swiggy',
         title: 'Swiggy',
-        sub: '6% Food',
+        sub: 'Gift card',
         bg: 'from-orange-500/90 via-red-600/85 to-red-950/95',
         border: 'border-orange-300/60',
         accent: 'text-orange-200',
@@ -214,17 +214,17 @@ const BANNER_SLIDES: BannerSlide[] = [
   {
     id: 'p2p',
     tagline: 'Buy • Sell • Settle',
-    topPills: ['⚡ <60s Match', '🛡️ Escrow'],
+    topPills: ['Live quote', '🛡️ Escrow'],
     headline: 'P2P SWAPS',
-    accentLine: 'Zero Extra Fee!',
-    subline: 'Verified Merchants • Direct UPI & Bank Rails',
+    accentLine: 'Buy or sell USDT',
+    subline: 'Merchant match • UPI and bank rails',
     cta: 'Trade USDT',
     link: '/customer/buy',
     themeGlow:
       'from-[#051c1b] via-[#0b3135] to-[#081326] border-emerald-400/45 shadow-[0_14px_34px_-8px_rgba(16,185,129,0.4)]',
     accentText: 'from-emerald-200 via-teal-200 to-amber-200',
     ctaGradient: 'from-emerald-500 via-teal-500 to-cyan-600 shadow-emerald-500/35',
-    bottomChips: ['🏦 UPI / IMPS', '🛡️ Multi-Sig'],
+    bottomChips: ['🏦 UPI / IMPS', '🛡️ Escrow'],
     cards: [
       {
         id: 'usdt',
@@ -350,10 +350,10 @@ function MiniCardBadge({ id }: { id: string }) {
           <Tv className="w-3.5 h-3.5 text-sky-100" />
         </div>
       )
-    case 'fiber':
+    case 'fastag':
       return (
         <div className="w-5 h-5 min-[380px]:w-6 min-[380px]:h-6 rounded-lg bg-white/15 mx-auto mb-1 flex items-center justify-center">
-          <Wifi className="w-3.5 h-3.5 text-indigo-100" />
+          <Car className="w-3.5 h-3.5 text-indigo-100" />
         </div>
       )
     default:

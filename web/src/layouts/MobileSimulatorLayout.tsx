@@ -206,7 +206,6 @@ export function MobileSimulatorLayout({
     ['/customer/wallet', 'Wallet'],
     ['/customer/buy', 'Buy USDT'],
     ['/customer/sell', 'Sell USDT'],
-    ['/customer/convert', 'Convert'],
     ['/customer/pay', 'Scan & Pay QR'],
     ['/customer/orders', 'My Orders'],
     ['/customer/transactions', 'Transactions'],
@@ -508,10 +507,8 @@ export function MobileSimulatorLayout({
             onScroll={handleScroll}
             className={cn(
               'flex-1 overflow-y-auto overflow-x-clip overscroll-y-contain min-h-0 w-full min-w-0 no-scrollbar p-3.5 sm:p-4 space-y-3.5 bg-white dark:bg-[#0b1020] relative',
-              location.pathname.includes('/buy') ||
-                location.pathname.includes('/sell') ||
-                location.pathname.includes('/convert') ||
-                location.pathname.includes('/wallet/send')
+                location.pathname.includes('/buy') ||
+                location.pathname.includes('/sell')
                 ? 'flex flex-col pb-0 pt-4'
                 : location.pathname.includes('/pay/scan') ||
                   location.pathname.includes('/deposit')

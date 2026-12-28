@@ -96,6 +96,7 @@ it('header back from detail returns to list, and second back exits transactions'
   // Go back from detail to list
   await user.click(screen.getByRole('button', { name: 'Go back to previous page' }))
   await waitFor(() => expect(window.location.pathname).toBe('/customer/transactions'))
+  expect(await screen.findByRole('heading', { name: 'Transactions' })).toBeInTheDocument()
 
   // Go back from list -> must exit to dashboard, NOT re-enter detail
   await user.click(screen.getByRole('button', { name: 'Go back to previous page' }))
@@ -113,6 +114,7 @@ it('Back to Transactions button from list pops history without duplicating list 
 
   await user.click(screen.getByRole('button', { name: 'Back to Transactions' }))
   await waitFor(() => expect(window.location.pathname).toBe('/customer/transactions'))
+  expect(await screen.findByRole('heading', { name: 'Transactions' })).toBeInTheDocument()
 
   await user.click(screen.getByRole('button', { name: 'Go back to previous page' }))
   await waitFor(() => expect(window.location.pathname).toBe('/customer/dashboard'))

@@ -29,7 +29,11 @@ import { useAuth, admits, homeFor, STAFF_ROLES } from '@/lib/auth'
 
 const GSI_SRC = 'https://accounts.google.com/gsi/client'
 
-/** Waited out across ~15 s, then given up on. */
+/**
+ * Backoff while the API is not answering. The last delay repeats: a Nest
+ * restart can outlast any fixed budget, and giving up writes the button off
+ * until someone reloads — even after the API is back.
+ */
 const RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000]
 
 /**
@@ -38,7 +42,7 @@ const RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000]
  * A dev API still compiling, or a deploy rolling, is a proxy with nothing
  * behind it — Vite answers 502 and a load balancer answers 502 or 503. That
  * is worth waiting out. A 404 or a 500 from an API that *is* listening is a
- * real answer, and retrying it five times just makes the same mistake slower.
+ * real answer, and asking again just makes the same mistake slower.
  */
 function unreachable(e: unknown): boolean {
   return !(e instanceof ApiError) || [502, 503, 504].includes(e.status)
@@ -49,15 +53,17 @@ function unreachable(e: unknown): boolean {
  *
  * Asking once is why the button went missing: open the page while the API is
  * still booting and the single fetch fails, the button is written off as
- * unconfigured, and only a reload brings it back.
+ * unconfigured, and only a reload brings it back. A fixed retry budget has
+ * the same ending whenever the restart takes longer than the budget.
  */
 async function googleConfig(cancelled: () => boolean) {
   for (let attempt = 0; ; attempt++) {
     try {
       return await api<{ configured: boolean; clientId: string }>('/auth/google/config')
     } catch (e) {
-      if (attempt >= RETRY_DELAYS_MS.length || cancelled() || !unreachable(e)) throw e
-      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]))
+      if (cancelled() || !unreachable(e)) throw e
+      const delay = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)]
+      await new Promise((resolve) => setTimeout(resolve, delay))
       if (cancelled()) throw e
     }
   }
@@ -88,13 +94,17 @@ function loadGsi(): Promise<Gsi> {
   return new Promise((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>(`script[src="${GSI_SRC}"]`)
     const script = existing ?? document.createElement('script')
-    const done = () =>
-      window.google?.accounts?.id
-        ? resolve(window.google)
-        : reject(new Error('Google sign-in failed to load'))
+    let settled = false
+    const finish = (error?: Error) => {
+      if (settled) return
+      settled = true
+      if (error) reject(error)
+      else if (window.google?.accounts?.id) resolve(window.google)
+      else reject(new Error('Google sign-in failed to load'))
+    }
 
-    script.addEventListener('load', done, { once: true })
-    script.addEventListener('error', () => reject(new Error('Google sign-in failed to load')), {
+    script.addEventListener('load', () => finish(), { once: true })
+    script.addEventListener('error', () => finish(new Error('Google sign-in failed to load')), {
       once: true,
     })
 
@@ -102,6 +112,17 @@ function loadGsi(): Promise<Gsi> {
       script.src = GSI_SRC
       script.async = true
       document.head.appendChild(script)
+    } else {
+      // The tag can already be in the document from an earlier visit. Its
+      // `load` event fired then, and will not fire again for this listener.
+      const started = Date.now()
+      const poll = () => {
+        if (settled) return
+        if (window.google?.accounts?.id) finish()
+        else if (Date.now() - started > 8_000) finish(new Error('Google sign-in failed to load'))
+        else setTimeout(poll, 50)
+      }
+      poll()
     }
   })
 }
@@ -179,9 +200,9 @@ export function GoogleSignInButton({
         })
         setPhase('ready')
       } catch {
-        // An unreachable API or a blocked Google script leaves the email form,
-        // which works on its own. Nothing to say here — but the reserved space
-        // goes, or it would hold a gap open for a button that never comes.
+        // An API that never answered is still being waited out above. Reaching
+        // here means the API refused, or Google's script failed, and the email
+        // form is what is left. The reserved space goes with the button.
         if (!cancelled) setPhase('absent')
       }
     })()

@@ -33,6 +33,15 @@ process.env.GIFTCARD_ENCRYPTION_KEYS ||=
 process.env.GIFTCARD_FINGERPRINT_KEY ||=
   'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=';
 
+// `PayModule` builds `ObjectStore` at wiring time, and that constructor
+// refuses to start without S3 settings. An absent key does not disable
+// evidence upload — it stops the whole AppModule, and Google sign-in with
+// it. Tests that never touch a bucket still have to boot the app.
+process.env.S3_ENDPOINT ||= 'http://localhost:9010';
+process.env.S3_BUCKET ||= 'fundfusion-evidence';
+process.env.S3_ACCESS_KEY ||= 'fundfusion';
+process.env.S3_SECRET_KEY ||= 'fundfusion_dev_only';
+
 /**
  * No test reaches the live mail provider.
  *
