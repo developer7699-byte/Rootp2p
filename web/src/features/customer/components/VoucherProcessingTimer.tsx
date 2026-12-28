@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Check, Clock, Loader2, RefreshCw, ShieldCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-const ESTIMATED_WAIT_SECONDS = 120
+const ESTIMATED_WAIT_SECONDS = 40
 
 interface VoucherProcessingTimerProps {
   createdAt?: string
@@ -22,10 +22,13 @@ interface VoucherProcessingTimerProps {
  * against client/server clock skew) and automatically yields as soon as the
  * 2-second status poll observes `COMPLETED`, `FAILED`, or `MANUAL_REVIEW`.
  *
- * Past the estimated wait the countdown is over, so a spinner here would just
- * spin for as long as the customer kept the window open. Instead the screen
- * hands the wait back: the money is safe, the window can be closed, and the
- * order settles into the history list on its own.
+ * The estimate is forty seconds: Rooter checkout itself takes about half a
+ * minute once the order is submitted, and a second card can wait behind the
+ * one account that is logged in. Past that the countdown is over, so a
+ * spinner here would just spin for as long as the customer kept the window
+ * open. Instead the screen hands the wait back: the money is safe, the
+ * window can be closed, and the order settles into the history list on its
+ * own.
  */
 export function VoucherProcessingTimer({
   createdAt,
@@ -193,7 +196,7 @@ export function VoucherProcessingTimer({
         </h4>
 
         <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed max-w-xs mx-auto">
-          Usually takes up to 2 minutes. Your {itemLabel} will unlock automatically as soon as the
+          Usually ready in about 30 seconds. Your {itemLabel} will unlock automatically as soon as the
           provider issues it.
         </p>
       </div>

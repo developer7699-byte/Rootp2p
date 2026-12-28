@@ -319,6 +319,31 @@ describe('the store over http', () => {
     );
   });
 
+  it('submits a provider purchase immediately instead of waiting for the sweep', async () => {
+    const res = await request(http)
+      .post('/v1/store/orders')
+      .set(authHeader(buyerId))
+      .set('Idempotency-Key', 'store-spec-immediate-submit')
+      .send({
+        optionId: 'google-play:500.00',
+        shownPriceInr: '495.00',
+        shownUsdt: '5.103092783505154639',
+      })
+      .expect(201);
+
+    const orderId = data<{ id: string; status: string }>(res).id;
+    const row = await pool.query<{
+      provider_order_id: string | null;
+      status: string;
+    }>(`SELECT provider_order_id, status FROM gift_card_order WHERE id = $1`, [
+      orderId,
+    ]);
+    expect(row.rows[0].provider_order_id).toBeTruthy();
+    // The mock, like Rooter, accepts the order as PENDING. What must not
+    // happen is the row sitting unsubmitted until the next sweep.
+    expect(row.rows[0].status).toBe('PENDING');
+  });
+
   it('refuses a purchase with no Idempotency-Key', async () => {
     await request(http)
       .post('/v1/store/orders')
@@ -487,9 +512,15 @@ describe('the store over http', () => {
       const orderId = data<{ id: string }>(res).id;
 
       const settlement = moduleFixture.get(StoreSettlementService);
-      const submitted = await settlement.advance(orderId);
+      // The purchase route submits immediately, so this read is the provider
+      // id the callback will name. Advancing again would let the mock finish
+      // the top-up before this voucher callback lands.
+      const submitted = await pool.query<{ provider_order_id: string }>(
+        `SELECT provider_order_id FROM gift_card_order WHERE id = $1`,
+        [orderId],
+      );
       await settlement.settleFrom(orderId, {
-        providerOrderId: submitted.providerOrderId as string,
+        providerOrderId: submitted.rows[0].provider_order_id,
         state: 'COMPLETED',
         deliveryType: 'VOUCHER',
         code: 'GPRC-49U3L4340Y6G9RA2',

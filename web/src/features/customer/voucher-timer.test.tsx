@@ -19,7 +19,7 @@ it('counts down while the order is inside the estimated wait', () => {
   renderTimer(0)
 
   expect(screen.getByText('Est. wait')).toBeTruthy()
-  expect(screen.getByText('02:00')).toBeTruthy()
+  expect(screen.getByText('00:40')).toBeTruthy()
 })
 
 // The whole point of the change: past the estimate there is nothing left to
@@ -47,5 +47,5 @@ it('offers a way out of the modal once the estimate has passed', () => {
 it('clamps a createdAt in the future to now', () => {
   renderTimer(-600)
 
-  expect(screen.getByText('02:00')).toBeTruthy()
+  expect(screen.getByText('00:40')).toBeTruthy()
 })
