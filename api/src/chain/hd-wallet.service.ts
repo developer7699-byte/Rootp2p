@@ -107,19 +107,22 @@ export class HdWalletService {
   }
 
   /**
-   * PRD §9.1 (revised 2026-11-21). Until the account is verified and has an
-   * authenticator it has no deposit address at all — not an unfunded one.
-   * The same two conditions `MoneyGateGuard` enforces on every other money
-   * route, because two different rules deciding who may hold money is how
-   * one of them gets forgotten.
+   * PRD §9.1 (revised 2026-11-21). Until the email is verified the account
+   * has no deposit address at all — not an unfunded one. That is the one
+   * condition `MoneyGateGuard` applies to a `@RequiresMoneyGate()` route,
+   * and this is a read behind exactly such a route.
+   *
+   * It deliberately does **not** demand a security factor. The guard defers
+   * that to `@RequiresSecurityFactor()` — withdrawals, allowlist changes and
+   * sell confirmations — so the factor is asked for on the way out, where
+   * the user picks the method, and never on the way in. Demanding it here
+   * re-decided a rule the guard already owns, and because
+   * `GET /v1/wallet/summary` returns the balances and this address in one
+   * response, the 403 blanked the entire dashboard rather than one field.
    */
   private async assertMayHoldFunds(userId: string): Promise<void> {
     const [row] = await this.db
-      .select({
-        emailVerifiedAt: schema.user.emailVerifiedAt,
-        mfaEnrolledAt: schema.user.mfaEnrolledAt,
-        securityMethod: schema.user.securityMethod,
-      })
+      .select({ emailVerifiedAt: schema.user.emailVerifiedAt })
       .from(schema.user)
       .where(eq(schema.user.id, userId))
       .limit(1);
@@ -127,18 +130,6 @@ export class HdWalletService {
     if (!row?.emailVerifiedAt) {
       throw new ForbiddenException(
         'Verify your email address before receiving a deposit address.',
-      );
-    }
-
-    // The second of the two conditions this method's comment has always
-    // claimed to enforce. It selected `mfa_enrolled_at` and never read it, so
-    // a verified account with no security factor was handed a deposit address
-    // — an address whose funds the money gate would then refuse to move.
-    // `securityMethod` counts as well, the same way `MoneyGateGuard` counts
-    // it: EMAIL_OTP and PASSCODE are factors too, not just an authenticator.
-    if (!row.mfaEnrolledAt && !row.securityMethod) {
-      throw new ForbiddenException(
-        'Set up a 2FA verification method before receiving a deposit address.',
       );
     }
   }

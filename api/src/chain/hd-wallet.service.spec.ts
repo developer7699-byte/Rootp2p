@@ -118,7 +118,7 @@ describe('deposit addresses (PRD §8.1)', () => {
   });
 });
 
-/** PRD §9.1: until a phone is verified the account has no deposit address. */
+/** PRD §9.1: until the email is verified the account has no deposit address. */
 describe('the financial gate', () => {
   it('refuses an address for an unverified email', async () => {
     const stranger = await seedUser(t.pool, 'unverified@example.test');
@@ -126,7 +126,7 @@ describe('the financial gate', () => {
     await expect(wallets.addressFor(stranger)).rejects.toThrow(/email/i);
   });
 
-  it('refuses an address until a security factor is set up', async () => {
+  it('issues an address to a verified account with no security factor', async () => {
     const half = await seedUser(t.pool, 'half@example.test');
     // Verified, but no factor — `seedUser` seeds an onboarded account, and the
     // half-onboarded one is the subject here.
@@ -137,8 +137,13 @@ describe('the financial gate', () => {
       [half],
     );
 
-    await expect(wallets.addressFor(half)).rejects.toThrow(
-      /2FA verification method/i,
+    // Depositing is not moving money out. The factor is demanded on the way
+    // out — by `@RequiresSecurityFactor()` and the fresh code the withdrawal
+    // verifies — not here, where refusing only blanks the whole dashboard:
+    // `GET /v1/wallet/summary` returns the balances and this address in one
+    // response, so a 403 here hides money the ledger is certain about.
+    await expect(wallets.addressFor(half)).resolves.toMatch(
+      /^0x[0-9a-fA-F]{40}$/,
     );
   });
 });
