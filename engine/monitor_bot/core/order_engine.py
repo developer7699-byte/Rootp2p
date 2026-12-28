@@ -112,8 +112,12 @@ class OrderEngine:
         self._queue = self
 
         self._dispatcher_task: Optional[asyncio.Task] = None
+        self._funding_task: Optional[asyncio.Task] = None
         self._wakeup_event = asyncio.Event()
         self._stop_event = asyncio.Event()
+        # One live wallet read per order before a low stored balance is allowed
+        # to hold it. Cleared when fulfillment resumes.
+        self._live_balance_retried: set[str] = set()
         self._last_launch_mono: float = 0.0
         self._avg_delivery_sec: float = 25.0
 
@@ -147,6 +151,7 @@ class OrderEngine:
         self._failed_accounts_by_order.pop(order_id, None)
         self._retry_count_by_order.pop(order_id, None)
         self._enqueued_mono.pop(order_id, None)
+        self._live_balance_retried.discard(order_id)
 
     def _effective_concurrency_limit(self) -> int:
         cfg_limit = int(
@@ -255,6 +260,13 @@ class OrderEngine:
             len(moved_to_review),
             len(requeued),
         )
+        # A restart must not leave a topped-up wallet sitting behind yesterday's
+        # pause. Live balances are re-read only when fulfillment is already held
+        # for funds, so a normal boot does not open Rooter for every account.
+        paused, reason = await self.account_manager.is_purchases_paused()
+        if paused and self._is_auto_funding_pause(reason):
+            await self.account_manager.refresh_live_balances()
+        await self.try_resume_if_funded()
 
     def start_workers(self):
         if self._dispatcher_task and not self._dispatcher_task.done():
@@ -264,6 +276,10 @@ class OrderEngine:
         self._dispatcher_task = asyncio.create_task(
             self._dispatcher_loop(), name="smart_queue_dispatcher"
         )
+        if self._funding_task is None or self._funding_task.done():
+            self._funding_task = asyncio.create_task(
+                self._funding_watch_loop(), name="rooter_funding_watch"
+            )
         logger.info(
             "Smart queue dispatcher started (max_concurrent=%d, min_gap=%.1fs, stagger=%.1fs)",
             self._effective_concurrency_limit(),
@@ -281,6 +297,13 @@ class OrderEngine:
             except asyncio.CancelledError:
                 pass
         self._dispatcher_task = None
+        if self._funding_task and not self._funding_task.done():
+            self._funding_task.cancel()
+            try:
+                await self._funding_task
+            except asyncio.CancelledError:
+                pass
+        self._funding_task = None
 
         active = list(self._active_tasks.values())
         for t in active:
@@ -326,8 +349,69 @@ class OrderEngine:
         # QUEUED_PAUSED in its own session as stale.
         for oid in to_queue:
             self._enqueue_order_id(oid)
+        self._live_balance_retried.clear()
         self._wakeup_event.set()
         return resumed
+
+    @staticmethod
+    def _is_auto_funding_pause(reason: str) -> bool:
+        text = (reason or "").lower()
+        return "insufficient balance" in text or "unhealthy sessions" in text
+
+    async def _held_payable_amounts(self) -> list[float]:
+        async with self.db.session_factory() as session:
+            rows = (
+                await session.execute(
+                    select(Order).where(Order.status == "QUEUED_PAUSED")
+                )
+            ).scalars().all()
+            return [float(row.rooter_payable_price or 0.0) for row in rows]
+
+    async def try_resume_if_funded(self) -> int:
+        """
+        Starts held gift-card and top-up orders again once Rooter can pay.
+
+        An admin pause stays paused. Only the automatic hold for a low wallet
+        or a dead session is lifted here, and only when a healthy account can
+        cover the cheapest held order. Orders the website never managed to
+        submit are retried by the API sweep once this pause is gone.
+        """
+        paused, reason = await self.account_manager.is_purchases_paused()
+        held = await self._held_payable_amounts()
+        if paused and not self._is_auto_funding_pause(reason):
+            return 0
+        if not paused and not held:
+            return 0
+        needed = min(held) if held else 0.01
+        if not await self.account_manager.has_funded_account(needed):
+            return 0
+        logger.info(
+            "Rooter can fund held orders again (need ₹%.2f); resuming fulfillment",
+            needed,
+        )
+        return await self.resume_paused_orders()
+
+    async def _funding_watch_loop(self):
+        """
+        Adding money on Rooter does not notify this engine. While fulfillment is
+        held for funds, re-read the live wallets and resume as soon as one can pay.
+        """
+        while not self._stop_event.is_set():
+            try:
+                paused, reason = await self.account_manager.is_purchases_paused()
+                if paused and self._is_auto_funding_pause(reason):
+                    await self.account_manager.refresh_live_balances()
+                    await self.try_resume_if_funded()
+                elif not paused:
+                    await self.try_resume_if_funded()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Funding watch failed")
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=30.0)
+            except asyncio.TimeoutError:
+                continue
 
     async def create_order(
         self,
@@ -546,6 +630,22 @@ class OrderEngine:
 
                     # A temporarily busy pool is not a problem -- wait for the next tick.
                     if alloc_code == "ALL_ACCOUNTS_BUSY":
+                        continue
+
+                    # Stored wallet figures go stale after a Rooter top-up. Read the
+                    # live balance once before holding the customer's paid order.
+                    code = str(alloc_code or "")
+                    funding_short = (
+                        code in ("INSUFFICIENT_FOR_ORDER", "ALL_ACCOUNTS_EXHAUSTED_PAUSED")
+                        or (
+                            code.startswith("PURCHASES_PAUSED:")
+                            and self._is_auto_funding_pause(code)
+                        )
+                    )
+                    if funding_short and order_id not in self._live_balance_retried:
+                        self._live_balance_retried.add(order_id)
+                        await self.account_manager.refresh_live_balances()
+                        await self.try_resume_if_funded()
                         continue
 
                     if alloc_code == "INSUFFICIENT_FOR_ORDER":

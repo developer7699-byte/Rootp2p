@@ -1975,3 +1975,74 @@ def test_a_partial_delivery_is_held_for_review():
     out = rooter_client.parse_order_outcome(partial, "MO_4162083_4998715")
     assert out["status"] == "UNKNOWN"
     assert "partial" in out["reason"]
+
+
+def test_a_topped_up_wallet_resumes_orders_held_for_balance(tmp_path: Path):
+    """
+    A paid gift card sat in progress after Rooter was topped up, because the
+    engine only stored the old low balance and waited for an explicit Resume.
+    """
+
+    async def _run():
+        cfg = _make_test_config(tmp_path, dry_run=False)
+        rt = RuntimeServices(cfg)
+        rt.notifier = FakeNotifier()
+        await rt.db.init()
+        await _setup_funded_accounts(rt, {1: 2.50})
+
+        held = _pending_order("ORD_HELD_FUNDS", 9.75)
+        held.status = "QUEUED_PAUSED"
+        held.error_code = "ALL_ACCOUNTS_EXHAUSTED_PAUSED"
+        async with rt.db.session_factory() as session:
+            session.add(held)
+            await session.commit()
+        await rt.account_manager.set_purchases_paused(
+            True,
+            reason="Insufficient balance or unhealthy sessions across all accounts for ₹9.75",
+        )
+
+        assert await rt.order_engine.try_resume_if_funded() == 0
+        paused, _reason = await rt.account_manager.is_purchases_paused()
+        assert paused is True
+
+        await rt.account_manager.set_account_balance(1, 56.0, note="Rooter top-up")
+        assert await rt.order_engine.try_resume_if_funded() == 1
+
+        paused, _reason = await rt.account_manager.is_purchases_paused()
+        assert paused is False
+        async with rt.db.session_factory() as session:
+            row = await session.get(Order, "ORD_HELD_FUNDS")
+            assert row is not None
+            assert row.status == "PENDING"
+        assert rt.order_engine.qsize() == 1
+        await rt.db.close()
+
+    asyncio.run(_run())
+
+
+def test_an_admin_pause_is_not_lifted_just_because_the_wallet_has_money(tmp_path: Path):
+    async def _run():
+        cfg = _make_test_config(tmp_path, dry_run=False)
+        rt = RuntimeServices(cfg)
+        rt.notifier = FakeNotifier()
+        await rt.db.init()
+        await _setup_funded_accounts(rt, {1: 56.0})
+
+        held = _pending_order("ORD_ADMIN_PAUSE", 9.75)
+        held.status = "QUEUED_PAUSED"
+        async with rt.db.session_factory() as session:
+            session.add(held)
+            await session.commit()
+        await rt.account_manager.set_purchases_paused(True, reason="Paused via Admin Menu")
+
+        assert await rt.order_engine.try_resume_if_funded() == 0
+        paused, reason = await rt.account_manager.is_purchases_paused()
+        assert paused is True
+        assert reason == "Paused via Admin Menu"
+        async with rt.db.session_factory() as session:
+            row = await session.get(Order, "ORD_ADMIN_PAUSE")
+            assert row is not None
+            assert row.status == "QUEUED_PAUSED"
+        await rt.db.close()
+
+    asyncio.run(_run())

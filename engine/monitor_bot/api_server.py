@@ -229,6 +229,8 @@ def create_api_app(runtime: Optional[RuntimeServices] = None) -> FastAPI:
         )
         if not acc:
             raise HTTPException(status_code=404, detail="Account not found")
+        # A typed top-up is enough to release orders the low wallet was holding.
+        await rt.order_engine.try_resume_if_funded()
         return {
             "ok": True,
             "account_id": acc.id,
@@ -247,6 +249,7 @@ def create_api_app(runtime: Optional[RuntimeServices] = None) -> FastAPI:
         )
         if not res.get("ok"):
             raise HTTPException(status_code=400, detail=res.get("error") or res.get("message"))
+        await rt.order_engine.try_resume_if_funded()
         return res
 
     @app.post(
@@ -277,6 +280,9 @@ def create_api_app(runtime: Optional[RuntimeServices] = None) -> FastAPI:
         res = await rt.account_manager.refresh_account_health(account_id)
         if not res.get("ok"):
             raise HTTPException(status_code=404, detail=res.get("error", "Account not found"))
+        # Checking the wallet is how an admin sees a Rooter top-up. If that
+        # top-up covers a held order, start it now instead of waiting for Resume.
+        await rt.order_engine.try_resume_if_funded()
         return res
 
     @app.post(
@@ -287,6 +293,7 @@ def create_api_app(runtime: Optional[RuntimeServices] = None) -> FastAPI:
         results = []
         for aid in range(1, rt.config.max_accounts + 1):
             results.append(await rt.account_manager.refresh_account_health(aid))
+        await rt.order_engine.try_resume_if_funded()
         return {"ok": True, "results": results}
 
     @app.post(

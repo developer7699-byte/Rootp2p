@@ -361,6 +361,44 @@ class AccountManager:
             await session.commit()
             return acc
 
+    async def refresh_live_balances(self) -> None:
+        """
+        Re-reads the Rooter wallet for every account that still has a session.
+
+        Stored balances drift: a purchase subtracts from the last reading, and a
+        top-up on Rooter itself never reaches us until something looks again.
+        Allocation uses that stored figure, so a stale low balance can pause the
+        whole queue while the real wallet is funded.
+        """
+        async with self.db.session_factory() as session:
+            rows = (
+                await session.execute(select(Account).order_by(Account.id.asc()))
+            ).scalars().all()
+            account_ids = [
+                row.id for row in rows if row.session_path and Path(row.session_path).is_file()
+            ]
+        for account_id in account_ids:
+            try:
+                await self.refresh_account_health(account_id)
+            except Exception:
+                logger.exception("Live balance refresh failed for account #%s", account_id)
+
+    async def has_funded_account(self, amount: float) -> bool:
+        """True when one healthy signed-in account can cover `amount` right now."""
+        needed = round(max(0.0, float(amount)), 2)
+        async with self.db.session_factory() as session:
+            rows = (await session.execute(select(Account))).scalars().all()
+            for row in rows:
+                if (
+                    row.is_active
+                    and row.is_healthy
+                    and row.session_path
+                    and Path(row.session_path).is_file()
+                    and float(row.available_balance or 0.0) >= needed
+                ):
+                    return True
+        return False
+
     async def refresh_account_health(self, account_id: int) -> dict:
         acc = await self.get_account(account_id)
         if not acc:
