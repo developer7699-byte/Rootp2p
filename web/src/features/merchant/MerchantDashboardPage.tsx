@@ -30,10 +30,8 @@ import { isTerminal } from '@/features/customer/order-actions'
 import { fetchMerchantFeed, fetchDesk } from './merchant-orders-adapter'
 import { merchantAction } from './merchant-actions'
 import { MerchantKycModal } from './components/MerchantKycModal'
-import {
-  consumeMerchantKycModal,
-  shouldShowMerchantKycModal,
-} from '@/features/auth/merchant-onboarding'
+import { fetchMerchantDocuments } from './merchant-documents-adapter'
+import { consumeMerchantKycModal } from '@/features/auth/merchant-onboarding'
 
 // Unbacked by v1 this slice (no engine surface): a merchant's rating, completion
 // rate and period earnings (today volume / net fee). The engine does not expose
@@ -44,11 +42,24 @@ const NA = '—'
 
 export function MerchantHome() {
   const [isBalanceVisible, setIsBalanceVisible] = useState(true)
-  const [showKycModal, setShowKycModal] = useState(() => shouldShowMerchantKycModal())
+  // The prompt used to fire off a sessionStorage flag set once at signup, so
+  // a merchant who dismissed it never saw it again — and it gated nothing
+  // anyway. It now follows the desk's real verification state: a locked desk
+  // is shown it every visit, because a locked desk has no other way to learn
+  // why its feed is empty.
+  const documents = useQuery({
+    queryKey: ['merchant-documents'],
+    queryFn: fetchMerchantDocuments,
+    retry: false,
+  })
+  const deskVerified = documents.data?.tradingUnlocked ?? false
+  const [dismissedKyc, setDismissedKyc] = useState(false)
+  const showKycModal =
+    documents.data !== undefined && !deskVerified && !dismissedKyc
 
   const closeKycModal = () => {
     consumeMerchantKycModal()
-    setShowKycModal(false)
+    setDismissedKyc(true)
   }
 
   const wallet = useQuery({ queryKey: ['wallet'], queryFn: fetchWallet })
@@ -104,16 +115,27 @@ export function MerchantHome() {
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <h1 className="text-base font-black tracking-tight truncate">{deskName}</h1>
-                <span className="px-1 py-0.2 rounded-full bg-[#f7a83b] text-slate-950 text-[9px] font-black shrink-0">✓</span>
+                {deskVerified && (
+                  <span className="px-1 py-0.2 rounded-full bg-[#f7a83b] text-slate-950 text-[9px] font-black shrink-0">✓</span>
+                )}
               </div>
               <p className="text-[11px] text-amber-900/80 dark:text-amber-200/75 font-semibold">
                 {settledTrades} {t('merchantWallet.settledTrades')} · {t('merchantDash.rating')} {NA}
               </p>
             </div>
           </div>
-          <span className="px-2.5 py-1 rounded-full bg-white/75 dark:bg-[#f7a83b]/15 text-amber-900 dark:text-[#f7a83b] border border-[#f7a83b]/45 dark:border-[#f7a83b]/35 text-[10px] font-bold flex items-center gap-1 backdrop-blur-sm shrink-0 shadow-2xs">
-            <ShieldCheck className="w-3 h-3 text-amber-700 dark:text-[#f7a83b]" />
-            <span>{t('merchantWallet.verifiedDesk')}</span>
+          <span
+            className={cn(
+              'px-2.5 py-1 rounded-full text-[10px] font-bold flex items-center gap-1 backdrop-blur-sm shrink-0 shadow-2xs border',
+              deskVerified
+                ? 'bg-white/75 dark:bg-[#f7a83b]/15 text-amber-900 dark:text-[#f7a83b] border-[#f7a83b]/45 dark:border-[#f7a83b]/35'
+                : 'bg-slate-900/5 dark:bg-white/5 text-slate-500 dark:text-slate-400 border-slate-300/60 dark:border-white/10',
+            )}
+          >
+            <ShieldCheck className="w-3 h-3" />
+            <span>
+              {deskVerified ? t('merchantWallet.verifiedDesk') : 'Unverified'}
+            </span>
           </span>
         </div>
 

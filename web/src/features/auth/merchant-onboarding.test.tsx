@@ -138,24 +138,58 @@ it('opens merchant desk after TOTP confirm, refreshes user, queues KYC modal, an
   expect(readMerchantOnboarding()).toBeNull()
 })
 
-it('renders animated PAN & Aadhaar KYC modal and closes cleanly without calling API', async () => {
-  const u = userEvent.setup()
+/**
+ * The modal used to collect a PAN and an Aadhaar number into `useState`,
+ * throw both away, and offer "skip for now". It now asks for two images,
+ * and a locked desk cannot dismiss it — that dismissal is precisely how the
+ * old prompt came to gate nothing.
+ */
+it('asks a locked desk for both documents and offers no way out', async () => {
+  mockApi.mockResolvedValue({
+    status: 'APPLIED',
+    reviewNote: null,
+    aadhaarUploadedAt: null,
+    bankPassbookUploadedAt: null,
+    tradingUnlocked: false,
+  } as never)
   const onClose = vi.fn()
-  render(<MerchantKycModal open deskName="Alpha Desk" ownerName="Riya" onClose={onClose} />)
+  wrap(<MerchantKycModal open deskName="Alpha Desk" onClose={onClose} />)
 
   expect(screen.getByRole('dialog')).toBeInTheDocument()
-  expect(screen.getByRole('heading', { name: 'Welcome to RootP2P' })).toBeInTheDocument()
-  expect(screen.queryByText(/Welcome to Alpha Desk/i)).not.toBeInTheDocument()
-  const panInput = screen.getByLabelText('PAN Number')
-  await u.type(panInput, 'abcde1234f')
-  expect(panInput).toHaveValue('ABCDE1234F')
+  expect(await screen.findByText(/Verify your desk to start trading/i)).toBeInTheDocument()
+  expect(screen.getByLabelText('Upload Aadhaar card')).toBeInTheDocument()
+  expect(screen.getByLabelText('Upload Bank passbook')).toBeInTheDocument()
 
-  await u.click(screen.getByRole('button', { name: 'Aadhaar Card' }))
-  const aadhaarInput = await screen.findByLabelText('Aadhaar Number')
-  await u.type(aadhaarInput, '123456789012')
-  expect(aadhaarInput).toHaveValue('1234 5678 9012')
+  expect(screen.queryByRole('button', { name: /skip for now/i })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+  expect(onClose).not.toHaveBeenCalled()
+})
 
-  await u.click(screen.getByRole('button', { name: /skip for now/i }))
+it('shows the rejection reason so the merchant can fix it', async () => {
+  mockApi.mockResolvedValue({
+    status: 'REJECTED',
+    reviewNote: 'Passbook photo is blurred.',
+    aadhaarUploadedAt: '2026-12-29T00:00:00.000Z',
+    bankPassbookUploadedAt: '2026-12-29T00:00:00.000Z',
+    tradingUnlocked: false,
+  } as never)
+  wrap(<MerchantKycModal open deskName="Alpha Desk" onClose={vi.fn()} />)
+
+  expect(await screen.findByText('Passbook photo is blurred.')).toBeInTheDocument()
+})
+
+it('lets a cleared desk close the modal', async () => {
+  mockApi.mockResolvedValue({
+    status: 'ACTIVE',
+    reviewNote: null,
+    aadhaarUploadedAt: '2026-12-29T00:00:00.000Z',
+    bankPassbookUploadedAt: '2026-12-29T00:00:00.000Z',
+    tradingUnlocked: true,
+  } as never)
+  const u = userEvent.setup()
+  const onClose = vi.fn()
+  wrap(<MerchantKycModal open deskName="Alpha Desk" onClose={onClose} />)
+
+  await u.click(await screen.findByRole('button', { name: 'Close' }))
   expect(onClose).toHaveBeenCalledTimes(1)
-  expect(mockApi).not.toHaveBeenCalled()
 })
