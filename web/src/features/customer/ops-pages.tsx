@@ -47,6 +47,7 @@ import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
+import { RateMerchantPrompt } from './RateMerchantPrompt'
 import { BackButton } from '@/components/ui/BackButton'
 import { TelegramAppIcon, XAppIcon } from '@/components/brand/SocialIcons'
 import { useNotifications } from '@/lib/notifications'
@@ -864,6 +865,10 @@ export function OrderDetail() {
               View My Wallet Vault →
             </Link>
           </div>
+
+          {/* The desk's rating comes from here and nowhere else. Customer
+              side only: the merchant sees this same order. */}
+          {d?.role === 'CUSTOMER' && <RateMerchantPrompt orderId={o.displayId} />}
         </div>
       )}
 

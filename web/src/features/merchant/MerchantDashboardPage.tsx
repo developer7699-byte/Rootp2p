@@ -131,7 +131,11 @@ export function MerchantHome() {
                 )}
               </div>
               <p className="text-[11px] text-amber-900/80 dark:text-amber-200/75 font-semibold">
-                {settledTrades} {t('merchantWallet.settledTrades')} · {t('merchantDash.rating')} {NA}
+                {settledTrades} {t('merchantWallet.settledTrades')} ·{' '}
+                {t('merchantDash.rating')}{' '}
+                {stats.data?.averageRating
+                  ? `${stats.data.averageRating} (${stats.data.ratingCount})`
+                  : 'No ratings yet'}
               </p>
             </div>
           </div>
@@ -371,8 +375,14 @@ export function MerchantHome() {
             </span>
             <History className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 shrink-0" />
           </div>
-          <p className="text-base font-black text-slate-400 font-mono tracking-tight">{NA}</p>
-          <span className="text-[10px] text-slate-400 block font-medium">Not tracked in v1</span>
+          <p className="text-base font-black text-slate-900 dark:text-white font-mono tracking-tight">
+            {stats.data?.completionRate ? `${stats.data.completionRate}%` : NA}
+          </p>
+          <span className="text-[10px] text-slate-400 block font-medium">
+            {stats.data?.completionRate
+              ? 'Completed over assigned'
+              : 'No orders assigned yet'}
+          </span>
         </div>
       </div>
 

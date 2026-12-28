@@ -22,6 +22,7 @@ import { OrderService } from './order.service';
 import { MerchantService } from './merchant.service';
 import { MerchantStatsService } from './merchant-stats.service';
 import { MerchantSettlementService } from './merchant-settlement.service';
+import { MerchantReviewService } from './merchant-review.service';
 import {
   MerchantDocumentService,
   type MerchantDocumentKind,
@@ -35,6 +36,7 @@ import {
   OpenDeskDto,
   SetDeskAvailabilityDto,
   SetDeskLimitsDto,
+  SubmitReviewDto,
   SubmitUtrDto,
 } from './p2p.dto';
 import { QuoteService } from './quote.service';
@@ -65,6 +67,7 @@ export class P2pController {
     private readonly merchantStats: MerchantStatsService,
     private readonly merchantDocuments: MerchantDocumentService,
     private readonly merchantSettlements: MerchantSettlementService,
+    private readonly reviews: MerchantReviewService,
   ) {}
 
   /**
@@ -237,6 +240,26 @@ export class P2pController {
     @Body() dto: SubmitUtrDto,
   ) {
     return ok(await this.settlement.submitUtr(id, user.sub, dto.utr));
+  }
+
+  /**
+   * Rate the desk that served a settled order. Customer side only, once per
+   * order — the merchant can see the same row and must not rate their own
+   * work.
+   */
+  @Post('orders/:id/review')
+  async review(
+    @CurrentUser() user: AuthUser,
+    @Param('id', DisplayIdPipe) id: string,
+    @Body() dto: SubmitReviewDto,
+  ) {
+    return ok(
+      await this.reviews.submit(user.sub, {
+        orderId: id,
+        rating: dto.rating,
+        comment: dto.comment,
+      }),
+    );
   }
 
   @Post('orders/:id/confirm')

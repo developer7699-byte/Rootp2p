@@ -105,3 +105,20 @@ export async function openDispute(id: string, reason: string): Promise<unknown> 
     body: JSON.stringify({ reason }),
   })
 }
+
+/**
+ * Rate the desk that served a settled order (2026-12-29).
+ *
+ * One per order — a second attempt is refused by a unique index, so there
+ * is deliberately no edit path: offering one would lie.
+ */
+export async function submitOrderReview(
+  id: string,
+  rating: number,
+  comment?: string,
+): Promise<{ id: string }> {
+  return api<{ id: string }>(`/p2p/orders/${id}/review`, {
+    method: 'POST',
+    body: JSON.stringify(comment?.trim() ? { rating, comment: comment.trim() } : { rating }),
+  })
+}

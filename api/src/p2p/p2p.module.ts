@@ -22,6 +22,7 @@ import { MerchantService } from './merchant.service';
 import { MerchantStatsService } from './merchant-stats.service';
 import { MerchantDocumentService } from './merchant-document.service';
 import { MerchantSettlementService } from './merchant-settlement.service';
+import { MerchantReviewService } from './merchant-review.service';
 import { AdminMerchantReviewController } from './admin-merchant-review.controller';
 import { ObjectStore } from '../storage/object-store';
 import {
@@ -148,6 +149,11 @@ import { DisplayIdModule } from '../common/display-id.module';
       inject: [DbService],
     },
     {
+      provide: MerchantReviewService,
+      useFactory: (db: DbService) => new MerchantReviewService(db.db),
+      inject: [DbService],
+    },
+    {
       provide: MerchantSettlementService,
       useFactory: (db: DbService) => new MerchantSettlementService(db.db),
       inject: [DbService],
@@ -258,6 +264,7 @@ import { DisplayIdModule } from '../common/display-id.module';
     MerchantStatsService,
     MerchantDocumentService,
     MerchantSettlementService,
+    MerchantReviewService,
     EligibilityService,
     AssignmentService,
     SettlementService,

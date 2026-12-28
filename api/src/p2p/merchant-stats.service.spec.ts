@@ -87,6 +87,11 @@ describe("a merchant's own settled totals (PRD §5.1, §13.5)", () => {
       platformFeesPaidUsdt: '0',
       todaySettledUsdt: '0',
       todaySettledInr: '0',
+      // Null, not zero: a desk nobody has rated has not earned a bad score,
+      // and a desk never assigned an order has nothing to divide.
+      averageRating: null,
+      ratingCount: 0,
+      completionRate: null,
     });
   });
 

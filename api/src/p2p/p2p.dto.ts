@@ -2,6 +2,9 @@ import { ApiProperty } from '@nestjs/swagger';
 import {
   IsBoolean,
   IsIn,
+  IsInt,
+  Max,
+  Min,
   IsNumberString,
   ValidateIf,
   IsOptional,
@@ -127,4 +130,22 @@ export class ReviewMerchantDocumentsDto {
   @IsString()
   @MaxLength(500)
   reason?: string;
+}
+
+/**
+ * A customer's verdict on the desk that served a settled order
+ * (2026-12-29). One per order, enforced by a unique index rather than here.
+ */
+export class SubmitReviewDto {
+  @ApiProperty({ minimum: 1, maximum: 5, example: 5 })
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  rating!: number;
+
+  @ApiProperty({ required: false, example: 'Paid within two minutes.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  comment?: string;
 }

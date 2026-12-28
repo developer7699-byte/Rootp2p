@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   index,
+  integer,
   jsonb,
   pgTable,
   text,
@@ -124,3 +125,34 @@ export const transaction = pgTable(
     index('transaction_user_id_created_at_idx').on(t.userId, t.createdAt),
   ],
 );
+
+/**
+ * What the customer thought of the desk that served them (2026-12-29).
+ *
+ * Keyed by order and unique on it, so "one rating per trade" is a
+ * constraint rather than a check some code path can forget. The rating is
+ * an integer 1–5, backed by a CHECK in the migration so a direct writer
+ * cannot store a 9.
+ *
+ * `merchantUserId` is denormalised from the assignment deliberately: the
+ * desk's mean is read on every dashboard load, and joining three tables to
+ * average a column is work that buys nothing here.
+ */
+export const merchantReview = pgTable('merchant_review', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orderId: uuid('order_id')
+    .notNull()
+    .unique()
+    .references(() => p2pOrder.id, { onDelete: 'cascade' }),
+  merchantUserId: uuid('merchant_user_id')
+    .notNull()
+    .references(() => user.id),
+  raterUserId: uuid('rater_user_id')
+    .notNull()
+    .references(() => user.id),
+  rating: integer('rating').notNull(),
+  comment: text('comment'),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});

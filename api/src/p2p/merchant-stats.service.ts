@@ -21,6 +21,18 @@ export interface MerchantStats {
   platformFeesPaidUsdt: string;
   todaySettledUsdt: string;
   todaySettledInr: string;
+  /**
+   * The desk's mean rating to two places, or null when nobody has rated it.
+   * Null rather than '0.00' deliberately: a zero reads as "terrible", and a
+   * brand-new desk has not earned that.
+   */
+  averageRating: string | null;
+  ratingCount: number;
+  /**
+   * COMPLETED over assigned, as a percentage to one place. Null when the
+   * desk has never been assigned an order — there is nothing to divide.
+   */
+  completionRate: string | null;
 }
 
 /**
@@ -66,6 +78,36 @@ export class MerchantStatsService {
         ),
       );
 
+    // Completion needs the denominator the query above filters away: every
+    // order this desk took, not only the ones that finished. One extra pass
+    // rather than widening the first, because the money sums must stay
+    // scoped to COMPLETED.
+    const [rate] = await this.db
+      .select({
+        assigned: sql<string>`count(*)`,
+        completed: sql<string>`count(*) filter (where ${schema.p2pOrder.status} = 'COMPLETED')`,
+      })
+      .from(schema.merchantAssignment)
+      .innerJoin(
+        schema.p2pOrder,
+        eq(schema.p2pOrder.id, schema.merchantAssignment.orderId),
+      )
+      .where(eq(schema.merchantAssignment.userId, userId));
+
+    // PostgreSQL formats the mean, so no JavaScript number rounds it.
+    const [rating] = await this.db
+      .select({
+        average: sql<
+          string | null
+        >`to_char(avg(${schema.merchantReview.rating}), 'FM9.00')`,
+        count: sql<string>`count(*)`,
+      })
+      .from(schema.merchantReview)
+      .where(eq(schema.merchantReview.merchantUserId, userId));
+
+    const assigned = Number(rate?.assigned ?? 0);
+    const completed = Number(rate?.completed ?? 0);
+
     return {
       completedTrades: Number(row?.completedTrades ?? 0),
       settledUsdt: String(row?.settledUsdt ?? '0'),
@@ -73,6 +115,10 @@ export class MerchantStatsService {
       platformFeesPaidUsdt: String(row?.platformFeesPaidUsdt ?? '0'),
       todaySettledUsdt: String(row?.todaySettledUsdt ?? '0'),
       todaySettledInr: String(row?.todaySettledInr ?? '0'),
+      averageRating: rating?.average ?? null,
+      ratingCount: Number(rating?.count ?? 0),
+      completionRate:
+        assigned === 0 ? null : ((completed / assigned) * 100).toFixed(1),
     };
   }
 }

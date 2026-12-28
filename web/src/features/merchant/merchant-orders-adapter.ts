@@ -61,6 +61,11 @@ export type MerchantStats = {
   platformFeesPaidUsdt: string
   todaySettledUsdt: string
   todaySettledInr: string
+  /** Null when nobody has rated the desk — never render this as 0.00. */
+  averageRating: string | null
+  ratingCount: number
+  /** Percent to one place, null when the desk was never assigned an order. */
+  completionRate: string | null
 }
 
 export async function fetchMerchantStats(): Promise<MerchantStats> {
