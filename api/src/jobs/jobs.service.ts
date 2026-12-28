@@ -79,8 +79,12 @@ export class JobsService {
     private readonly log: JobLogger = new Logger(JobsService.name),
   ) {}
 
-  /** Finality is 1–2 s, so this is the interval a deposit waits on. */
-  @Interval(5_000)
+  /**
+   * Finality is 1–2 s, but every pass is an `eth_getLogs` against a metered
+   * endpoint (docs/DEPENDENCIES.md §2.1) and a slower scan costs a customer
+   * only waiting — so this is the interval a deposit waits on.
+   */
+  @Interval(45_000)
   scanDeposits(): Promise<void> {
     return this.run('deposits', () => this.targets.scanDeposits());
   }
