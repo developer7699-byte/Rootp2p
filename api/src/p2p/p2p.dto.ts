@@ -109,3 +109,22 @@ export class SetDeskAvailabilityDto {
   @IsBoolean()
   sellEnabled?: boolean;
 }
+
+/**
+ * An admin's verdict on a desk's identity documents (2026-12-29).
+ *
+ * `reason` is optional on an approval and required on a rejection — the
+ * service enforces that pairing, because a validator cannot see which
+ * decision it is attached to.
+ */
+export class ReviewMerchantDocumentsDto {
+  @ApiProperty({ enum: ['APPROVE', 'REJECT'], example: 'APPROVE' })
+  @IsIn(['APPROVE', 'REJECT'])
+  decision!: 'APPROVE' | 'REJECT';
+
+  @ApiProperty({ required: false, example: 'Passbook is unreadable.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}

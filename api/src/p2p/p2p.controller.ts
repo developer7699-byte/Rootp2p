@@ -5,9 +5,12 @@ import {
   Param,
   Patch,
   Post,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, type AuthUser } from '../auth/current-user';
 import { MoneyGateGuard, RequiresMoneyGate } from '../auth/v1/money-gate.guard';
 import { ok } from '../common/http';
@@ -18,6 +21,12 @@ import { OrderFeedService } from './order-feed.service';
 import { OrderService } from './order.service';
 import { MerchantService } from './merchant.service';
 import { MerchantStatsService } from './merchant-stats.service';
+import {
+  MerchantDocumentService,
+  type MerchantDocumentKind,
+  type UploadedDocumentFile,
+} from './merchant-document.service';
+import { MAX_OBJECT_BYTES } from '../storage/object-store';
 import {
   AcceptOrderDto,
   ConfirmOrderDto,
@@ -53,6 +62,7 @@ export class P2pController {
     private readonly feed: OrderFeedService,
     private readonly merchants: MerchantService,
     private readonly merchantStats: MerchantStatsService,
+    private readonly merchantDocuments: MerchantDocumentService,
   ) {}
 
   /**
@@ -113,6 +123,43 @@ export class P2pController {
   @Get('merchant/stats')
   async merchantStatsRead(@CurrentUser() user: AuthUser) {
     return ok(await this.merchantStats.forUser(user.sub));
+  }
+
+  /**
+   * What this desk still owes the platform before it may trade, and what
+   * the last review said. A plain read of the caller's own desk.
+   */
+  @Get('merchant/documents')
+  async merchantDocumentsRead(@CurrentUser() user: AuthUser) {
+    return ok(await this.merchantDocuments.mine(user.sub));
+  }
+
+  /**
+   * One identity document, as image bytes (2026-12-29).
+   *
+   * Multipart, not JSON, for the reason payment evidence is: image bytes
+   * never belong in a body this route would otherwise log or retry as
+   * text. No `Idempotency-Key` and no security factor — uploading a
+   * document moves no money, and gating a read-or-write that moves nothing
+   * is what blanked the dashboard earlier this month.
+   */
+  @Post('merchant/documents/:kind')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: MAX_OBJECT_BYTES } }),
+  )
+  async merchantDocumentUpload(
+    @CurrentUser() user: AuthUser,
+    @Param('kind') kind: string,
+    @UploadedFile() file?: UploadedDocumentFile,
+  ) {
+    return ok(
+      await this.merchantDocuments.upload(
+        user.sub,
+        kind as MerchantDocumentKind,
+        file,
+      ),
+    );
   }
 
   /** A price, snapshotted. Everything downstream settles against this row. */

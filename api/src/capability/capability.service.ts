@@ -110,6 +110,33 @@ export class CapabilityService {
     await this.upsert(userId, key, 'DENY', meta);
   }
 
+  /**
+   * Lift an override, leaving whatever the role grants in its place.
+   *
+   * `grant` cannot undo a `deny`: the unique key is
+   * `(userId, capability, effect)`, so an ALLOW and a DENY coexist happily
+   * and `effective()` subtracts denies last and unconditionally. The only
+   * way back is to delete the row.
+   *
+   * Deleting nothing is success. A caller lifting a hold that already
+   * expired, or approving a desk twice, is not a fault.
+   */
+  async revoke(
+    userId: string,
+    key: CapabilityKey,
+    effect: 'ALLOW' | 'DENY',
+  ): Promise<void> {
+    await this.db
+      .delete(schema.userCapability)
+      .where(
+        and(
+          eq(schema.userCapability.userId, userId),
+          eq(schema.userCapability.capability, key),
+          eq(schema.userCapability.effect, effect),
+        ),
+      );
+  }
+
   private async upsert(
     userId: string,
     capability: CapabilityKey,

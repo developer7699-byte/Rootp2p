@@ -20,6 +20,13 @@ import { AuditModule } from '../audit/audit.module';
 import { AuditService } from '../audit/audit.service';
 import { MerchantService } from './merchant.service';
 import { MerchantStatsService } from './merchant-stats.service';
+import { MerchantDocumentService } from './merchant-document.service';
+import { AdminMerchantReviewController } from './admin-merchant-review.controller';
+import { ObjectStore } from '../storage/object-store';
+import {
+  OBJECT_STORE,
+  ObjectStoreModule,
+} from '../storage/object-store.module';
 import { OrderFeedService } from './order-feed.service';
 import { P2pController } from './p2p.controller';
 import { P2pGateway } from './p2p.gateway';
@@ -35,15 +42,17 @@ import { DisplayIdModule } from '../common/display-id.module';
  * against the snapshot a quote wrote, never against a current rate.
  */
 @Module({
-  imports: [DisplayIdModule, 
+  imports: [
+    DisplayIdModule,
     AuditModule,
     RateModule,
     LedgerModule,
     CapabilityModule,
     SettingsModule,
     PaymentModule,
+    ObjectStoreModule,
   ],
-  controllers: [P2pController],
+  controllers: [P2pController, AdminMerchantReviewController],
   providers: [
     {
       provide: DRIZZLE,
@@ -136,6 +145,15 @@ import { DisplayIdModule } from '../common/display-id.module';
       provide: MerchantStatsService,
       useFactory: (db: DbService) => new MerchantStatsService(db.db),
       inject: [DbService],
+    },
+    {
+      provide: MerchantDocumentService,
+      useFactory: (
+        db: DbService,
+        capabilities: CapabilityService,
+        objectStore: ObjectStore,
+      ) => new MerchantDocumentService(db.db, capabilities, objectStore),
+      inject: [DbService, CapabilityService, OBJECT_STORE],
     },
     {
       provide: OrderFeedService,
@@ -232,6 +250,7 @@ import { DisplayIdModule } from '../common/display-id.module';
     OrderFeedService,
     MerchantService,
     MerchantStatsService,
+    MerchantDocumentService,
     EligibilityService,
     AssignmentService,
     SettlementService,

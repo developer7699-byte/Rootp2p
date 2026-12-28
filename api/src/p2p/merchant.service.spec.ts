@@ -28,15 +28,43 @@ afterAll(async () => {
   await t.close();
 });
 
+/**
+ * A desk past vetting. Opening one leaves it APPLIED and denied since
+ * 2026-12-29; the availability switch is a post-approval action, and
+ * approval itself is proved in `merchant-document.service.spec.ts`. These
+ * tests are about the switch, so they take the short road to ACTIVE.
+ */
+async function openApprovedDesk(name = 'Bandra Desk') {
+  await merchants.open(userId, name);
+  await t.pool.query(
+    `UPDATE merchant_profile SET status = 'ACTIVE' WHERE user_id = $1`,
+    [userId],
+  );
+  const capabilities = new CapabilityService(t.db);
+  for (const capability of ['P2P_BUY', 'P2P_SELL'] as const) {
+    await capabilities.revoke(userId, capability, 'DENY');
+  }
+  const desk = await merchants.profile(userId);
+  if (!desk) throw new Error('openApprovedDesk: the desk went missing');
+  return desk;
+}
+
 describe('opening a merchant desk (PRD §6.5, §9.3)', () => {
-  it('opens a desk and grants both P2P capabilities', async () => {
+  it('opens a desk granted but held shut until its documents clear', async () => {
     const profile = await merchants.open(userId, 'Bandra Desk');
 
     expect(profile.deskName).toBe('Bandra Desk');
-    expect(profile.status).toBe('ACTIVE');
-    const granted = await new CapabilityService(t.db).effective(userId);
-    expect(granted.has('P2P_BUY')).toBe(true);
-    expect(granted.has('P2P_SELL')).toBe(true);
+    expect(profile.status).toBe('APPLIED');
+
+    // The role grant is there — approval lifts a deny rather than granting
+    // anything, so the grant has to exist from the start.
+    const capabilities = new CapabilityService(t.db);
+    const granted = await capabilities.effective(userId);
+    expect(granted.has('P2P_BUY')).toBe(false);
+    expect(granted.has('P2P_SELL')).toBe(false);
+
+    await capabilities.revoke(userId, 'P2P_BUY', 'DENY');
+    expect(await capabilities.can(userId, 'P2P_BUY')).toBe(true);
   });
 
   it('refuses a second desk for the same user', async () => {
@@ -69,7 +97,7 @@ describe('opening a merchant desk (PRD §6.5, §9.3)', () => {
  */
 describe('desk availability (merchant pause and resume)', () => {
   it('pauses one side and leaves the other alone', async () => {
-    await merchants.open(userId, 'Bandra Desk');
+    await openApprovedDesk();
 
     const paused = await merchants.setAvailability(userId, {
       buyEnabled: false,
@@ -81,7 +109,7 @@ describe('desk availability (merchant pause and resume)', () => {
 
   /** An omitted field keeps what is stored; it does not mean "closed". */
   it('leaves an unmentioned side untouched', async () => {
-    await merchants.open(userId, 'Bandra Desk');
+    await openApprovedDesk();
     await merchants.setAvailability(userId, { sellEnabled: false });
 
     const after = await merchants.setAvailability(userId, {
@@ -92,7 +120,7 @@ describe('desk availability (merchant pause and resume)', () => {
   });
 
   it('resumes a side the merchant closed', async () => {
-    await merchants.open(userId, 'Bandra Desk');
+    await openApprovedDesk();
     await merchants.setAvailability(userId, { buyEnabled: false });
 
     const resumed = await merchants.setAvailability(userId, {
@@ -102,7 +130,7 @@ describe('desk availability (merchant pause and resume)', () => {
   });
 
   it('records the change in the audit log', async () => {
-    await merchants.open(userId, 'Bandra Desk');
+    await openApprovedDesk();
     await merchants.setAvailability(userId, { buyEnabled: false });
 
     const r = await t.pool.query<{ action: string }>(
@@ -113,7 +141,7 @@ describe('desk availability (merchant pause and resume)', () => {
 
   /** Writing the same values is not a change, so it is not an audit entry. */
   it('writes nothing when nothing changed', async () => {
-    await merchants.open(userId, 'Bandra Desk');
+    await openApprovedDesk();
     await merchants.setAvailability(userId, { buyEnabled: true });
 
     const r = await t.pool.query<{ count: string }>(
@@ -128,7 +156,7 @@ describe('desk availability (merchant pause and resume)', () => {
    * a desk would simply resume itself out of its penalty.
    */
   it('refuses to reopen a desk the platform paused', async () => {
-    await merchants.open(userId, 'Bandra Desk');
+    await openApprovedDesk();
     await t.pool.query(`UPDATE merchant_profile SET status = 'INACTIVE'`);
 
     await expect(
@@ -153,7 +181,7 @@ describe('desk availability (merchant pause and resume)', () => {
  */
 describe('desk order limits', () => {
   it('starts with no opinion, so only the platform bounds apply', async () => {
-    const d = await merchants.open(userId, 'Bandra Desk');
+    const d = await openApprovedDesk();
 
     expect(d.minOrderUsdt).toBeNull();
     expect(d.maxOrderUsdt).toBeNull();
@@ -162,7 +190,7 @@ describe('desk order limits', () => {
   });
 
   it('narrows the range the desk takes', async () => {
-    const opened = await merchants.open(userId, 'Bandra Desk');
+    const opened = await openApprovedDesk();
 
     const limited = await merchants.setOrderLimits(userId, {
       minOrderUsdt: opened.platformMinUsdt,
@@ -174,7 +202,7 @@ describe('desk order limits', () => {
 
   /** A wider bound is inert: no quote outside the platform range exists. */
   it('refuses a ceiling above the platform maximum', async () => {
-    const opened = await merchants.open(userId, 'Bandra Desk');
+    const opened = await openApprovedDesk();
     const tooBig = (Number(opened.platformMaxUsdt) + 1).toString();
 
     await expect(
@@ -183,7 +211,7 @@ describe('desk order limits', () => {
   });
 
   it('refuses a floor below the platform minimum', async () => {
-    await merchants.open(userId, 'Bandra Desk');
+    await openApprovedDesk();
 
     await expect(
       merchants.setOrderLimits(userId, { minOrderUsdt: '0.000001' }),
@@ -191,7 +219,7 @@ describe('desk order limits', () => {
   });
 
   it('refuses a floor above its own ceiling', async () => {
-    await merchants.open(userId, 'Bandra Desk');
+    await openApprovedDesk();
 
     await expect(
       merchants.setOrderLimits(userId, {
@@ -203,7 +231,7 @@ describe('desk order limits', () => {
 
   /** Omitting a side leaves it alone; null clears it back to the platform's. */
   it('tells an omitted side from a cleared one', async () => {
-    await merchants.open(userId, 'Bandra Desk');
+    await openApprovedDesk();
     await merchants.setOrderLimits(userId, {
       minOrderUsdt: '10',
       maxOrderUsdt: '100',
@@ -222,7 +250,7 @@ describe('desk order limits', () => {
   });
 
   it('records the change in the audit log', async () => {
-    await merchants.open(userId, 'Bandra Desk');
+    await openApprovedDesk();
     await merchants.setOrderLimits(userId, { maxOrderUsdt: '100' });
 
     const r = await t.pool.query<{ action: string }>(

@@ -12,6 +12,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import {
+  merchantDocumentKind,
   merchantStatus,
   otpPurpose,
   roleName,
@@ -31,7 +32,8 @@ export const user = pgTable('user', {
   id: uuid('id').primaryKey().defaultRandom(),
   displayId: text('display_id')
     .notNull()
-    .unique().default(sql`gen_display_id('USR')`),
+    .unique()
+    .default(sql`gen_display_id('USR')`),
   email: text('email').notNull().unique(),
   phone: text('phone').unique(),
   /**
@@ -150,48 +152,52 @@ export const userRole = pgTable(
   (t) => [uniqueIndex('user_role_user_id_role_id_key').on(t.userId, t.roleId)],
 );
 
-export const session = pgTable('session', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => user.id, { onDelete: 'cascade' }),
-  refreshTokenHash: text('refresh_token_hash').notNull(),
-  /**
-   * Rotation chain. Presenting an already-revoked token means it leaked, so
-   * every live session in the same family is revoked — not just that one row
-   * (PRD §13.5, refresh-token rotation with reuse detection).
-   */
-  familyId: uuid('family_id').notNull().defaultRandom(),
-  replacedById: uuid('replaced_by_id'),
-  /**
-   * Which browser or app this session belongs to, as that client reports it
-   * — a value it keeps for itself across sign-ins.
-   *
-   * A family is one sign-in, not one device: logging out drops the tokens in
-   * the browser and leaves the family live until it expires, and signing in
-   * again mints another. Without this, one laptop used for a week appears in
-   * the device list ten times, each row offering to sign out a session no
-   * client still holds. Nullable because it is a label the client supplies;
-   * a caller that sends none simply gets a session per sign-in.
-   */
-  deviceId: text('device_id'),
-  userAgent: text('user_agent'),
-  ipAddress: text('ip_address'),
-  revokedAt: timestamp('revoked_at', { withTimezone: true }),
-  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-}, (t) => [
-  /**
-   * What a sign-in looks up: this device's live session, if it has one.
-   * Partial on `revoked_at IS NULL`, so the index stays the size of the
-   * sessions in flight rather than of every rotation ever written.
-   */
-  index('session_device_live_idx')
-    .on(t.userId, t.deviceId)
-    .where(sql`${t.revokedAt} IS NULL`),
-]);
+export const session = pgTable(
+  'session',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    refreshTokenHash: text('refresh_token_hash').notNull(),
+    /**
+     * Rotation chain. Presenting an already-revoked token means it leaked, so
+     * every live session in the same family is revoked — not just that one row
+     * (PRD §13.5, refresh-token rotation with reuse detection).
+     */
+    familyId: uuid('family_id').notNull().defaultRandom(),
+    replacedById: uuid('replaced_by_id'),
+    /**
+     * Which browser or app this session belongs to, as that client reports it
+     * — a value it keeps for itself across sign-ins.
+     *
+     * A family is one sign-in, not one device: logging out drops the tokens in
+     * the browser and leaves the family live until it expires, and signing in
+     * again mints another. Without this, one laptop used for a week appears in
+     * the device list ten times, each row offering to sign out a session no
+     * client still holds. Nullable because it is a label the client supplies;
+     * a caller that sends none simply gets a session per sign-in.
+     */
+    deviceId: text('device_id'),
+    userAgent: text('user_agent'),
+    ipAddress: text('ip_address'),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    /**
+     * What a sign-in looks up: this device's live session, if it has one.
+     * Partial on `revoked_at IS NULL`, so the index stays the size of the
+     * sessions in flight rather than of every rotation ever written.
+     */
+    index('session_device_live_idx')
+      .on(t.userId, t.deviceId)
+      .where(sql`${t.revokedAt} IS NULL`),
+  ],
+);
 
 export const otpChallenge = pgTable(
   'otp_challenge',
@@ -258,6 +264,15 @@ export const merchantProfile = pgTable('merchant_profile', {
    */
   minOrderUsdt: usdt('min_order_usdt'),
   maxOrderUsdt: usdt('max_order_usdt'),
+  /**
+   * The vetting decision (added 2026-12-29). A desk opens APPLIED and
+   * denied; an admin reading the two documents below is what moves it to
+   * ACTIVE. `reviewNote` carries the rejection reason — a merchant who
+   * cannot read why cannot fix it.
+   */
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  reviewedBy: uuid('reviewed_by').references(() => user.id),
+  reviewNote: text('review_note'),
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -265,6 +280,40 @@ export const merchantProfile = pgTable('merchant_profile', {
     .notNull()
     .defaultNow(),
 });
+
+/**
+ * The images a desk puts up to be allowed to trade (PRD §9.1, extended
+ * 2026-12-29).
+ *
+ * Only the object key lives here. The bytes are in the object store and
+ * leave it as a signed URL with a short TTL — this is a real person's
+ * Aadhaar card, and a row anyone can join to a public path is how that
+ * leaks. Unique on `(merchantProfileId, kind)` so a re-upload after a
+ * rejection replaces the document rather than stacking a second one
+ * beside it.
+ */
+export const merchantDocument = pgTable(
+  'merchant_document',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    merchantProfileId: uuid('merchant_profile_id')
+      .notNull()
+      .references(() => merchantProfile.id, { onDelete: 'cascade' }),
+    kind: merchantDocumentKind('kind').notNull(),
+    objectKey: text('object_key').notNull(),
+    contentType: text('content_type').notNull(),
+    byteSize: integer('byte_size').notNull(),
+    uploadedAt: timestamp('uploaded_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('merchant_document_profile_kind_idx').on(
+      t.merchantProfileId,
+      t.kind,
+    ),
+  ],
+);
 
 export const userRelations = relations(user, ({ many, one }) => ({
   roles: many(userRole),

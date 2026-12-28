@@ -56,6 +56,16 @@ export const merchantStatus = pgEnum('merchant_status', [
   'INACTIVE',
 ]);
 
+/**
+ * What a merchant must put up before the desk may trade (decided 2026-12-29).
+ * Two documents, both images: the identity and the bank account the rupees
+ * will actually move through.
+ */
+export const merchantDocumentKind = pgEnum('merchant_document_kind', [
+  'AADHAAR',
+  'BANK_PASSBOOK',
+]);
+
 export const otpPurpose = pgEnum('otp_purpose', [
   'REGISTER',
   'LOGIN',

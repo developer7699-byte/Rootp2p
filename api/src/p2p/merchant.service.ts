@@ -63,7 +63,12 @@ export class MerchantService {
       .values({
         userId,
         deskName,
-        status: 'ACTIVE',
+        // APPLIED, not ACTIVE (2026-12-29): a desk may not trade until it
+        // has put up an Aadhaar image and a bank passbook and an admin has
+        // read both. The sides are enabled so that approval is the only
+        // thing standing between this desk and work — the merchant should
+        // not also have to find a switch.
+        status: 'APPLIED',
         buyEnabled: true,
         sellEnabled: true,
       })
@@ -88,6 +93,15 @@ export class MerchantService {
       await this.capabilities.grant(userId, capability, {
         actorId: userId,
         reason: 'merchant desk opened',
+      });
+      // Granted and then held shut. The grant is what approval restores by
+      // simply deleting this deny — `effective()` subtracts denies last, so
+      // one row is the whole gate, and `EligibilityService` already reads it
+      // on every accept and every feed offer. Desks that existed before
+      // 2026-12-29 have no such row and are unaffected.
+      await this.capabilities.deny(userId, capability, {
+        actorId: null,
+        reason: 'Identity documents not yet verified.',
       });
     }
 

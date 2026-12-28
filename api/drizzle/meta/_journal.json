@@ -309,6 +309,13 @@
       "when": 1798318178589,
       "tag": "0043_upi_qr_pay_instruction",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1798404578589,
+      "tag": "0044_merchant_documents",
+      "breakpoints": true
     }
   ]
 }
