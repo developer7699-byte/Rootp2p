@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { AuditService } from '../../audit/audit.service';
@@ -198,6 +198,56 @@ export class WithdrawalService {
     });
 
     return created;
+  }
+
+  /**
+   * This user's own withdrawal history (`GET /v1/wallet/withdrawals`).
+   *
+   * Every status, newest first. `/merchant/withdrawals` used to be the
+   * wallet activity list filtered in the browser by `/WITHDRAW/i`, which
+   * dropped any row type that did not happen to match — this is the row
+   * itself, with the status the review desk actually set.
+   *
+   * A read, so it sits behind the money gate like the rest of the wallet
+   * controller but deliberately carries no security-factor requirement:
+   * looking at your own history moves nothing.
+   */
+  async forUser(userId: string): Promise<
+    {
+      id: string;
+      displayId: string;
+      amount: string;
+      fee: string;
+      address: string;
+      status: string;
+      txHash: string | null;
+      createdAt: string;
+    }[]
+  > {
+    const rows = await this.db
+      .select({ w: schema.withdrawal })
+      .from(schema.withdrawal)
+      .innerJoin(
+        schema.walletAccount,
+        eq(schema.walletAccount.id, schema.withdrawal.accountId),
+      )
+      .innerJoin(
+        schema.wallet,
+        eq(schema.wallet.id, schema.walletAccount.walletId),
+      )
+      .where(eq(schema.wallet.userId, userId))
+      .orderBy(desc(schema.withdrawal.createdAt));
+
+    return rows.map(({ w }) => ({
+      id: w.id,
+      displayId: w.displayId,
+      amount: String(w.amount),
+      fee: String(w.fee),
+      address: w.address,
+      status: w.status,
+      txHash: w.txHash,
+      createdAt: w.createdAt.toISOString(),
+    }));
   }
 
   /**

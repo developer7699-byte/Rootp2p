@@ -115,6 +115,17 @@ export class WalletV1Controller {
     });
   }
 
+  /**
+   * This user's own withdrawal history, every status, newest first.
+   *
+   * A read: no `@RequiresSecurityFactor()`. Gating a route that moves
+   * nothing is what blanked the dashboard earlier this month.
+   */
+  @Get('withdrawals')
+  async withdrawalHistory(@CurrentUser() user: AuthUser) {
+    return ok(await this.withdrawals.forUser(user.sub));
+  }
+
   /** This user's own journal entries, newest first (PRD §5 rule 1). */
   @Get('activity')
   async activityFeed(@CurrentUser() user: AuthUser) {

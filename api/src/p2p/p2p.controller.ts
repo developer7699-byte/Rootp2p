@@ -21,6 +21,7 @@ import { OrderFeedService } from './order-feed.service';
 import { OrderService } from './order.service';
 import { MerchantService } from './merchant.service';
 import { MerchantStatsService } from './merchant-stats.service';
+import { MerchantSettlementService } from './merchant-settlement.service';
 import {
   MerchantDocumentService,
   type MerchantDocumentKind,
@@ -63,6 +64,7 @@ export class P2pController {
     private readonly merchants: MerchantService,
     private readonly merchantStats: MerchantStatsService,
     private readonly merchantDocuments: MerchantDocumentService,
+    private readonly merchantSettlements: MerchantSettlementService,
   ) {}
 
   /**
@@ -123,6 +125,15 @@ export class P2pController {
   @Get('merchant/stats')
   async merchantStatsRead(@CurrentUser() user: AuthUser) {
     return ok(await this.merchantStats.forUser(user.sub));
+  }
+
+  /**
+   * This desk's rupee settlements, newest first. Scoped to the caller's own
+   * desk — no desk id is accepted (PRD §13.5).
+   */
+  @Get('merchant/settlements')
+  async merchantSettlementsRead(@CurrentUser() user: AuthUser) {
+    return ok(await this.merchantSettlements.forUser(user.sub));
   }
 
   /**

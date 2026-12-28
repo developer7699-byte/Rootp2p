@@ -50,6 +50,8 @@ import { useAuth } from '@/lib/auth'
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { useNotifications } from '@/lib/notifications'
+import { useQuery } from '@tanstack/react-query'
+import { fetchDesk } from '@/features/merchant/merchant-orders-adapter'
 import { t } from '@/lib/copy'
 
 // Viewfinder Barcode / QR Scanner Icon matching reference Image 6
@@ -89,6 +91,27 @@ export function MobileSimulatorLayout({
   const navType = useNavigationType()
   const { theme, toggle, setTheme } = useTheme()
   const { unreadCount } = useNotifications()
+
+  // The desk behind the header pill. This header used to render the string
+  // "Merchant Desk" and a permanent "LIVE" badge with no query at all, so a
+  // paused desk, a desk the dispute tracker had shut, and a desk still
+  // waiting on its documents all read LIVE.
+  const deskQuery = useQuery({
+    queryKey: ['merchant-desk'],
+    queryFn: fetchDesk,
+    enabled: panelType === 'merchant',
+    retry: false,
+  })
+  const desk = deskQuery.data
+  const deskLive =
+    desk?.status === 'ACTIVE' && (desk.buyEnabled || desk.sellEnabled)
+  const deskLabel = desk
+    ? desk.status === 'ACTIVE'
+      ? deskLive
+        ? 'LIVE'
+        : 'PAUSED'
+      : desk.status
+    : null
 
   // Scroll Container Ref & Dynamic Restoration
   const contentRef = useRef<HTMLDivElement>(null)
@@ -445,13 +468,33 @@ export function MobileSimulatorLayout({
                         alt="Root P2P"
                         className="w-4.5 h-4.5 rounded-md object-cover shrink-0 shadow-2xs"
                       />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#f7a83b] animate-pulse shrink-0" />
+                      <span
+                        className={cn(
+                          'w-1.5 h-1.5 rounded-full shrink-0',
+                          deskLive
+                            ? 'bg-[#f7a83b] animate-pulse'
+                            : 'bg-slate-400 dark:bg-slate-500',
+                        )}
+                      />
                       <span className="font-black text-xs text-slate-800 dark:text-slate-100 tracking-tight truncate">
-                        {t('merchantHeader.desk')}
+                        {deskQuery.isLoading ? (
+                          <span className="inline-block h-3 w-20 rounded bg-slate-300/70 dark:bg-slate-600/70 animate-pulse align-middle" />
+                        ) : (
+                          (desk?.deskName ?? t('merchantHeader.desk'))
+                        )}
                       </span>
-                      <span className="text-[9px] font-bold text-amber-800 dark:text-[#f7a83b] bg-[#f7a83b]/20 px-1.5 py-0.2 rounded-full">
-                        {t('merchantHeader.live')}
-                      </span>
+                      {deskLabel && (
+                        <span
+                          className={cn(
+                            'text-[9px] font-bold px-1.5 py-0.2 rounded-full',
+                            deskLive
+                              ? 'text-amber-800 dark:text-[#f7a83b] bg-[#f7a83b]/20'
+                              : 'text-slate-600 dark:text-slate-300 bg-slate-500/20',
+                          )}
+                        >
+                          {deskLabel}
+                        </span>
+                      )}
                     </div>
                   </div>
 

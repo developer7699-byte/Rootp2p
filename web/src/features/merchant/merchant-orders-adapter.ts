@@ -119,3 +119,25 @@ export function isDeskOpen(desk: MerchantDesk | null | undefined): boolean {
   if (!desk || desk.status !== 'ACTIVE') return false
   return desk.buyEnabled || desk.sellEnabled
 }
+
+/** One rupee settlement for this desk (`GET /p2p/merchant/settlements`). */
+export type MerchantSettlement = {
+  id: string
+  grossInr: string
+  feeInr: string
+  netInr: string
+  status: string
+  createdAt: string
+}
+
+/**
+ * The desk's settlements, newest first.
+ *
+ * `/merchant/settlements` used to be the wallet activity list filtered in
+ * the browser by `/ESCROW|RELEASE|P2P|SETTLE/i` — a guess at the engine's
+ * vocabulary that quietly dropped whatever did not match. These are the
+ * `settlement` rows themselves.
+ */
+export async function fetchMerchantSettlements(): Promise<MerchantSettlement[]> {
+  return api<MerchantSettlement[]>('/p2p/merchant/settlements')
+}

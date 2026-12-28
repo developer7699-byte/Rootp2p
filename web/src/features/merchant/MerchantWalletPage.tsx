@@ -19,11 +19,27 @@ import { cn } from '@/lib/utils'
 import { useBalanceRefresh } from '@/lib/useBalanceRefresh'
 import { BackButton } from '@/components/ui/BackButton'
 import { AnimatedBalance } from '@/components/ui/AnimatedBalance'
-import { dp2, fetchWallet, grp2 } from '@/features/customer/wallet-adapter'
+import {
+  dp2,
+  fetchWallet,
+  fetchWithdrawals,
+  grp2,
+} from '@/features/customer/wallet-adapter'
+import { fetchMerchantSettlements } from './merchant-orders-adapter'
 import { fetchPaymentMethods, methodDetails } from '@/features/customer/payment-methods-adapter'
 import { DepositLiquidityModal, WithdrawPayoutModal } from './components/MerchantModals'
 import { t } from '@/lib/copy'
 import { ToastNotification } from '@/components/ui/ToastNotification'
+
+/** The one row shape the movements list renders, whatever fed it. */
+type LedgerRow = {
+  id: string
+  type: string
+  amount: string
+  assetSymbol: string
+  status: string
+  createdAt: string
+}
 
 function formatVaultDate(raw: string): string {
   if (!raw || raw === '—') return '—'
@@ -47,15 +63,48 @@ export function MerchantWallet({ mode = 'wallet' }: { mode?: 'wallet' | 'settlem
     () => Promise.all([refetch(), qc.invalidateQueries({ queryKey: ['wallet'] })]),
     isFetching,
   )
-  // The vault ledger is the user's own wallet activity from v1 (fetchWallet
-  // already returns it), newest-first; no mock list, no client-side money math.
-  const allLedger = snap?.activity ?? []
-  const ledger =
+  /**
+   * Each mode now reads its own route.
+   *
+   * Settlements and withdrawals used to be this same wallet activity list
+   * filtered by a regular expression over the row's `type` string — a guess
+   * at the engine's vocabulary that silently dropped anything the pattern
+   * missed and invented two screens out of one. They are real endpoints
+   * now; the three results are mapped to one row shape so the list below
+   * stays a single renderer rather than three.
+   */
+  const settlements = useQuery({
+    queryKey: ['merchant-settlements'],
+    queryFn: fetchMerchantSettlements,
+    enabled: mode === 'settlements',
+  })
+  const withdrawals = useQuery({
+    queryKey: ['wallet-withdrawals'],
+    queryFn: fetchWithdrawals,
+    enabled: mode === 'withdrawals',
+  })
+
+  const ledger: LedgerRow[] =
     mode === 'settlements'
-      ? allLedger.filter((item) => /ESCROW|RELEASE|P2P|SETTLE/i.test(item.type))
+      ? (settlements.data ?? []).map((s) => ({
+          id: s.id,
+          type: 'SETTLEMENT',
+          // Rupees, at the scale PostgreSQL stored them. Never summed here.
+          amount: s.netInr,
+          assetSymbol: 'INR',
+          status: s.status,
+          createdAt: s.createdAt,
+        }))
       : mode === 'withdrawals'
-        ? allLedger.filter((item) => /WITHDRAW/i.test(item.type))
-        : allLedger
+        ? (withdrawals.data ?? []).map((w) => ({
+            id: w.id,
+            type: 'WITHDRAWAL',
+            amount: w.amount,
+            assetSymbol: 'USDT',
+            status: w.status,
+            createdAt: w.createdAt,
+          }))
+        : (snap?.activity ?? [])
   const { data: accounts = [] } = useQuery({
     queryKey: ['payment-methods'],
     queryFn: fetchPaymentMethods,

@@ -208,3 +208,20 @@ export async function requestWithdrawal(
     body: JSON.stringify(input),
   })
 }
+
+/** One withdrawal, any status (`GET /wallet/withdrawals`). */
+export type WithdrawalRow = {
+  id: string
+  displayId: string
+  amount: string
+  fee: string
+  address: string
+  status: string
+  txHash: string | null
+  createdAt: string
+}
+
+/** This user's own withdrawals, every status, newest first. */
+export async function fetchWithdrawals(): Promise<WithdrawalRow[]> {
+  return api<WithdrawalRow[]>('/wallet/withdrawals')
+}

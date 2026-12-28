@@ -27,7 +27,11 @@ import { t } from '@/lib/copy'
 import { dp2, grp2, fetchWallet } from '@/features/customer/wallet-adapter'
 import { fetchOrders, type OrderDetail } from '@/features/customer/orders-adapter'
 import { isTerminal } from '@/features/customer/order-actions'
-import { fetchMerchantFeed, fetchDesk } from './merchant-orders-adapter'
+import {
+  fetchMerchantFeed,
+  fetchDesk,
+  fetchMerchantStats,
+} from './merchant-orders-adapter'
 import { merchantAction } from './merchant-actions'
 import { MerchantKycModal } from './components/MerchantKycModal'
 import { fetchMerchantDocuments } from './merchant-documents-adapter'
@@ -80,6 +84,13 @@ export function MerchantHome() {
     refetchInterval: 4000,
   })
   const desk = useQuery({ queryKey: ['merchant-desk'], queryFn: fetchDesk })
+  // `GET /p2p/merchant/stats` has returned today's settled USDT and INR all
+  // along; this screen simply never called it and rendered "Not tracked in
+  // v1" over figures the engine already had.
+  const stats = useQuery({
+    queryKey: ['merchant-stats'],
+    queryFn: fetchMerchantStats,
+  })
 
   const snap = wallet.data
   const feedOrders = feed.data ?? []
@@ -318,8 +329,12 @@ export function MerchantHome() {
             </span>
             <TrendingUp className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 shrink-0" />
           </div>
-          <p className="text-base font-black text-slate-400 font-mono tracking-tight">{NA}</p>
-          <span className="text-[10px] text-slate-400 block font-medium">Not tracked in v1</span>
+          <p className="text-base font-black text-slate-900 dark:text-white font-mono tracking-tight">
+            {stats.data ? `₹${grp2(stats.data.todaySettledInr)}` : NA}
+          </p>
+          <span className="text-[10px] text-slate-400 block font-mono truncate">
+            {stats.data ? `${dp2(stats.data.todaySettledUsdt)} USDT` : 'Loading…'}
+          </span>
         </div>
         <div className="p-3.5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 shadow-2xs space-y-1">
           <div className="flex items-center justify-between gap-1">
@@ -328,8 +343,12 @@ export function MerchantHome() {
             </span>
             <ShieldCheck className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 shrink-0" />
           </div>
-          <p className="text-base font-black text-slate-400 font-mono tracking-tight">{NA}</p>
-          <span className="text-[10px] text-slate-400 block font-medium">Not tracked in v1</span>
+          <p className="text-base font-black text-slate-900 dark:text-white font-mono tracking-tight">
+            {stats.data ? dp2(stats.data.platformFeesPaidUsdt) : NA}
+          </p>
+          <span className="text-[10px] text-slate-400 block font-medium">
+            USDT fees paid, lifetime
+          </span>
         </div>
         <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#fffaf0] to-white dark:from-[#191622] dark:to-[#111827] border border-[#f7a83b]/40 dark:border-[#f7a83b]/30 shadow-2xs space-y-1">
           <div className="flex items-center justify-between gap-1">
