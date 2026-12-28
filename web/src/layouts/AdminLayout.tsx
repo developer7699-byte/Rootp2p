@@ -499,7 +499,7 @@ export function AdminLayout() {
         )}
 
         {/* Main Content Area */}
-        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto overflow-x-hidden">
+        <div data-app-scroll="true" className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto overflow-x-hidden">
           {/* Header Bar */}
           <header className="sticky top-0 z-30 bg-nx-bg/90 backdrop-blur-md border-b border-nx-border px-3.5 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">

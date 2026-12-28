@@ -2036,6 +2036,7 @@ def test_an_admin_pause_is_not_lifted_just_because_the_wallet_has_money(tmp_path
         await rt.account_manager.set_purchases_paused(True, reason="Paused via Admin Menu")
 
         assert await rt.order_engine.try_resume_if_funded() == 0
+        assert await rt.order_engine.check_held_funding() == 0
         paused, reason = await rt.account_manager.is_purchases_paused()
         assert paused is True
         assert reason == "Paused via Admin Menu"
@@ -2044,5 +2045,133 @@ def test_an_admin_pause_is_not_lifted_just_because_the_wallet_has_money(tmp_path
             assert row is not None
             assert row.status == "QUEUED_PAUSED"
         await rt.db.close()
+
+    asyncio.run(_run())
+
+
+def test_an_order_held_alone_for_balance_is_delivered_after_a_rooter_top_up(tmp_path: Path):
+    """
+    With some money left in the wallet, only the order it cannot pay is held and
+    the queue stays open. The funding watch must still re-read the live wallet,
+    and a long wait for that top-up must not time the order out on release.
+    """
+    from datetime import timedelta
+
+    from monitor_bot.core.database import utcnow
+
+    async def _run():
+        cfg = replace(
+            _make_test_config(tmp_path, dry_run=False),
+            account_min_gap_seconds=0.0,
+            checkout_start_stagger_seconds=0.0,
+        )
+        rt = RuntimeServices(cfg)
+        rt.order_engine.notifier = FakeNotifier()
+        await rt.db.init()
+        await _setup_funded_accounts(rt, {1: 67.0})
+
+        held = _pending_order("ORD_HELD_ALONE", 97.5)
+        held.status = "QUEUED_PAUSED"
+        held.error_code = "INSUFFICIENT_FOR_ORDER"
+        held.created_at = utcnow() - timedelta(hours=2)
+        bigger = _pending_order("ORD_HELD_BIGGER", 500.0)
+        bigger.status = "QUEUED_PAUSED"
+        bigger.error_code = "INSUFFICIENT_FOR_ORDER"
+        async with rt.db.session_factory() as session:
+            session.add_all([held, bigger])
+            await session.commit()
+
+        live = {"balance": 67.0}
+
+        async def fake_check(_path):
+            return {"healthy": True, "wallet_balance": live["balance"], "reason": "ok"}
+
+        async def fake_purchase(**kwargs):
+            return {
+                "success": True,
+                "status": "COMPLETED",
+                "delivery_type": "VOUCHER",
+                "code": "VCHR-HELD",
+                "pin": "1234",
+                "payable_price": kwargs["expected_payable_price"],
+                "provider_order_id": "RTR_HELD",
+                "duration_seconds": 1.0,
+                "screenshot_path": None,
+            }
+
+        try:
+            with patch(
+                "monitor_bot.core.account_manager.check_account_session",
+                side_effect=fake_check,
+            ), patch(
+                "monitor_bot.core.order_engine.purchase_product",
+                side_effect=fake_purchase,
+            ):
+                assert await rt.order_engine.check_held_funding() == 0
+                live["balance"] = 150.0
+                assert await rt.order_engine.check_held_funding() == 1
+                rt.order_engine.start_workers()
+                row = await _await_order_status(
+                    rt, "ORD_HELD_ALONE", {"COMPLETED", "FAILED", "MANUAL_REVIEW"}
+                )
+                assert row.status == "COMPLETED", f"ended as {row.status}: {row.error_code}"
+                async with rt.db.session_factory() as session:
+                    still_held = await session.get(Order, "ORD_HELD_BIGGER")
+                    assert still_held.status == "QUEUED_PAUSED"
+        finally:
+            await rt.order_engine.stop_workers()
+            await rt.db.close()
+
+    asyncio.run(_run())
+
+
+def test_a_wallet_found_short_at_checkout_holds_the_order(tmp_path: Path):
+    async def _run():
+        cfg = replace(
+            _make_test_config(tmp_path, dry_run=False),
+            account_min_gap_seconds=0.0,
+            checkout_start_stagger_seconds=0.0,
+        )
+        rt = RuntimeServices(cfg)
+        rt.order_engine.notifier = FakeNotifier()
+        await rt.db.init()
+        await _setup_funded_accounts(rt, {1: 200.0})
+        async with rt.db.session_factory() as session:
+            session.add(_pending_order("ORD_SHORT_AT_PAY", 97.5))
+            await session.commit()
+
+        async def fake_check(_path):
+            return {"healthy": True, "wallet_balance": 40.0, "reason": "ok"}
+
+        async def fake_purchase(**_kwargs):
+            return {
+                "success": False,
+                "status": "FAILED",
+                "error_code": "INSUFFICIENT_OR_DISABLED",
+                "error": "Pay disabled",
+                "screenshot_path": None,
+            }
+
+        try:
+            with patch(
+                "monitor_bot.core.account_manager.check_account_session",
+                side_effect=fake_check,
+            ), patch(
+                "monitor_bot.core.order_engine.purchase_product",
+                side_effect=fake_purchase,
+            ):
+                await rt.order_engine.recover_on_startup()
+                rt.order_engine.start_workers()
+                row = await _await_order_status(
+                    rt, "ORD_SHORT_AT_PAY", {"QUEUED_PAUSED", "FAILED", "MANUAL_REVIEW"}
+                )
+                assert row.status == "QUEUED_PAUSED", f"ended as {row.status}: {row.error_code}"
+                assert row.error_code == "INSUFFICIENT_FOR_ORDER"
+                acc = await rt.account_manager.get_account(1)
+                assert acc.balance == 40.0
+                assert acc.is_busy is False
+        finally:
+            await rt.order_engine.stop_workers()
+            await rt.db.close()
 
     asyncio.run(_run())

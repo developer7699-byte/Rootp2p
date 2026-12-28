@@ -39,6 +39,7 @@ import { ToastNotification } from '@/components/ui/ToastNotification'
 import { useAuth } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 import { AdminModal } from './AdminModal'
+import { PullToRefresh } from '../customer/components/PullToRefresh'
 import {
   ackEngineAlert,
   checkEngineAccount,
@@ -716,6 +717,7 @@ export function AdminGiftCards() {
   */
 
   return (
+    <PullToRefresh onRefresh={() => queryClient.invalidateQueries()}>
     <div className="space-y-6">
       {toastMessage && (
         <ToastNotification message={toastMessage} onClose={() => setToastMessage(null)} />
@@ -2750,6 +2752,7 @@ export function AdminGiftCards() {
         )}
       </AdminModal>
     </div>
+    </PullToRefresh>
   )
 }
 
