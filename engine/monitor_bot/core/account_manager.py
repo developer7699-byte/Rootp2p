@@ -374,14 +374,62 @@ class AccountManager:
             rows = (
                 await session.execute(select(Account).order_by(Account.id.asc()))
             ).scalars().all()
+            # A busy account is mid-checkout; reading its wallet now would race
+            # the purchase and could overwrite the figure it is about to settle.
             account_ids = [
-                row.id for row in rows if row.session_path and Path(row.session_path).is_file()
+                row.id
+                for row in rows
+                if row.is_active
+                and not row.is_busy
+                and row.session_path
+                and Path(row.session_path).is_file()
             ]
         for account_id in account_ids:
             try:
-                await self.refresh_account_health(account_id)
+                await self._refresh_idle_balance(account_id)
             except Exception:
                 logger.exception("Live balance refresh failed for account #%s", account_id)
+
+    async def _refresh_idle_balance(self, account_id: int) -> None:
+        """
+        Background wallet read. A flaky page load keeps the last known state, and
+        a reading taken while a purchase ran on this account is thrown away.
+        """
+        acc = await self.get_account(account_id)
+        if not acc or acc.is_busy:
+            return
+        before = float(acc.balance or 0.0)
+        result = await check_account_session(acc.session_path)
+        if not result.get("healthy") or result.get("wallet_balance") is None:
+            logger.warning(
+                "Live balance read for account #%s gave no wallet: %s",
+                account_id,
+                result.get("reason"),
+            )
+            return
+        async with self._alloc_lock:
+            async with self.db.session_factory() as session:
+                row = await session.get(Account, account_id)
+                if not row or row.is_busy or float(row.balance or 0.0) != before:
+                    return
+                row.balance = round(float(result["wallet_balance"]), 2)
+                if not row.is_healthy:
+                    row.consecutive_failures = 0
+                    row.cooldown_until = None
+                row.is_healthy = True
+                row.health_note = str(result.get("reason", ""))[:250]
+                row.last_health_check_at = utcnow()
+                await session.commit()
+
+    async def read_live_balance(self, account_id: int) -> Optional[float]:
+        """Reads the live Rooter wallet without storing it. None if unreadable."""
+        acc = await self.get_account(account_id)
+        if not acc:
+            return None
+        result = await check_account_session(acc.session_path)
+        if not result.get("healthy") or result.get("wallet_balance") is None:
+            return None
+        return round(float(result["wallet_balance"]), 2)
 
     async def has_funded_account(self, amount: float) -> bool:
         """True when one healthy signed-in account can cover `amount` right now."""
@@ -729,6 +777,7 @@ class AccountManager:
         transient_failure: bool = False,
         cooldown_seconds_override: Optional[int] = None,
         rest_gap_override: Optional[float] = None,
+        live_balance: Optional[float] = None,
     ):
         """
         Releases lock & reserved balance after purchase finishes.
@@ -798,6 +847,8 @@ class AccountManager:
                         return expected
                     return cand
 
+                if live_balance is not None and outcome == "CANCELLED":
+                    acc.balance = round(max(0.0, float(live_balance)), 2)
                 if outcome == "COMPLETED":
                     spent = round(
                         max(0.0, float(actual_spent if actual_spent is not None else res_amt)), 2

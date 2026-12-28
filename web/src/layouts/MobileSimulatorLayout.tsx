@@ -504,6 +504,7 @@ export function MobileSimulatorLayout({
           {/* Scrollable Main Content Body with Scroll Memory & Restoration */}
           <div
             ref={contentRef}
+            data-app-scroll="true"
             onScroll={handleScroll}
             className={cn(
               'flex-1 overflow-y-auto overflow-x-clip overscroll-y-contain min-h-0 w-full min-w-0 no-scrollbar p-3.5 sm:p-4 space-y-3.5 bg-white dark:bg-[#0b1020] relative',

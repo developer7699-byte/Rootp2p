@@ -48,6 +48,7 @@ import {
   Loader2,
 } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
+import { PullToRefresh } from './components/PullToRefresh'
 import { UsdtLogo } from '@/components/brand/UsdtLogo'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -2059,6 +2060,7 @@ export function TransactionsFlow() {
   })
 
   return (
+    <PullToRefresh onRefresh={() => q.refetch()}>
     <div className="space-y-4 max-w-lg mx-auto w-full pb-2">
       {/* Header */}
       <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
@@ -2161,6 +2163,7 @@ export function TransactionsFlow() {
         )}
       </div>
     </div>
+    </PullToRefresh>
   )
 }
 

@@ -118,6 +118,9 @@ class OrderEngine:
         # One live wallet read per order before a low stored balance is allowed
         # to hold it. Cleared when fulfillment resumes.
         self._live_balance_retried: set[str] = set()
+        # When a held order was released. Its queue timeout counts from here,
+        # so time spent waiting for a Rooter top-up does not fail it on release.
+        self._resumed_at: dict[str, datetime] = {}
         self._last_launch_mono: float = 0.0
         self._avg_delivery_sec: float = 25.0
 
@@ -152,6 +155,7 @@ class OrderEngine:
         self._retry_count_by_order.pop(order_id, None)
         self._enqueued_mono.pop(order_id, None)
         self._live_balance_retried.discard(order_id)
+        self._resumed_at.pop(order_id, None)
 
     def _effective_concurrency_limit(self) -> int:
         cfg_limit = int(
@@ -237,6 +241,21 @@ class OrderEngine:
             for ord_row in queued:
                 requeued.append(ord_row.id)
 
+            if requeued:
+                resumed_events = (
+                    await session.execute(
+                        select(OrderEvent.order_id, func.max(OrderEvent.created_at))
+                        .where(
+                            OrderEvent.order_id.in_(requeued),
+                            OrderEvent.event_type == "RESUMED",
+                        )
+                        .group_by(OrderEvent.order_id)
+                    )
+                ).all()
+                for oid, resumed_at in resumed_events:
+                    if resumed_at:
+                        self._resumed_at[oid] = resumed_at
+
             await session.commit()
 
         for oid in requeued:
@@ -263,10 +282,7 @@ class OrderEngine:
         # A restart must not leave a topped-up wallet sitting behind yesterday's
         # pause. Live balances are re-read only when fulfillment is already held
         # for funds, so a normal boot does not open Rooter for every account.
-        paused, reason = await self.account_manager.is_purchases_paused()
-        if paused and self._is_auto_funding_pause(reason):
-            await self.account_manager.refresh_live_balances()
-        await self.try_resume_if_funded()
+        await self.check_held_funding()
 
     def start_workers(self):
         if self._dispatcher_task and not self._dispatcher_task.done():
@@ -315,8 +331,11 @@ class OrderEngine:
                 pass
         self._active_tasks.clear()
 
-    async def resume_paused_orders(self) -> int:
-        """Called when admin resumes queue after fixing balance/sessions."""
+    async def resume_paused_orders(self, only_ids: Optional[set[str]] = None) -> int:
+        """Called when admin resumes queue after fixing balance/sessions.
+
+        `only_ids` limits the release to those orders; the rest stay held.
+        """
         await self.account_manager.set_purchases_paused(False, reason="")
         resumed = 0
         async with self.db.session_factory() as session:
@@ -329,6 +348,8 @@ class OrderEngine:
             ).scalars().all()
             to_queue: list[str] = []
             for row in rows:
+                if only_ids is not None and row.id not in only_ids:
+                    continue
                 row.status = "PENDING"
                 row.error_code = None
                 row.error_message = None
@@ -347,9 +368,11 @@ class OrderEngine:
         # Only hand the dispatcher orders whose PENDING status is committed: the
         # enqueue wakes it immediately, and it drops anything still reading
         # QUEUED_PAUSED in its own session as stale.
-        for oid in to_queue:
-            self._enqueue_order_id(oid)
         self._live_balance_retried.clear()
+        now = utcnow()
+        for oid in to_queue:
+            self._resumed_at[oid] = now
+            self._enqueue_order_id(oid)
         self._wakeup_event.set()
         return resumed
 
@@ -358,14 +381,14 @@ class OrderEngine:
         text = (reason or "").lower()
         return "insufficient balance" in text or "unhealthy sessions" in text
 
-    async def _held_payable_amounts(self) -> list[float]:
+    async def _held_orders(self) -> list[tuple[str, float]]:
         async with self.db.session_factory() as session:
             rows = (
                 await session.execute(
                     select(Order).where(Order.status == "QUEUED_PAUSED")
                 )
             ).scalars().all()
-            return [float(row.rooter_payable_price or 0.0) for row in rows]
+            return [(row.id, float(row.rooter_payable_price or 0.0)) for row in rows]
 
     async def try_resume_if_funded(self) -> int:
         """
@@ -377,41 +400,71 @@ class OrderEngine:
         submit are retried by the API sweep once this pause is gone.
         """
         paused, reason = await self.account_manager.is_purchases_paused()
-        held = await self._held_payable_amounts()
+        held = await self._held_orders()
         if paused and not self._is_auto_funding_pause(reason):
             return 0
         if not paused and not held:
             return 0
-        needed = min(held) if held else 0.01
-        if not await self.account_manager.has_funded_account(needed):
+        if not held:
+            if not await self.account_manager.has_funded_account(0.01):
+                return 0
+            logger.info("Rooter wallet is funded again; lifting the automatic pause")
+            return await self.resume_paused_orders()
+
+        # Release only what the wallet can pay now. A bigger order stays held
+        # and keeps being watched instead of bouncing back into the queue.
+        fundable = {
+            order_id
+            for order_id, amount in held
+            if await self.account_manager.has_funded_account(amount)
+        }
+        if not fundable:
+            # A partial top-up lets smaller new orders through again; the
+            # orders that still cost too much stay held on their own.
+            if paused and await self.account_manager.has_funded_account(10.0):
+                logger.info("Rooter wallet is usable again; lifting the automatic pause")
+                await self.account_manager.set_purchases_paused(False, reason="")
             return 0
         logger.info(
-            "Rooter can fund held orders again (need ₹%.2f); resuming fulfillment",
-            needed,
+            "Rooter can fund %d of %d held orders again; resuming fulfillment",
+            len(fundable),
+            len(held),
         )
-        return await self.resume_paused_orders()
+        return await self.resume_paused_orders(only_ids=fundable)
+
+    async def check_held_funding(self) -> int:
+        """
+        Re-reads the live Rooter wallets whenever an order is waiting for funds.
+
+        That covers both holds: the whole queue paused for an empty wallet, and
+        a single order held as INSUFFICIENT_FOR_ORDER while the queue stays open.
+        The second kind used to be judged only on the stale stored balance.
+        """
+        paused, reason = await self.account_manager.is_purchases_paused()
+        if paused and not self._is_auto_funding_pause(reason):
+            return 0
+        if not paused and not await self._held_orders():
+            return 0
+        await self.account_manager.refresh_live_balances()
+        return await self.try_resume_if_funded()
 
     async def _funding_watch_loop(self):
         """
-        Adding money on Rooter does not notify this engine. While fulfillment is
+        Adding money on Rooter does not notify this engine. While any order is
         held for funds, re-read the live wallets and resume as soon as one can pay.
         """
         while not self._stop_event.is_set():
             try:
-                paused, reason = await self.account_manager.is_purchases_paused()
-                if paused and self._is_auto_funding_pause(reason):
-                    await self.account_manager.refresh_live_balances()
-                    await self.try_resume_if_funded()
-                elif not paused:
-                    await self.try_resume_if_funded()
+                await asyncio.wait_for(self._stop_event.wait(), timeout=15.0)
+                return
+            except asyncio.TimeoutError:
+                pass
+            try:
+                await self.check_held_funding()
             except asyncio.CancelledError:
                 raise
             except Exception:
                 logger.exception("Funding watch failed")
-            try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=30.0)
-            except asyncio.TimeoutError:
-                continue
 
     async def create_order(
         self,
@@ -556,7 +609,7 @@ class OrderEngine:
                             self._cleanup_order_tracking(order_id)
                             continue
                         required_amount = ord_row.rooter_payable_price
-                        created_at = ord_row.created_at
+                        created_at = self._resumed_at.get(order_id) or ord_row.created_at
                         if created_at and created_at.tzinfo is None:
                             created_at = created_at.replace(tzinfo=timezone.utc)
                         waited_sec = (
@@ -763,6 +816,49 @@ class OrderEngine:
             ),
         )
 
+    async def _hold_if_wallet_short(
+        self, order_id: str, account_id: int, required_amount: float
+    ) -> bool:
+        """
+        Checkout found Pay disabled before any money moved. If the live wallet
+        is short, release the account and put the order back so the dispatcher
+        holds it for funds. Returns False, touching nothing, when the wallet
+        can pay or could not be read.
+        """
+        try:
+            live = await self.account_manager.read_live_balance(account_id)
+        except Exception:
+            logger.exception("Could not re-read wallet for account #%s", account_id)
+            return False
+        if live is None or live >= float(required_amount):
+            return False
+
+        await self.account_manager.finalize_account_order(
+            account_id=account_id,
+            order_id=order_id,
+            reserved_amount=required_amount,
+            actual_spent=None,
+            outcome="CANCELLED",
+            live_balance=live,
+        )
+        async with self.db.session_factory() as session:
+            ord_row = await session.get(Order, order_id)
+            if ord_row:
+                ord_row.status = "PENDING"
+                ord_row.account_id = None
+                ord_row.started_at = None
+                await session.commit()
+        self._failed_accounts_by_order.pop(order_id, None)
+        self._live_balance_retried.add(order_id)
+        self._active_tasks.pop(order_id, None)
+        self._enqueue_order_id(order_id, front=True)
+        logger.warning(
+            "Order %s found account #%s short at checkout; requeueing for funds",
+            order_id,
+            account_id,
+        )
+        return True
+
     async def _execute_order_task(
         self,
         order_id: str,
@@ -815,6 +911,11 @@ class OrderEngine:
             current_retries = self._retry_count_by_order.get(order_id, 0)
             pre_pay_cd = int(getattr(self.config, "pre_pay_cooldown_seconds", 25))
             is_pre_pay_retryable = self._is_safe_pre_pay_retry(result)
+
+            if is_pre_pay_retryable and err_code == "INSUFFICIENT_OR_DISABLED":
+                if await self._hold_if_wallet_short(order_id, account.id, required_amount):
+                    released_account = True
+                    return
 
             if is_pre_pay_retryable and current_retries < max_retries:
                 await self.account_manager.finalize_account_order(

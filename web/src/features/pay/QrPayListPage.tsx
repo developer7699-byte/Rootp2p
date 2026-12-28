@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { QrCode } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
 import { fetchQrPayments } from './pay-adapter'
+import { PullToRefresh } from '@/features/customer/components/PullToRefresh'
 
 /**
  * The customer's own QR payments — their own list, never the trading
@@ -13,6 +14,7 @@ export function QrPayListPage() {
   const rows = q.data ?? []
 
   return (
+    <PullToRefresh onRefresh={() => q.refetch()}>
     <div className="max-w-lg mx-auto w-full flex-1 flex flex-col gap-3.5 min-w-0">
       <div className="flex items-center gap-2.5 pb-2.5 border-b border-slate-100 dark:border-slate-800/80">
         <BackButton fallback="/customer/pay/scan" />
@@ -45,5 +47,6 @@ export function QrPayListPage() {
         </div>
       )}
     </div>
+    </PullToRefresh>
   )
 }

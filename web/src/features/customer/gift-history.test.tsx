@@ -89,7 +89,29 @@ it('renders no code until one is revealed', async () => {
   expect(mockRevealVoucher).not.toHaveBeenCalled()
 })
 
-it('fetches and shows one code when its reveal is tapped', async () => {
+it('does not flash the reveal button while an opened card is loading', async () => {
+  let finish: (value: { code: string; pin: string }) => void = () => {}
+  mockFetchMyVouchers.mockResolvedValue([order({ id: 'ord-1' })])
+  mockRevealVoucher.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  renderHistory()
+  await waitFor(() => expect(screen.getByText('Amazon Pay Gift Card')).toBeInTheDocument())
+
+  fireEvent.click(screen.getByRole('button', { name: /open amazon pay gift card/i }))
+
+  expect(await screen.findByText(/opening voucher/i)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^reveal$/i })).toBeNull()
+
+  finish({ code: 'AMZN-8921-9923', pin: '882910' })
+  expect(await screen.findByText('AMZN-8921-9923')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^reveal$/i })).toBeNull()
+})
+
+it('fetches and shows one code when its card is opened', async () => {
   mockFetchMyVouchers.mockResolvedValue([
     order({ id: 'ord-1', productName: 'Amazon Pay Gift Card' }),
     order({ id: 'ord-2', productName: 'Flipkart Gift Card' }),
@@ -98,13 +120,50 @@ it('fetches and shows one code when its reveal is tapped', async () => {
   renderHistory()
   await waitFor(() => expect(screen.getByText('Amazon Pay Gift Card')).toBeInTheDocument())
 
-  const revealButtons = screen.getAllByRole('button', { name: /reveal/i })
-  fireEvent.click(revealButtons[0])
+  fireEvent.click(screen.getByRole('button', { name: /open amazon pay gift card/i }))
 
   await waitFor(() => expect(screen.getByText('AMZN-8921-9923')).toBeInTheDocument())
   expect(mockRevealVoucher).toHaveBeenCalledTimes(1)
   expect(mockRevealVoucher).toHaveBeenCalledWith('ord-1')
   expect(screen.queryByText(/FLPKRT-/i)).toBeNull()
+})
+
+it('closes the open voucher when another card is opened', async () => {
+  mockFetchMyVouchers.mockResolvedValue([
+    order({ id: 'ord-1', productName: 'Amazon Pay Gift Card' }),
+    order({ id: 'ord-2', productName: 'Flipkart Gift Card' }),
+  ])
+  mockRevealVoucher.mockImplementation(async (id: string) =>
+    id === 'ord-1'
+      ? { code: 'AMZN-8921-9923', pin: '882910' }
+      : { code: 'FLPKRT-1111-2222', pin: '445566' },
+  )
+  renderHistory()
+  await waitFor(() => expect(screen.getByText('Amazon Pay Gift Card')).toBeInTheDocument())
+
+  fireEvent.click(screen.getByRole('button', { name: /open amazon pay gift card/i }))
+  expect(await screen.findByText('AMZN-8921-9923')).toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: /open flipkart gift card/i }))
+  expect(await screen.findByText('FLPKRT-1111-2222')).toBeInTheDocument()
+  expect(screen.queryByText('AMZN-8921-9923')).toBeNull()
+})
+
+it('refreshes the voucher list when the page is pulled down', async () => {
+  mockFetchMyVouchers.mockResolvedValue([order({ id: 'ord-1' })])
+  const view = renderHistory()
+  await waitFor(() => expect(screen.getByText('Amazon Pay Gift Card')).toBeInTheDocument())
+  mockFetchMyVouchers.mockResolvedValue([
+    order({ id: 'ord-1' }),
+    order({ id: 'ord-2', productName: 'Flipkart Gift Card' }),
+  ])
+
+  const root = view.container.firstElementChild as HTMLElement
+  fireEvent.pointerDown(root, { clientY: 16, pointerType: 'mouse', button: 0 })
+  fireEvent.pointerMove(root, { clientY: 190, pointerType: 'mouse' })
+  fireEvent.pointerUp(root, { clientY: 190, pointerType: 'mouse' })
+
+  expect(await screen.findByText('Flipkart Gift Card')).toBeInTheDocument()
 })
 
 it('shows a held order as held, with no reveal control', async () => {
@@ -165,7 +224,7 @@ it('shows voucher expiry date before and after reveal when present', async () =>
 
   expect(await screen.findByText(/Expires 31 Dec 2027/)).toBeInTheDocument()
 
-  fireEvent.click(screen.getByRole('button', { name: /reveal/i }))
+  fireEvent.click(screen.getByRole('button', { name: /open amazon pay gift card/i }))
   expect(await screen.findByText('AMZN-EXP-1234')).toBeInTheDocument()
   expect(screen.getByText('Expiry Date')).toBeInTheDocument()
   expect(screen.getByText('31 Dec 2027')).toBeInTheDocument()
