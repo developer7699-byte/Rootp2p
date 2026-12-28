@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query'
 import { dp2 } from '../customer/wallet-adapter'
 import { fetchOverview } from './admin-adapter'
 import { AdminPageHeader, AdminStatCard } from './AdminUi'
+import { MerchantDocumentReview } from './MerchantDocumentReview'
 
 export function AdminMerchants() {
   /* Demo partner directory & rate preview commented out — only live engine bond pool & rules shown
@@ -38,6 +39,9 @@ export function AdminMerchants() {
           </Link>
         }
       />
+
+      {/* Vetting first: a desk waiting here cannot trade at all. */}
+      <MerchantDocumentReview />
 
       {/* Live Engine Rule Notice (PRD §6.4 / §6.5) */}
       <div className="rounded-2xl border border-nx-border bg-nx-surface p-4 flex items-start gap-3 text-xs text-nx-muted">

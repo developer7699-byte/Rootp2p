@@ -970,3 +970,47 @@ export type AdminCustody =
 export async function fetchAdminCustody(): Promise<AdminCustody> {
   return api<AdminCustody>('/admin/custody')
 }
+
+/**
+ * Merchant identity document review (`/v1/admin/merchants/...`, 2026-12-29).
+ *
+ * A desk opened after that date holds a DENY on `P2P_BUY`/`P2P_SELL` until
+ * someone here approves it. Without this screen the queue is unreachable
+ * and every new merchant stays locked forever — the same hole the admin
+ * withdrawal queue was dug out of.
+ */
+export type PendingDesk = {
+  merchantProfileId: string
+  deskName: string
+  userId: string
+  submittedAt: string
+}
+
+export type DeskDocuments = {
+  deskName: string
+  status: string
+  /** Signed, short-lived. Never the bytes. */
+  aadhaarUrl: string | null
+  bankPassbookUrl: string | null
+}
+
+export async function fetchMerchantDocQueue(): Promise<PendingDesk[]> {
+  return api<PendingDesk[]>('/admin/merchants/documents/queue')
+}
+
+export async function fetchMerchantDocs(
+  merchantProfileId: string,
+): Promise<DeskDocuments> {
+  return api<DeskDocuments>(`/admin/merchants/${merchantProfileId}/documents`)
+}
+
+export async function reviewMerchantDocs(
+  merchantProfileId: string,
+  decision: 'APPROVE' | 'REJECT',
+  reason: string,
+): Promise<{ status: string }> {
+  return api<{ status: string }>(
+    `/admin/merchants/${merchantProfileId}/review`,
+    { method: 'POST', body: JSON.stringify({ decision, reason }) },
+  )
+}
