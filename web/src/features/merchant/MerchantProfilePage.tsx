@@ -27,6 +27,12 @@ import { useAuth } from '@/lib/auth'
 import { useTheme } from '@/lib/theme'
 import { t } from '@/lib/copy'
 import {
+  SUPPORT_EMAIL,
+  SUPPORT_HOURS,
+  SUPPORT_TELEGRAM,
+  SUPPORT_X,
+} from '@/lib/brand'
+import {
   fetchDesk,
   fetchMerchantStats,
   isDeskOpen,
@@ -333,7 +339,9 @@ export function MerchantProfile() {
               <span className="font-bold text-slate-900 dark:text-white truncate">{t('merchantProfile.supportDesk')}</span>
             </div>
             <div className="flex items-center gap-1.5 text-slate-400 shrink-0 whitespace-nowrap">
-              <span className="text-amber-700 dark:text-[#f7a83b] font-bold">24/7 Desk</span>
+              {SUPPORT_HOURS && (
+                <span className="text-amber-700 dark:text-[#f7a83b] font-bold">{SUPPORT_HOURS}</span>
+              )}
               <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
             </div>
           </button>
@@ -469,12 +477,12 @@ export function MerchantProfile() {
 
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-2">
                 <span className="font-mono font-bold text-slate-800 dark:text-slate-200 truncate">
-                  support@rootp2p.com
+                  {SUPPORT_EMAIL}
                 </span>
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard.writeText('support@rootp2p.com')
+                    navigator.clipboard.writeText(SUPPORT_EMAIL)
                     showToast('Support email copied to clipboard!')
                   }}
                   className="p-1.5 rounded-lg bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 font-bold text-[10px] flex items-center gap-1 cursor-pointer border"
@@ -485,7 +493,7 @@ export function MerchantProfile() {
               </div>
 
               <a
-                href={`mailto:support@rootp2p.com?subject=${encodeURIComponent(`Merchant Desk Dispute - ${deskName || 'RootP2P Desk'}`)}`}
+                href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`Merchant Desk Dispute - ${deskName || 'RootP2P Desk'}`)}`}
                 className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold text-xs flex items-center justify-center gap-2 transition-colors"
               >
                 <Send className="w-3.5 h-3.5" />
@@ -493,7 +501,7 @@ export function MerchantProfile() {
               </a>
 
               <a
-                href="https://t.me/Rootp2pofficial"
+                href={SUPPORT_TELEGRAM}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-full py-2.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-700 dark:text-sky-300 font-bold text-xs flex items-center justify-center gap-2 transition-colors"
@@ -503,7 +511,7 @@ export function MerchantProfile() {
               </a>
 
               <a
-                href="https://x.com/ROOTP2P"
+                href={SUPPORT_X}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold text-xs flex items-center justify-center gap-2 transition-colors"

@@ -13,3 +13,22 @@ export const PLATFORM_NAME = import.meta.env.VITE_PLATFORM_NAME || 'RootP2P'
  * fallbacks cover vitest, which does not load vite.config.ts.
  */
 export const APP_BUILD = `v${import.meta.env.VITE_APP_VERSION ?? '0.0.0'} (${import.meta.env.VITE_BUILD_SHA ?? 'dev'})`
+
+/**
+ * Where a merchant or customer reaches a human.
+ *
+ * These were three string literals inside `MerchantProfilePage`, alongside a
+ * fixed "24/7 Desk" label that nothing honoured. They are display config in
+ * exactly the sense `PLATFORM_NAME` is — a deployment detail, not code — so
+ * they follow it rather than earning an API route of their own.
+ *
+ * `SUPPORT_HOURS` is deliberately unset by default: a support window is a
+ * promise, and an unconfigured deployment should make none.
+ */
+export const SUPPORT_EMAIL =
+  import.meta.env.VITE_SUPPORT_EMAIL || 'support@rootp2p.com'
+export const SUPPORT_TELEGRAM =
+  import.meta.env.VITE_SUPPORT_TELEGRAM || 'https://t.me/Rootp2pofficial'
+export const SUPPORT_X =
+  import.meta.env.VITE_SUPPORT_X || 'https://x.com/ROOTP2P'
+export const SUPPORT_HOURS = import.meta.env.VITE_SUPPORT_HOURS || ''
