@@ -213,6 +213,81 @@ def _get_indian_region_cookies() -> list[dict]:
     ]
 
 
+# Marketing chrome Rooter injects over its own storefront. CleverTap's popup is
+# the one that has actually cost us orders: `<ct-web-popup-imageonly>` inside
+# `#wzrkImageOnlyDiv` lands on top of the pack chips and swallows every click,
+# so Playwright retries until it times out and the order fails pre-pay with an
+# AUTOMATION_EXCEPTION — with nothing wrong with the checkout itself.
+#
+# These selectors are vendor promo containers and are never part of a checkout,
+# so they are safe to close on sight. Anything else is touched only when it is
+# provably sitting on top of the element we are trying to click.
+#
+# One list, two users: `new_context` hides them before they can paint, and
+# `dismiss_blocking_overlays` closes whatever still got through.
+_VENDOR_OVERLAY_SELECTORS = (
+    "#wzrkImageOnlyDiv",
+    "#wzrkPopupDiv",
+    "div[id^='wzrk']",
+    "ct-web-popup-imageonly",
+    "ct-web-popup",
+    "ct-web-interstitial",
+)
+
+# CleverTap's own hosts. Aborting these stops the popup at the source: the SDK
+# never loads, so there is nothing to render and nothing to race. It is
+# analytics and marketing only -- shop.rooter.gg's catalogue, cart and checkout
+# are server-rendered and do not read from it, and a blocked request is what
+# any ad blocker already does to this vendor.
+_MARKETING_URL_PATTERNS = (
+    "**/*clevertap*",
+    "**/*wzrkt.com/**",
+    "**/*.wzrk.*",
+)
+
+# Belt to the route handler's braces. A popup served from a host we have not
+# listed still cannot cover a button it is not allowed to paint. Hiding the
+# custom-element *host* works through a closed shadow root, which is why
+# `ct-web-popup-imageonly` is suppressed here rather than hunted inside it.
+_SUPPRESS_OVERLAY_CSS = ",\n".join(_VENDOR_OVERLAY_SELECTORS) + """ {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+}"""
+
+# Playwright's Python `add_init_script` takes no argument, so the rule is baked
+# into the script rather than passed to it. It runs before the page's own
+# scripts, and again on DOMContentLoaded because `document.head` does not
+# always exist yet on the first pass.
+_SUPPRESS_OVERLAY_JS = """
+(() => {
+    const css = %s;
+    const inject = () => {
+        if (document.getElementById('bot-overlay-suppress')) return;
+        if (!document.head && !document.documentElement) return;
+        const style = document.createElement('style');
+        style.id = 'bot-overlay-suppress';
+        style.textContent = css;
+        (document.head || document.documentElement).appendChild(style);
+    };
+    inject();
+    document.addEventListener('DOMContentLoaded', inject);
+})();
+""" % json.dumps(_SUPPRESS_OVERLAY_CSS)
+
+
+async def _abort_marketing_request(route):
+    """Drops a CleverTap request. Never raises: a route that cannot be aborted
+    is a popup we fall back to hiding, not a failed order."""
+    try:
+        await route.abort()
+    except Exception:
+        try:
+            await route.continue_()
+        except Exception:
+            pass
+
+
 class BrowserManager:
     """
     Production shared Chromium manager with Idle RAM Reaper:
@@ -340,6 +415,21 @@ class BrowserManager:
             await context.add_cookies(_get_indian_region_cookies())
         except Exception:
             pass
+
+        # Stop the promo popup before it exists rather than after it has already
+        # swallowed a click. Every overlay the bot fought reactively cost the
+        # order two failed click budgets -- at BROWSER_PACE_MULTIPLIER 2.5 that
+        # is 20-40 seconds per button, and the dismissal lost the race anyway.
+        for pattern in _MARKETING_URL_PATTERNS:
+            try:
+                await context.route(pattern, _abort_marketing_request)
+            except Exception:
+                # A context that will not take a route still gets the CSS below
+                # and the reactive dismissal behind it. Never fail an order
+                # over an advertisement.
+                logger.debug("Could not block marketing pattern %s", pattern)
+
+        await context.add_init_script(_SUPPRESS_OVERLAY_JS)
 
         await context.add_init_script("""
             Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
@@ -834,25 +924,6 @@ async def click_top_up_tab_if_present(page, status_callback=None) -> bool:
     except Exception as e:
         logger.debug("Top-up tab click error: %s", e)
         return False
-
-
-# Marketing chrome Rooter injects over its own storefront. CleverTap's popup is
-# the one that has actually cost us orders: `<ct-web-popup-imageonly>` inside
-# `#wzrkImageOnlyDiv` lands on top of the pack chips and swallows every click,
-# so Playwright retries until it times out and the order fails pre-pay with an
-# AUTOMATION_EXCEPTION — with nothing wrong with the checkout itself.
-#
-# These selectors are vendor promo containers and are never part of a checkout,
-# so they are safe to close on sight. Anything else is touched only when it is
-# provably sitting on top of the element we are trying to click.
-_VENDOR_OVERLAY_SELECTORS = (
-    "#wzrkImageOnlyDiv",
-    "#wzrkPopupDiv",
-    "div[id^='wzrk']",
-    "ct-web-popup-imageonly",
-    "ct-web-popup",
-    "ct-web-interstitial",
-)
 
 
 _DISMISS_OVERLAY_JS = r"""

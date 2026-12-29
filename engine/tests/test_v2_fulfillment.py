@@ -1642,6 +1642,81 @@ def test_the_checkout_modal_is_never_dismissed():
     _with_page(_PAY_MODAL_PAGE, _check)
 
 
+def _with_navigated_page(html, tmp_path, fn):
+    """Runs `fn(page)` against `html` in a context built the way production
+    builds one, reached by `goto` rather than `set_content`.
+
+    The distinction is load-bearing: init scripts run on a document the browser
+    navigated to, and `set_content` rewrites the current one without firing
+    them. Production only ever navigates (`page.goto`), so a fixture that used
+    `set_content` would silently test an unprotected context.
+    """
+    page_file = tmp_path / "fixture.html"
+    page_file.write_text(html)
+
+    async def _run():
+        context = await rooter_client.browser_manager.new_context()
+        try:
+            page = await context.new_page()
+            await page.goto(page_file.as_uri())
+            return await fn(page)
+        finally:
+            await rooter_client.browser_manager.release_context(context)
+            await rooter_client.browser_manager.shutdown()
+
+    return asyncio.run(_run())
+
+
+def test_marketing_overlay_never_reaches_the_pixels(tmp_path):
+    """The 2026-12-29 slowdown: the popup was fought one failed click at a
+    time -- three attempts per button, and at BROWSER_PACE_MULTIPLIER 2.5 that
+    cost 20-40s each while the dismissal lost the race anyway.
+
+    A context from `new_context` must not let it intercept at all, so a plain
+    click lands with no dismissal call and no retry loop behind it.
+    """
+
+    async def _check(page):
+        assert await page.evaluate(
+            "() => !!document.getElementById('bot-overlay-suppress')"
+        ), "the suppression stylesheet never reached the document"
+
+        await page.locator("[data-bot-target='1']").first.click(timeout=2000)
+        assert await page.evaluate("window.chipClicks") == 1
+
+    _with_navigated_page(_BLOCKED_PACK_PAGE, tmp_path, _check)
+
+
+_CLEVERTAP_SDK_PAGE = """
+<body>
+  <script src="https://d2r1yp2w7bby2u.cloudfront.net/js/clevertap.min.js"></script>
+</body>
+"""
+
+
+def test_the_clevertap_sdk_is_never_fetched(tmp_path):
+    """Hiding the popup is the fallback; not loading the SDK is the fix.
+
+    Pins the URL patterns, which are the half of this that fails silently --
+    a pattern that matches nothing looks exactly like a page with no popup.
+    """
+
+    async def _check(page):
+        failed = {}
+        page.on("requestfailed", lambda r: failed.__setitem__(r.url, r.failure))
+        await page.reload()
+
+        aborted = [url for url, why in failed.items() if "clevertap" in url]
+        assert aborted, f"the SDK request was never blocked: {failed}"
+        # `net::ERR_FAILED` is what `route.abort()` reports. Asserting the
+        # reason rather than merely "it failed" keeps this honest on a machine
+        # with no network, where the fetch would fail by itself with
+        # `net::ERR_NAME_NOT_RESOLVED` and prove nothing.
+        assert failed[aborted[0]] == "net::ERR_FAILED", failed
+
+    _with_navigated_page(_CLEVERTAP_SDK_PAGE, tmp_path, _check)
+
+
 _UNDISMISSABLE_POPUP_PAGE = """
 <body style="margin:0">
   <div style="padding:40px">
