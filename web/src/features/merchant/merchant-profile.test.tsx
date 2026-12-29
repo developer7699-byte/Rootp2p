@@ -39,7 +39,15 @@ const auth = {
   logout: vi.fn(),
 } as unknown as AuthContextValue
 
-function mount(deskRow: unknown = desk) {
+const clearedDocuments = {
+  status: 'ACTIVE',
+  reviewNote: null,
+  aadhaarUploadedAt: '2026-12-29T00:00:00.000Z',
+  bankPassbookUploadedAt: '2026-12-29T00:00:00.000Z',
+  tradingUnlocked: true,
+}
+
+function mount(deskRow: unknown = desk, documents: unknown = clearedDocuments) {
   mockApi.mockImplementation(async (path: string) => {
     if (path === '/p2p/merchant/desk') return deskRow as never
     if (path === '/p2p/merchant/stats')
@@ -50,8 +58,14 @@ function mount(deskRow: unknown = desk) {
         platformFeesPaidUsdt: '37.500000000000000000',
         todaySettledUsdt: '0',
         todaySettledInr: '0',
+        averageRating: null,
+        ratingCount: 0,
+        completionRate: null,
       } as never
     if (path === '/wallet/payment-methods') return [] as never
+    // An ACTIVE desk is one whose documents an admin cleared; the page now
+    // reads that separately from the operational status.
+    if (path === '/p2p/merchant/documents') return documents as never
     return {} as never
   })
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -228,4 +242,26 @@ it('shows settled volume rather than an invented commission tier', async () => {
   expect(await screen.findByText(/1250\.00 USDT settled/)).toBeInTheDocument()
   expect(screen.queryByText(/Gold/i)).toBeNull()
   expect(screen.queryByText(/1\.50%/)).toBeNull()
+})
+
+/**
+ * A locked desk used to read the bare enum "APPLIED" here, with no
+ * explanation and no way to act — the upload card existed only on the
+ * dashboard.
+ */
+it('tells a locked desk why, and offers the upload card', async () => {
+  mount(desk, {
+    status: 'APPLIED',
+    reviewNote: null,
+    aadhaarUploadedAt: null,
+    bankPassbookUploadedAt: null,
+    tradingUnlocked: false,
+  })
+
+  expect(
+    await screen.findByText(/Verify your desk to start trading/i),
+  ).toBeInTheDocument()
+
+  await userEvent.click(screen.getByRole('button', { name: /desk verification/i }))
+  expect(await screen.findByLabelText('Upload Aadhaar card')).toBeInTheDocument()
 })

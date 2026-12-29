@@ -35,13 +35,14 @@ import {
 import { merchantAction } from './merchant-actions'
 import { MerchantKycModal } from './components/MerchantKycModal'
 import { fetchMerchantDocuments } from './merchant-documents-adapter'
-import { consumeMerchantKycModal } from '@/features/auth/merchant-onboarding'
 
-// Unbacked by v1 this slice (no engine surface): a merchant's rating, completion
-// rate and period earnings (today volume / net fee). The engine does not expose
-// them, and money can never be summed client-side without a decimal library
-// (PRD §5.1). The dashboard renders them as "—" rather than inventing figures.
-// See questions/ round int-merchant-dashboard-2026-12-03.
+// Rating, completion rate and today's earnings were all unbacked for the
+// whole of v1 and rendered a permanent dash. They are real now: ratings come
+// from `merchant_review` and the rest from `GET /p2p/merchant/stats`, which
+// PostgreSQL aggregates so no money is summed in a JavaScript number
+// (PRD §5.1). This is only the fallback for a figure still loading or
+// genuinely absent — a desk nobody has rated shows "No ratings yet", never
+// a zero.
 const NA = '—'
 
 export function MerchantHome() {
@@ -61,10 +62,7 @@ export function MerchantHome() {
   const showKycModal =
     documents.data !== undefined && !deskVerified && !dismissedKyc
 
-  const closeKycModal = () => {
-    consumeMerchantKycModal()
-    setDismissedKyc(true)
-  }
+  const closeKycModal = () => setDismissedKyc(true)
 
   const wallet = useQuery({ queryKey: ['wallet'], queryFn: fetchWallet })
   const {
@@ -324,7 +322,7 @@ export function MerchantHome() {
         </div>
       </div>
 
-      {/* 3. PERFORMANCE STATS — 2×2 frozen grid; unbacked values render — */}
+      {/* 3. PERFORMANCE STATS — 2×2 grid, every tile from the engine */}
       <div className="grid grid-cols-2 gap-2.5">
         <div className="p-3.5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 shadow-2xs space-y-1">
           <div className="flex items-center justify-between gap-1">

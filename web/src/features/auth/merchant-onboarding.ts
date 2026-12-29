@@ -6,12 +6,14 @@
  * desk name is held in sessionStorage until TOTP enrolment passes the money
  * gate (PRD §9.1), at which point POST /v1/p2p/merchant/desk opens the desk.
  *
- * The optional PAN/Aadhaar prompt flag is purely presentational: closing or
- * completing it has no effect on merchant capabilities or desk status.
+ * A `kycPrompt` flag used to live here too, set at enrolment and read once to
+ * decide whether to show an optional PAN/Aadhaar card. It is gone: document
+ * verification is now the desk's real state on the server
+ * (`GET /p2p/merchant/documents`), so a dismissible session flag could only
+ * ever disagree with it.
  */
 
 const PENDING_KEY = 'nx.merchant.onboarding'
-const SHOW_KYC_MODAL_KEY = 'nx.merchant.kycPrompt'
 
 export type PendingMerchantOnboarding = {
   deskName: string
@@ -46,30 +48,6 @@ export function readMerchantOnboarding(): PendingMerchantOnboarding | null {
 export function clearMerchantOnboarding(): void {
   try {
     sessionStorage.removeItem(PENDING_KEY)
-  } catch {
-    // ignore
-  }
-}
-
-export function queueMerchantKycModal(): void {
-  try {
-    sessionStorage.setItem(SHOW_KYC_MODAL_KEY, '1')
-  } catch {
-    // ignore
-  }
-}
-
-export function shouldShowMerchantKycModal(): boolean {
-  try {
-    return sessionStorage.getItem(SHOW_KYC_MODAL_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
-export function consumeMerchantKycModal(): void {
-  try {
-    sessionStorage.removeItem(SHOW_KYC_MODAL_KEY)
   } catch {
     // ignore
   }

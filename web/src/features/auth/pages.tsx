@@ -16,7 +16,6 @@ import { openDesk } from '@/features/merchant/merchant-orders-adapter'
 import { GoogleSignInButton } from './GoogleSignInButton'
 import {
   clearMerchantOnboarding,
-  queueMerchantKycModal,
   readMerchantOnboarding,
   startMerchantOnboarding,
 } from './merchant-onboarding'
@@ -1103,8 +1102,7 @@ export function VerifyOtpPage() {
               }
               const updatedMe = await refreshUser()
               clearMerchantOnboarding()
-              queueMerchantKycModal()
-              navigate(homeFor(updatedMe), { replace: true })
+                      navigate(homeFor(updatedMe), { replace: true })
               return
             }
             navigate(homeFor(me))

@@ -16,7 +16,6 @@ import { BecomeMerchantPage, LoginPage, RegisterPage } from './pages'
 import { MfaEnrollPage } from './MfaEnrollPage'
 import {
   readMerchantOnboarding,
-  shouldShowMerchantKycModal,
   startMerchantOnboarding,
 } from './merchant-onboarding'
 import { MerchantKycModal } from '@/features/merchant/components/MerchantKycModal'
@@ -134,7 +133,9 @@ it('opens merchant desk after TOTP confirm, refreshes user, queues KYC modal, an
       body: JSON.stringify({ deskName: 'Alpha Desk' }),
     }),
   )
-  expect(shouldShowMerchantKycModal()).toBe(true)
+  // The session flag that used to be asserted here is gone: whether the
+  // verification card shows is now the desk's real state on the server, not
+  // a one-shot marker enrolment left behind.
   expect(readMerchantOnboarding()).toBeNull()
 })
 

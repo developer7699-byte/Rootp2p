@@ -104,6 +104,42 @@ export function MerchantEarnings({ view = 'earnings' }: { view?: 'earnings' | 'p
             <span className="text-[10px] text-slate-500 block">Settled BUY fees</span>
           </div>
         </div>
+
+        {/* How the desk is judged, not just what it moved. Both figures come
+            from the same `/p2p/merchant/stats` call above — this screen is
+            titled "Performance" and showed neither until now. */}
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <div className="p-3 rounded-2xl bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 space-y-0.5">
+            <span className="text-slate-500 dark:text-slate-400 text-[10px] block uppercase font-bold">
+              Customer Rating
+            </span>
+            <span className="font-mono font-black text-slate-900 dark:text-white text-sm block">
+              {stats?.averageRating ?? '—'}
+            </span>
+            <span className="text-[10px] text-slate-500 block">
+              {/* Never render a mean of 0.00: an unrated desk has not earned it. */}
+              {stats
+                ? stats.ratingCount > 0
+                  ? `from ${stats.ratingCount} ${stats.ratingCount === 1 ? 'rating' : 'ratings'}`
+                  : 'No ratings yet'
+                : '—'}
+            </span>
+          </div>
+
+          <div className="p-3 rounded-2xl bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 space-y-0.5">
+            <span className="text-slate-500 dark:text-slate-400 text-[10px] block uppercase font-bold">
+              Completion Rate
+            </span>
+            <span className="font-mono font-black text-slate-900 dark:text-white text-sm block">
+              {stats?.completionRate ? `${stats.completionRate}%` : '—'}
+            </span>
+            <span className="text-[10px] text-slate-500 block">
+              {stats?.completionRate
+                ? 'Completed over assigned'
+                : 'No orders assigned yet'}
+            </span>
+          </div>
+        </div>
       </div>
 
       {/* Desk Metrics Breakdown */}

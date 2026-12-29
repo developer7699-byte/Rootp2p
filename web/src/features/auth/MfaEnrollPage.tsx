@@ -11,7 +11,6 @@ import { openDesk } from '@/features/merchant/merchant-orders-adapter'
 import { AuthLayout } from './pages'
 import {
   clearMerchantOnboarding,
-  queueMerchantKycModal,
   readMerchantOnboarding,
 } from './merchant-onboarding'
 
@@ -94,7 +93,6 @@ export function MfaEnrollPage() {
       }
       const updatedMe = await refreshUser()
       clearMerchantOnboarding()
-      queueMerchantKycModal()
       setDeskRetryNeeded(false)
       navigate(homeFor(updatedMe), { replace: true })
     } catch (err) {

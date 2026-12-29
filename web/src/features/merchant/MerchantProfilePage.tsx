@@ -41,6 +41,11 @@ import {
   setDeskLimits,
 } from './merchant-orders-adapter'
 import { fetchPaymentMethods } from '@/features/customer/payment-methods-adapter'
+import {
+  documentStatusCopy,
+  fetchMerchantDocuments,
+} from './merchant-documents-adapter'
+import { MerchantKycModal } from './components/MerchantKycModal'
 import { dp2 } from '@/features/customer/wallet-adapter'
 import { cn } from '@/lib/utils'
 import { ToastNotification } from '@/components/ui/ToastNotification'
@@ -99,6 +104,18 @@ export function MerchantProfile() {
   const [toastMessage, setToastMessage] = useState<string | null>(null)
   const [isLimitsModalOpen, setIsLimitsModalOpen] = useState(false)
   const [isSupportModalOpen, setIsSupportModalOpen] = useState(false)
+  const [isVerifyOpen, setIsVerifyOpen] = useState(false)
+
+  // The desk's real verification state. This page used to print the raw
+  // `merchant_profile.status` enum — a locked merchant read the word
+  // "APPLIED" with no explanation and no way to act on it from here.
+  const { data: documents } = useQuery({
+    queryKey: ['merchant-documents'],
+    queryFn: fetchMerchantDocuments,
+    retry: false,
+  })
+  const deskVerified = documents?.tradingUnlocked ?? false
+  const verifyCopy = documents ? documentStatusCopy(documents) : null
   const [newMin, setNewMin] = useState('')
   const [newMax, setNewMax] = useState('')
 
@@ -162,12 +179,22 @@ export function MerchantProfile() {
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 min-w-0">
                 <h2 className="text-base font-black tracking-tight truncate">{deskName || 'Merchant Desk'}</h2>
-                <span className="px-1 py-0.2 rounded-full bg-[#f7a83b] text-slate-950 text-[9px] font-black shrink-0">
-                  ✓
-                </span>
+                {deskVerified && (
+                  <span className="px-1 py-0.2 rounded-full bg-[#f7a83b] text-slate-950 text-[9px] font-black shrink-0">
+                    ✓
+                  </span>
+                )}
               </div>
+              {/* Two different facts, and the merchant needs both: whether
+                  the documents are through, and whether the platform has the
+                  desk open. While unverified the first is the blocking one
+                  and leads; once cleared, the operational status is what
+                  matters — an ACTIVE desk and an INACTIVE one the dispute
+                  tracker shut must never read the same. */}
               <p className="text-[11px] text-amber-900/80 dark:text-amber-200/80 font-semibold truncate">
-                {desk?.status ?? '—'}
+                {verifyCopy && !deskVerified
+                  ? verifyCopy.title
+                  : (desk?.status ?? '—')}
               </p>
               <p className="text-[10px] text-amber-950/60 dark:text-slate-400 font-mono pt-0.5 truncate">{user?.email}</p>
             </div>
@@ -310,6 +337,50 @@ export function MerchantProfile() {
             </div>
           </Link>
 
+          {/* Desk verification. The dashboard modal is the only other way in;
+              a merchant who navigated here to find out why they cannot trade
+              was shown a bare enum and left with nowhere to go. */}
+          <button
+            type="button"
+            onClick={() => setIsVerifyOpen(true)}
+            className="w-full px-3.5 sm:px-4 py-3.5 flex items-center justify-between gap-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors group cursor-pointer text-left"
+          >
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <ShieldCheck
+                className={cn(
+                  'w-4 h-4 shrink-0',
+                  deskVerified ? 'text-emerald-500' : 'text-amber-500',
+                )}
+              />
+              <span className="font-bold text-slate-900 dark:text-white truncate">
+                Desk verification
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+              {/* Short, because the header line above already carries the
+                  full sentence — the same words twice is noise. */}
+              <span
+                className={cn(
+                  'font-bold text-[11px] sm:text-xs',
+                  deskVerified
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-amber-700 dark:text-[#f7a83b]',
+                )}
+              >
+                {!documents
+                  ? '—'
+                  : deskVerified
+                    ? 'Verified'
+                    : documents.status === 'UNDER_REVIEW'
+                      ? 'In review'
+                      : documents.status === 'REJECTED'
+                        ? 'Action needed'
+                        : 'Required'}
+              </span>
+              <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+            </div>
+          </button>
+
           {/* Appearance Toggle */}
           <button
             type="button"
@@ -363,6 +434,12 @@ export function MerchantProfile() {
           </button>
         </div>
       </div>
+
+      <MerchantKycModal
+        open={isVerifyOpen}
+        deskName={deskName}
+        onClose={() => setIsVerifyOpen(false)}
+      />
 
       {/* Ticket Limits Modal */}
       {isLimitsModalOpen && (
