@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   Copy,
@@ -25,7 +25,6 @@ import { t } from '@/lib/copy'
 import {
   fetchCatalogue,
   fetchCustomQuote,
-  buyGiftCard,
   fetchMyVouchers,
   formatOrderDateTime,
   formatVoucherExpiry,
@@ -38,10 +37,13 @@ import {
   type GiftCardProduct,
   type GiftCardPack,
   type GiftCardOrder,
-  type BuyGiftCardInput,
 } from '../store/store-adapter'
 import { brandAsset } from '../store/brand-assets'
 import { VoucherProcessingTimer } from './components/VoucherProcessingTimer'
+import { QuantityStepper } from './components/QuantityStepper'
+import { clampStoreQty, multiplyInr, multiplyUsdt } from '../store/quantity-price'
+import { placeStoreOrders } from '../store/place-store-orders'
+import { PullToRefresh } from './components/PullToRefresh'
 import { dp2, grp2 } from './wallet-adapter'
 
 type Step = 'select' | 'confirm' | 'success'
@@ -195,6 +197,11 @@ export function GiftCardsPage() {
   const [priceNotice, setPriceNotice] = useState<string | null>(null)
   const [buyError, setBuyError] = useState<string | null>(null)
   const [order, setOrder] = useState<GiftCardOrder | null>(null)
+  const [placedOrders, setPlacedOrders] = useState<GiftCardOrder[]>([])
+  const [batchNote, setBatchNote] = useState<string | null>(null)
+  const [quantity, setQuantity] = useState(1)
+  const [batchBuying, setBatchBuying] = useState(false)
+  const [batchProgress, setBatchProgress] = useState<string | null>(null)
   const [copiedField, setCopiedField] = useState<'code' | 'pin' | null>(null)
   const copyTimerRef = useRef<number | null>(null)
 
@@ -208,23 +215,21 @@ export function GiftCardsPage() {
 
   // Idempotency key lifecycle: held per intent, rotated when pack changes or
   // purchase succeeds / rejects on PRICE_CHANGED.
-  const keyRef = useRef<string>(newIdempotencyKey())
+  const keysRef = useRef<string[]>([newIdempotencyKey()])
   const keyOptionRef = useRef<string | null>(null)
-  function keyFor(optionId: string): string {
+  function keysFor(optionId: string, qty: number): string[] {
+    const count = clampStoreQty(qty)
     if (keyOptionRef.current !== null && keyOptionRef.current !== optionId) {
-      keyRef.current = newIdempotencyKey()
+      keysRef.current = []
     }
     keyOptionRef.current = optionId
-    return keyRef.current
+    while (keysRef.current.length < count) keysRef.current.push(newIdempotencyKey())
+    return keysRef.current.slice(0, count)
   }
   function rotateKey() {
-    keyRef.current = newIdempotencyKey()
+    keysRef.current = [newIdempotencyKey()]
     keyOptionRef.current = null
   }
-
-  const buy = useMutation({
-    mutationFn: (v: { input: BuyGiftCardInput; key: string }) => buyGiftCard(v.input, v.key),
-  })
 
   const products = useMemo(
     () => (catalogue.data?.products ?? []).filter((p) => !isGamingProduct(p)),
@@ -334,13 +339,13 @@ export function GiftCardsPage() {
   useEffect(() => {
     if (!isModalOpen) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !buy.isPending) {
+      if (e.key === 'Escape' && !batchBuying) {
         closeModal()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isModalOpen, buy.isPending])
+  }, [isModalOpen, batchBuying])
 
   const orderId = order?.id ?? null
   const orderStatus = useQuery({
@@ -396,20 +401,25 @@ export function GiftCardsPage() {
         ? `${customTrimmed}.00`
         : null)
     : (selectedPack?.faceValueInr ?? null)
-  const activeDiscount = discountBreakdown(activeFaceValueInr, activePriceInr)
   const activeUsdt = isCustomSelected
     ? (activeCustomQuote?.usdtAmount ?? null)
     : (selectedPack?.usdtAmount ?? null)
   const activeLabel = isCustomSelected
     ? (activeCustomQuote?.label ?? (customTrimmed ? `Custom ₹${customTrimmed}` : 'Custom'))
     : (selectedPack?.label ?? null)
+  const qty = clampStoreQty(quantity)
+  const payableInr = activePriceInr ? multiplyInr(activePriceInr, qty) : null
+  const payableUsdt = activeUsdt ? multiplyUsdt(activeUsdt, qty) : null
+  const payableFaceInr = activeFaceValueInr ? multiplyInr(activeFaceValueInr, qty) : null
+  const payableDiscount = discountBreakdown(payableFaceInr, payableInr)
   const rateAvailable = activeUsdt != null
   const canBuy =
     reachability === 'OK' &&
     activeOptionId != null &&
     activePriceInr != null &&
     rateAvailable &&
-    !customQuoting
+    !customQuoting &&
+    !batchBuying
 
   function openProductModal(product: GiftCardProduct) {
     setSelectedProductId(product.productId)
@@ -423,6 +433,9 @@ export function GiftCardsPage() {
     setPriceNotice(null)
     setBuyError(null)
     setOrder(null)
+    setPlacedOrders([])
+    setBatchNote(null)
+    setQuantity(1)
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = null
@@ -464,6 +477,11 @@ export function GiftCardsPage() {
     setPriceNotice(null)
     setBuyError(null)
     setOrder(null)
+    setPlacedOrders([])
+    setBatchNote(null)
+    setQuantity(1)
+    setBatchBuying(false)
+    setBatchProgress(null)
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = null
@@ -495,67 +513,63 @@ export function GiftCardsPage() {
     }
   }
 
-  async function handleBuyTap() {
-    if (!activeOptionId || !activePriceInr || !activeUsdt || !canBuy) return
-    const optionId = activeOptionId
-    const shownPriceInr = activePriceInr
-    const shownUsdt = activeUsdt
-    setBuyError(null)
-
+  async function placeShownOrders(optionId: string, shown: Quote) {
+    setBatchBuying(true)
+    setBatchProgress(qty > 1 ? `Buying 1 of ${qty}` : null)
     try {
-      const result = await buy.mutateAsync({
-        input: {
+      const { orders, error } = await placeStoreOrders(
+        {
           optionId,
-          shownPriceInr,
-          shownUsdt,
+          shownPriceInr: shown.priceInr,
+          shownUsdt: shown.usdt,
         },
-        key: keyFor(optionId),
-      })
-      rotateKey()
-      setOrder(result)
-      setStep('success')
-    } catch (err) {
-      if (err instanceof PriceChangedError) {
+        keysFor(optionId, qty),
+        (placed, total) => {
+          if (total > 1) setBatchProgress(`Buying ${Math.min(placed + 1, total)} of ${total}`)
+        },
+      )
+      if (orders.length > 0) {
+        rotateKey()
+        await qc.invalidateQueries({ queryKey: ['store', 'orders'] })
+        setPlacedOrders(orders)
+        setOrder(orders[0])
+        setBatchNote(
+          error
+            ? `${orders.length} of ${qty} bought. ${error instanceof Error ? error.message : 'The rest were not charged.'}`
+            : null,
+        )
+        setStep('success')
+        return
+      }
+      if (error instanceof PriceChangedError) {
         rotateKey()
         setQuote(
-          await quoteAfterPriceChange(optionId, err, {
-            priceInr: shownPriceInr,
-            usdt: shownUsdt,
-          }),
+          await quoteAfterPriceChange(optionId, error, shown),
         )
-        setPriceNotice(err.message)
+        setPriceNotice(error.message)
         setStep('confirm')
-      } else {
-        setBuyError(err instanceof Error ? err.message : 'That purchase could not be completed.')
+        return
       }
+      setBuyError(error instanceof Error ? error.message : 'That purchase could not be completed.')
+      setStep('select')
+    } finally {
+      setBatchBuying(false)
+      setBatchProgress(null)
     }
+  }
+
+  async function handleBuyTap() {
+    if (!activeOptionId || !activePriceInr || !activeUsdt || !canBuy) return
+    setBuyError(null)
+    await placeShownOrders(activeOptionId, {
+      priceInr: activePriceInr,
+      usdt: activeUsdt,
+    })
   }
 
   async function handleConfirmTap() {
     if (!activeOptionId || !quote) return
-    const optionId = activeOptionId
-    try {
-      const result = await buy.mutateAsync({
-        input: {
-          optionId,
-          shownPriceInr: quote.priceInr,
-          shownUsdt: quote.usdt,
-        },
-        key: keyFor(optionId),
-      })
-      rotateKey()
-      setOrder(result)
-      setStep('success')
-    } catch (err) {
-      if (err instanceof PriceChangedError) {
-        rotateKey()
-        setQuote(await quoteAfterPriceChange(optionId, err, quote))
-        setPriceNotice(err.message)
-      } else {
-        setBuyError(err instanceof Error ? err.message : 'That purchase could not be completed.')
-        setStep('select')
-      }
-    }
+    await placeShownOrders(activeOptionId, quote)
   }
 
   async function handleCopy(value: string, field: 'code' | 'pin') {
@@ -574,6 +588,7 @@ export function GiftCardsPage() {
   const selectedAsset = selectedProduct ? brandAsset(selectedProduct.keyword) : null
 
   return (
+    <PullToRefresh onRefresh={() => catalogue.refetch()}>
     <div className="space-y-4 max-w-xl mx-auto w-full pb-2">
       {/* Header */}
       <div className="pb-2.5 border-b border-slate-100 dark:border-slate-800">
@@ -974,7 +989,7 @@ export function GiftCardsPage() {
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-sm animate-in fade-in duration-150"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !buy.isPending) closeModal()
+            if (e.target === e.currentTarget && !batchBuying) closeModal()
           }}
         >
           <div
@@ -1015,7 +1030,7 @@ export function GiftCardsPage() {
               <button
                 type="button"
                 onClick={closeModal}
-                disabled={buy.isPending}
+                disabled={batchBuying}
                 aria-label="Close modal"
                 className="w-8 h-8 rounded-full bg-slate-200/70 dark:bg-[#1E293B] text-slate-600 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-[#334155]/60 flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40 transition-colors"
               >
@@ -1025,7 +1040,37 @@ export function GiftCardsPage() {
 
             {/* Modal Body — flex column so Summary & Buy button stay ALWAYS visible */}
             <div className="p-3 sm:p-3.5 flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
-              {step === 'success' ? (
+              {step === 'success' && (placedOrders.length > 1 || batchNote) ? (
+                <div className="text-center space-y-4 py-2">
+                  <div className="w-16 h-16 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto ring-8 ring-emerald-500/10">
+                    <CheckCircle2 className="w-8 h-8" />
+                  </div>
+                  <div>
+                    <h4 className="text-base font-black text-slate-900 dark:text-white">
+                      {placedOrders.length} {placedOrders.length === 1 ? 'voucher' : 'vouchers'} ordered
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Each card is issued on its own. Open My Vouchers to watch them arrive and reveal the codes.
+                    </p>
+                    {batchNote ? (
+                      <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 mt-2">{batchNote}</p>
+                    ) : null}
+                  </div>
+                  <Link
+                    to="/customer/gift-cards/orders"
+                    onClick={closeModal}
+                    className="w-full py-3 rounded-2xl font-black bg-gradient-to-r from-[#ffd166] to-[#f7a83b] text-slate-950 flex items-center justify-center"
+                  >
+                    Open My Vouchers
+                  </Link>
+                  <Button
+                    onClick={closeModal}
+                    className="w-full py-3 rounded-2xl font-black bg-emerald-600 hover:bg-emerald-500 text-white"
+                  >
+                    Done
+                  </Button>
+                </div>
+              ) : step === 'success' ? (
                 <div className="text-center space-y-4 py-1">
                   {currentOrder && (
                     <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400">
@@ -1264,6 +1309,7 @@ export function GiftCardsPage() {
                     </h4>
                     <p className="text-xs text-slate-500">
                       {selectedProduct.name} — {activeLabel}
+                      {qty > 1 ? ` × ${qty}` : ''}
                     </p>
                   </div>
 
@@ -1280,7 +1326,7 @@ export function GiftCardsPage() {
                         Total USDT to Deduct
                       </span>
                       <span className="text-lg font-black text-[#ffd166] font-mono">
-                        {dp2(quote.usdt)} USDT
+                        {dp2(multiplyUsdt(quote.usdt, qty))} USDT
                       </span>
                     </div>
                     <div className="text-right">
@@ -1288,7 +1334,7 @@ export function GiftCardsPage() {
                         Voucher Value
                       </span>
                       <span className="text-base font-black text-white font-mono">
-                        ₹{grp2(quote.priceInr)}
+                        ₹{grp2(multiplyInr(quote.priceInr, qty))}
                       </span>
                     </div>
                   </div>
@@ -1300,11 +1346,11 @@ export function GiftCardsPage() {
 
                   <Button
                     onClick={handleConfirmTap}
-                    disabled={buy.isPending}
+                    disabled={batchBuying}
                     className="w-full py-3.5 rounded-2xl font-black bg-gradient-to-r from-[#ffd166] via-[#f7a83b] to-[#f59e26] hover:opacity-95 text-slate-950 shadow-lg shadow-amber-500/25 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    {buy.isPending ? (
-                      <span>Processing…</span>
+                    {batchBuying ? (
+                      <span>{batchProgress ?? 'Processing…'}</span>
                     ) : (
                       <>
                         <span>Confirm &amp; Pay</span>
@@ -1507,6 +1553,12 @@ export function GiftCardsPage() {
 
                   </div>
 
+                  <QuantityStepper
+                    value={qty}
+                    onChange={setQuantity}
+                    disabled={batchBuying}
+                  />
+
                   {/* Pinned Bottom Zone: Summary Card + Disclaimer + Buy Button (ALWAYS visible without scrolling!) */}
                   <div className="shrink-0 space-y-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/60">
                   {/* Prominent Discount & Payment Breakdown Summary Card — compact zero-scroll */}
@@ -1586,8 +1638,8 @@ export function GiftCardsPage() {
                                   : 'text-[20px] sm:text-[23px]',
                             )}
                           >
-                            {activeFaceValueInr
-                              ? `₹${formatInrCompact(activeFaceValueInr)}`
+                            {payableFaceInr
+                              ? `₹${formatInrCompact(payableFaceInr)}`
                               : '—'}
                           </span>
                           <span className="text-[8px] min-[400px]:text-[8.5px] font-semibold text-slate-500 dark:text-slate-300/90 block leading-tight mt-0.5 whitespace-nowrap">
@@ -1600,17 +1652,17 @@ export function GiftCardsPage() {
                           <div className="flex items-center justify-between gap-1 text-[9px] min-[400px]:text-[10px]">
                             <span className="text-slate-600 dark:text-slate-300 font-medium truncate">Voucher Value</span>
                             <span className="font-bold text-slate-900 dark:text-white tabular-nums shrink-0 whitespace-nowrap">
-                              {activeFaceValueInr ? `₹${grp2(activeFaceValueInr)}` : '—'}
+                              {payableFaceInr ? `₹${grp2(payableFaceInr)}` : '—'}
                             </span>
                           </div>
 
                           <div className="flex items-center justify-between gap-1 text-[9px] min-[400px]:text-[10px]">
                             <span className="text-emerald-700 dark:text-[#4ADE80] font-bold truncate">
-                              Discount{activeDiscount.hasDiscount ? ` (${activeDiscount.percentText})` : ''}
+                              Discount{payableDiscount.hasDiscount ? ` (${payableDiscount.percentText})` : ''}
                             </span>
                             <span className="font-extrabold text-emerald-700 dark:text-[#4ADE80] tabular-nums shrink-0 whitespace-nowrap">
-                              {activeDiscount.hasDiscount
-                                ? `-₹${grp2(activeDiscount.discountInr)}`
+                              {payableDiscount.hasDiscount
+                                ? `-₹${grp2(payableDiscount.discountInr)}`
                                 : '₹0.00'}
                             </span>
                           </div>
@@ -1632,13 +1684,13 @@ export function GiftCardsPage() {
                               >
                                 {customQuoting
                                   ? '…'
-                                  : activePriceInr
-                                    ? `₹${grp2(activePriceInr)}`
+                                  : payableInr
+                                    ? `₹${grp2(payableInr)}`
                                     : '—'}
                               </span>
-                              {!customQuoting && activeUsdt && (
+                              {!customQuoting && payableUsdt && (
                                 <span className="text-[7.5px] min-[400px]:text-[8px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums block mt-0.5 whitespace-nowrap">
-                                  ≈ {dp2(activeUsdt)} USDT
+                                  ≈ {dp2(payableUsdt)} USDT
                                 </span>
                               )}
                             </div>
@@ -1655,18 +1707,20 @@ export function GiftCardsPage() {
 
                   <Button
                     onClick={handleBuyTap}
-                    disabled={!canBuy || buy.isPending}
+                    disabled={!canBuy || batchBuying}
                     className="w-full py-3.5 rounded-2xl font-black bg-gradient-to-r from-[#FFD23F] via-[#FFB31A] to-[#FF9500] hover:brightness-105 text-[#0B0F1A] shadow-[0_6px_22px_rgba(255,179,26,0.38)] hover:shadow-[0_8px_28px_rgba(255,179,26,0.5)] active:scale-[0.985] transition-all text-[13.5px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {buy.isPending ? (
-                      <span>Processing…</span>
+                    {batchBuying ? (
+                      <span>{batchProgress ?? 'Processing…'}</span>
                     ) : (
                       <>
                         <ShoppingCart className="w-4.5 h-4.5 stroke-[2.3]" />
                         <span>
-                          {isCustomSelected && activeLabel
-                            ? `Buy ${activeLabel}`
-                            : `Buy ${selectedProduct.name}`}
+                          {qty > 1
+                            ? `Buy ${qty} ${selectedProduct.name}`
+                            : isCustomSelected && activeLabel
+                              ? `Buy ${activeLabel}`
+                              : `Buy ${selectedProduct.name}`}
                         </span>
                         <ArrowRight className="w-4.5 h-4.5 stroke-[2.6]" />
                       </>
@@ -1680,5 +1734,6 @@ export function GiftCardsPage() {
         </div>
       )}
     </div>
+    </PullToRefresh>
   )
 }

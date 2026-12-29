@@ -12,6 +12,7 @@ import {
 import { OperatorBrandMark } from '@/features/recharge/OperatorBrandMark'
 import { formatOrderDateTime } from '@/features/store/store-adapter'
 import { dp2, grp2 } from './wallet-adapter'
+import { PullToRefresh } from './components/PullToRefresh'
 
 /**
  * The customer's own recharges.
@@ -76,6 +77,7 @@ export function RechargeHistoryPage() {
   const canLoadMore = rows.length === pages * 25
 
   return (
+    <PullToRefresh onRefresh={() => orders.refetch()}>
     <div className="space-y-4 max-w-lg mx-auto w-full pb-24">
       <div className="rounded-[24px] bg-white dark:bg-[#0B0F1A] border border-slate-200 dark:border-[#1E2B45] px-3.5 min-[380px]:px-4 py-3.5 shadow-[0_14px_40px_-14px_rgba(15,23,42,0.18)] dark:shadow-[0_18px_50px_-14px_rgba(0,0,0,0.65)]">
         <div className="flex items-center justify-between gap-2.5">
@@ -217,5 +219,6 @@ export function RechargeHistoryPage() {
         </button>
       )}
     </div>
+    </PullToRefresh>
   )
 }

@@ -10,6 +10,7 @@ import { AdminLoadError } from './AdminLoadError'
 import { AdminModal } from './AdminModal'
 import { AdminFilterTabs, AdminPageHeader, AdminSearchInput, AdminStatCard, AdminStatusPill, AdminToolbar } from './AdminUi'
 import { dp2, grp2 } from '../customer/wallet-adapter'
+import { PullToRefresh } from '../customer/components/PullToRefresh'
 
 /** Engine order vocabulary (PRD §6.6). */
 type OrderFilter =
@@ -58,6 +59,7 @@ export function AdminOrders() {
   if (q.isError) return <AdminLoadError error={q.error} />
 
   return (
+    <PullToRefresh onRefresh={() => q.refetch()}>
     <div className="space-y-6">
       {/* Header */}
       <AdminPageHeader
@@ -358,6 +360,7 @@ export function AdminOrders() {
         )}
       </AdminModal>
     </div>
+    </PullToRefresh>
   )
 }
 

@@ -13,6 +13,7 @@ import {
   Loader2,
   Receipt,
   ExternalLink,
+  ChevronDown,
   ChevronRight,
   AlertCircle,
   QrCode,
@@ -92,6 +93,7 @@ import {
 import { fetchMyRecharges } from '@/features/recharge/recharge-adapter'
 import { fetchQrPayments } from '@/features/pay/pay-adapter'
 import { brandAsset } from '@/features/store/brand-assets'
+import { PullToRefresh } from './components/PullToRefresh'
 
 type Order = {
   id: string
@@ -292,6 +294,16 @@ export function OrdersList() {
               }
 
   return (
+    <PullToRefresh
+      onRefresh={() =>
+        Promise.all([
+          q.refetch(),
+          giftQuery.refetch(),
+          rechargeQuery.refetch(),
+          qrQuery.refetch(),
+        ])
+      }
+    >
     <div className="space-y-4 max-w-lg mx-auto w-full pb-2 overflow-x-clip">
       {/* Top Header */}
       <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
@@ -509,6 +521,7 @@ export function OrdersList() {
         )}
       </div>
     </div>
+    </PullToRefresh>
   )
 }
 
@@ -1128,12 +1141,22 @@ function orderStatusBadge(status: GiftCardOrder['status']) {
   }
 }
 
-function GiftHistoryCode({ order }: { order: GiftCardOrder }) {
+function GiftHistoryCode({
+  order,
+  autoReveal = false,
+}: {
+  order: GiftCardOrder
+  autoReveal?: boolean
+}) {
   const [copiedField, setCopiedField] = useState<'code' | 'pin' | null>(null)
   const [isVisible, setIsVisible] = useState(true)
-  const revealMut = useMutation({
-    mutationFn: () => revealVoucher(order.id),
-    onSuccess: () => setIsVisible(true),
+  const canReveal = order.status === 'COMPLETED' && Boolean(order.hasCode)
+  const codeQuery = useQuery({
+    queryKey: ['store', 'voucher-code', order.id],
+    queryFn: () => revealVoucher(order.id),
+    enabled: autoReveal && canReveal,
+    retry: false,
+    staleTime: Infinity,
   })
 
   function copyValue(text: string, field: 'code' | 'pin') {
@@ -1208,8 +1231,8 @@ function GiftHistoryCode({ order }: { order: GiftCardOrder }) {
   }
 
   // COMPLETED
-  if (revealMut.data && isVisible) {
-    const code = revealMut.data
+  if (codeQuery.data && isVisible) {
+    const code = codeQuery.data
     const expiry = formatVoucherExpiry(code.expiresAt ?? order.expiresAt)
     return (
       <div className="p-3.5 rounded-2xl bg-gradient-to-br from-emerald-50/90 via-white to-emerald-50/40 dark:from-emerald-950/30 dark:via-[#0f172a] dark:to-emerald-950/20 border border-emerald-500/30 space-y-2.5 shadow-2xs">
@@ -1299,6 +1322,19 @@ function GiftHistoryCode({ order }: { order: GiftCardOrder }) {
     )
   }
 
+  // Opening a card starts the reveal immediately. Showing the Reveal button
+  // for that first moment made the hidden-code row flash before the code arrived.
+  if (autoReveal && isVisible && !codeQuery.isError && !codeQuery.data) {
+    return (
+      <div className="p-3 rounded-2xl bg-slate-50/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 flex items-center gap-2.5">
+        <Loader2 className="w-4 h-4 animate-spin text-amber-600 dark:text-[#ffd166] shrink-0" />
+        <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+          Opening voucher…
+        </span>
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-1.5">
       <div className="p-3 rounded-2xl bg-slate-50/90 dark:bg-slate-900/70 border border-dashed border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
@@ -1318,24 +1354,24 @@ function GiftHistoryCode({ order }: { order: GiftCardOrder }) {
         <button
           type="button"
           onClick={() => {
-            if (revealMut.data) {
+            if (codeQuery.data) {
               setIsVisible(true)
             } else {
-              revealMut.mutate()
+              void codeQuery.refetch()
             }
           }}
-          disabled={revealMut.isPending}
+          disabled={codeQuery.isFetching}
           className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#ffd166] to-[#f7a83b] hover:brightness-105 text-slate-950 text-xs font-black flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50 shadow-xs transition-all active:scale-95"
         >
-          {revealMut.isPending ? (
+          {codeQuery.isFetching ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
           ) : (
             <Eye className="w-3.5 h-3.5" />
           )}
-          <span>{revealMut.isPending ? 'Revealing…' : 'Reveal'}</span>
+          <span>{codeQuery.isFetching ? 'Revealing…' : 'Reveal'}</span>
         </button>
       </div>
-      {revealMut.isError && (
+      {codeQuery.isError && (
         <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 px-1">
           Could not reveal code right now. Please tap Reveal again.
         </p>
@@ -1344,10 +1380,21 @@ function GiftHistoryCode({ order }: { order: GiftCardOrder }) {
   )
 }
 
+function orderStillOpen(status: GiftCardOrder['status']): boolean {
+  return status === 'PENDING' || status === 'PROCESSING' || status === 'SOURCING'
+}
+
 export function GiftHistory({ scope = 'vouchers' }: { scope?: 'vouchers' | 'gaming' }) {
   const isGamingScope = scope === 'gaming'
   const [filter, setFilter] = useState<VoucherFilter>('ALL')
-  const q = useQuery({ queryKey: ['store', 'orders'], queryFn: fetchMyVouchers })
+  const [openId, setOpenId] = useState<string | null>(null)
+  const q = useQuery({
+    queryKey: ['store', 'orders'],
+    queryFn: fetchMyVouchers,
+    refetchOnMount: 'always',
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some((order) => orderStillOpen(order.status)) ? 2000 : false,
+  })
   const catQuery = useQuery({
     queryKey: ['store', 'catalogue'],
     queryFn: fetchCatalogue,
@@ -1375,6 +1422,7 @@ export function GiftHistory({ scope = 'vouchers' }: { scope?: 'vouchers' | 'gami
   const backTarget = isGamingScope ? '/customer/game-topup' : '/customer/gift-cards'
 
   return (
+    <PullToRefresh onRefresh={() => q.refetch()}>
     <div className="space-y-4 max-w-lg mx-auto w-full pb-24">
       {/* Header */}
       <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800">
@@ -1523,13 +1571,18 @@ export function GiftHistory({ scope = 'vouchers' }: { scope?: 'vouchers' | 'gami
           const asset = brandAsset(orderBrandKeyword(o.productName))
           const badge = orderStatusBadge(o.status)
           const expiry = formatVoucherExpiry(o.expiresAt)
+          const open = openId === o.id
           return (
             <div
               key={o.id}
               className="rounded-3xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden"
             >
-              <div
-                className="p-3.5 flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800/80"
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-label={`${open ? 'Close' : 'Open'} ${o.productName}`}
+                onClick={() => setOpenId(open ? null : o.id)}
+                className="w-full p-3.5 flex items-start justify-between gap-3 text-left cursor-pointer"
                 style={{ backgroundColor: `${asset.colour}10` }}
               >
                 <div className="flex items-center gap-3 min-w-0">
@@ -1582,6 +1635,12 @@ export function GiftHistory({ scope = 'vouchers' }: { scope?: 'vouchers' | 'gami
                         {expiry.isExpired ? 'Expired' : 'Expires'} {expiry.dateText}
                       </span>
                     ) : null}
+                    {o.status === 'COMPLETED' && !o.hasCode ? (
+                      <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 block truncate">
+                        Delivered to{' '}
+                        <span className="font-mono">{o.gamingUid ?? 'your account'}</span>
+                      </span>
+                    ) : null}
                   </div>
                 </div>
 
@@ -1598,17 +1657,26 @@ export function GiftHistory({ scope = 'vouchers' }: { scope?: 'vouchers' | 'gami
                   <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 font-mono tabular-nums block whitespace-nowrap">
                     {dp2(o.usdtAmount)} USDT
                   </span>
+                  <ChevronDown
+                    className={cn(
+                      'w-4 h-4 ml-auto mt-1 text-slate-400 transition-transform',
+                      open && 'rotate-180 text-amber-600 dark:text-[#ffd166]',
+                    )}
+                  />
                 </div>
-              </div>
+              </button>
 
-              <div className="p-3.5">
-                <GiftHistoryCode order={o} />
-              </div>
+              {open ? (
+                <div className="p-3.5 border-t border-slate-100 dark:border-slate-800/80">
+                  <GiftHistoryCode order={o} autoReveal />
+                </div>
+              ) : null}
             </div>
           )
         })}
       </div>
     </div>
+    </PullToRefresh>
   )
 }
 

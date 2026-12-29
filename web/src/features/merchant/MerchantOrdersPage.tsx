@@ -10,6 +10,7 @@ import { isTerminal } from '../customer/order-actions'
 import { fetchOrders, type OrderDetail } from '../customer/orders-adapter'
 import { merchantAction } from './merchant-actions'
 import { PayeeRequiredBanner } from './components/PayeeRequiredBanner'
+import { PullToRefresh } from '@/features/customer/components/PullToRefresh'
 
 const STATUS_LABEL: Record<string, string> = {
   PAYMENT_SUBMITTED: 'UTR SUBMITTED',
@@ -48,6 +49,7 @@ export function MerchantOrders({ filter: defaultFilter }: { filter?: 'active' | 
   })
 
   return (
+    <PullToRefresh onRefresh={() => orders.refetch()}>
     <div className="space-y-4 max-w-lg mx-auto w-full pb-4 relative">
       {/* Top Header */}
       <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
@@ -210,5 +212,6 @@ export function MerchantOrders({ filter: defaultFilter }: { filter?: 'active' | 
         )}
       </div>
     </div>
+    </PullToRefresh>
   )
 }

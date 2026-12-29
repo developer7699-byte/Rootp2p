@@ -798,3 +798,53 @@ it('opens the game named in ?brand= without a click', async () => {
 
   expect(await screen.findByText(FREE_FIRE_PACK.label)).toBeInTheDocument()
 })
+
+it('buys the chosen quantity as separate gift-card orders', async () => {
+  const user = userEvent.setup()
+  mockFetchCatalogue.mockResolvedValue(catalogue())
+  mockBuyGiftCard
+    .mockResolvedValueOnce(order({ id: 'ord-1' }))
+    .mockResolvedValueOnce(order({ id: 'ord-2' }))
+    .mockResolvedValueOnce(order({ id: 'ord-3' }))
+
+  mount()
+  await user.click(await screen.findByText('Flipkart'))
+  await screen.findByText(FLIPKART_PACK_IN_STOCK.label)
+  await user.click(screen.getByRole('button', { name: /increase quantity/i }))
+  await user.click(screen.getByRole('button', { name: /increase quantity/i }))
+  expect(screen.getByText('≈ 16.50 USDT')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: /buy 3 flipkart/i }))
+
+  expect(await screen.findByText(/3 vouchers ordered/i)).toBeInTheDocument()
+  expect(mockBuyGiftCard).toHaveBeenCalledTimes(3)
+  const keys = mockBuyGiftCard.mock.calls.map((call) => call[1])
+  expect(new Set(keys).size).toBe(3)
+})
+
+it('buys the chosen quantity of a game pack as separate orders', async () => {
+  const user = userEvent.setup()
+  mockFetchCatalogue.mockResolvedValue(topupCatalogue())
+  mockBuyGiftCard
+    .mockResolvedValueOnce(
+      order({ id: 'game-1', productId: 3, gamingUid: '1700000042', hasCode: false }),
+    )
+    .mockResolvedValueOnce(
+      order({ id: 'game-2', productId: 3, gamingUid: '1700000042', hasCode: false }),
+    )
+
+  mountGameTopup()
+  await openTopup(user)
+  await user.click(screen.getByRole('button', { name: /increase quantity/i }))
+  expect(screen.getByText('1.77 USDT')).toBeInTheDocument()
+  await user.type(screen.getByLabelText(/Free Fire Player UID/i), '1700000042')
+  await user.click(screen.getByRole('button', { name: /continue to verify uid/i }))
+  expect(screen.getByText(/× 2/)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: /confirm & pay/i }))
+
+  expect(await screen.findByText(/2 orders placed/i)).toBeInTheDocument()
+  expect(mockBuyGiftCard).toHaveBeenCalledTimes(2)
+  expect(mockBuyGiftCard).toHaveBeenCalledWith(
+    expect.objectContaining({ gamingUid: '1700000042' }),
+    expect.any(String),
+  )
+})

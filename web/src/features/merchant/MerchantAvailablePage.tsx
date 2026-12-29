@@ -9,6 +9,7 @@ import { ApiError } from '@/lib/api'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import { dp2, grp2 } from '@/features/customer/wallet-adapter'
 import { acceptOrder, fetchMerchantFeed, type FeedOrder } from './merchant-orders-adapter'
+import { PullToRefresh } from '@/features/customer/components/PullToRefresh'
 
 export function MerchantAvailable() {
   const qc = useQueryClient()
@@ -74,6 +75,7 @@ export function MerchantAvailable() {
   }
 
   return (
+    <PullToRefresh onRefresh={() => feed.refetch()}>
     <div className="space-y-4 max-w-lg mx-auto w-full pb-4 relative">
       {/* Toast Notification */}
       <ToastNotification message={toastMessage} onClose={() => setToastMessage(null)} />
@@ -182,6 +184,7 @@ export function MerchantAvailable() {
         error={acceptError}
       />
     </div>
+    </PullToRefresh>
   )
 }
 

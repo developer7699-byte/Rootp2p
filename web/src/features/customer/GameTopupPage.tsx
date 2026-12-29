@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -21,7 +21,6 @@ import { newIdempotencyKey } from '@/lib/idempotency'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/copy'
 import {
-  buyGiftCard,
   fetchCatalogue,
   fetchMyVouchers,
   formatOrderDateTime,
@@ -31,7 +30,6 @@ import {
   packDiscountPercent,
   PriceChangedError,
   revealVoucher,
-  type BuyGiftCardInput,
   type Catalogue,
   type GiftCardOrder,
   type GiftCardPack,
@@ -39,6 +37,10 @@ import {
 } from '../store/store-adapter'
 import { brandAsset } from '../store/brand-assets'
 import { VoucherProcessingTimer } from './components/VoucherProcessingTimer'
+import { QuantityStepper } from './components/QuantityStepper'
+import { clampStoreQty, multiplyInr, multiplyUsdt } from '../store/quantity-price'
+import { placeStoreOrders } from '../store/place-store-orders'
+import { PullToRefresh } from './components/PullToRefresh'
 import { dp2, grp2 } from './wallet-adapter'
 
 type Step = 'select' | 'confirm' | 'success'
@@ -76,25 +78,28 @@ export function GameTopupPage() {
   const [priceNotice, setPriceNotice] = useState<string | null>(null)
   const [buyError, setBuyError] = useState<string | null>(null)
   const [order, setOrder] = useState<GiftCardOrder | null>(null)
+  const [placedOrders, setPlacedOrders] = useState<GiftCardOrder[]>([])
+  const [batchNote, setBatchNote] = useState<string | null>(null)
+  const [quantity, setQuantity] = useState(1)
+  const [batchBuying, setBatchBuying] = useState(false)
+  const [batchProgress, setBatchProgress] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
-  const keyRef = useRef<string>(newIdempotencyKey())
+  const keysRef = useRef<string[]>([newIdempotencyKey()])
   const keyOptionRef = useRef<string | null>(null)
-  function keyFor(optionId: string): string {
+  function keysFor(optionId: string, qty: number): string[] {
+    const count = clampStoreQty(qty)
     if (keyOptionRef.current !== null && keyOptionRef.current !== optionId) {
-      keyRef.current = newIdempotencyKey()
+      keysRef.current = []
     }
     keyOptionRef.current = optionId
-    return keyRef.current
+    while (keysRef.current.length < count) keysRef.current.push(newIdempotencyKey())
+    return keysRef.current.slice(0, count)
   }
   function rotateKey() {
-    keyRef.current = newIdempotencyKey()
+    keysRef.current = [newIdempotencyKey()]
     keyOptionRef.current = null
   }
-
-  const buy = useMutation({
-    mutationFn: (v: { input: BuyGiftCardInput; key: string }) => buyGiftCard(v.input, v.key),
-  })
 
   const allProducts = catalogue.data?.products ?? []
   const gamingProducts = useMemo(
@@ -142,11 +147,11 @@ export function GameTopupPage() {
   useEffect(() => {
     if (!isModalOpen) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !buy.isPending) closeModal()
+      if (e.key === 'Escape' && !batchBuying) closeModal()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isModalOpen, buy.isPending])
+  }, [isModalOpen, batchBuying])
 
   const orderId = order?.id ?? null
   const orderStatus = useQuery({
@@ -180,7 +185,10 @@ export function GameTopupPage() {
 
   const reachability = catalogue.data?.reachability
   const rateAvailable = selectedPack?.usdtAmount != null
-  const canBuy = reachability === 'OK' && selectedPack != null && rateAvailable
+  const qty = clampStoreQty(quantity)
+  const payableInr = selectedPack ? multiplyInr(selectedPack.priceInr, qty) : null
+  const payableUsdt = selectedPack?.usdtAmount ? multiplyUsdt(selectedPack.usdtAmount, qty) : null
+  const canBuy = reachability === 'OK' && selectedPack != null && rateAvailable && !batchBuying
 
   function openGameModal(product: GiftCardProduct) {
     setSelectedProductId(product.productId)
@@ -193,6 +201,9 @@ export function GameTopupPage() {
     setPriceNotice(null)
     setBuyError(null)
     setOrder(null)
+    setPlacedOrders([])
+    setBatchNote(null)
+    setQuantity(1)
     setCopied(false)
     setIsModalOpen(true)
   }
@@ -221,6 +232,11 @@ export function GameTopupPage() {
     setPriceNotice(null)
     setBuyError(null)
     setOrder(null)
+    setPlacedOrders([])
+    setBatchNote(null)
+    setQuantity(1)
+    setBatchBuying(false)
+    setBatchProgress(null)
     setCopied(false)
   }
 
@@ -262,60 +278,60 @@ export function GameTopupPage() {
       return
     }
 
+    await placeShownOrders(pack.optionId, { priceInr: pack.priceInr, usdt: shownUsdt })
+  }
+
+  async function placeShownOrders(optionId: string, shown: Quote) {
+    setBatchBuying(true)
+    setBatchProgress(qty > 1 ? `Buying 1 of ${qty}` : null)
     try {
-      const result = await buy.mutateAsync({
-        input: {
-          optionId: pack.optionId,
-          shownPriceInr: pack.priceInr,
-          shownUsdt,
+      const { orders, error } = await placeStoreOrders(
+        {
+          optionId,
+          shownPriceInr: shown.priceInr,
+          shownUsdt: shown.usdt,
+          ...(selectedProduct?.requiresUid ? { gamingUid: uidInput.trim() } : {}),
         },
-        key: keyFor(pack.optionId),
-      })
-      rotateKey()
-      setOrder(result)
-      setStep('success')
-    } catch (err) {
-      if (err instanceof PriceChangedError) {
+        keysFor(optionId, qty),
+        (placed, total) => {
+          if (total > 1) setBatchProgress(`Buying ${Math.min(placed + 1, total)} of ${total}`)
+        },
+      )
+      if (orders.length > 0) {
         rotateKey()
-        setQuote(
-          await quoteAfterPriceChange(pack.optionId, err, {
-            priceInr: pack.priceInr,
-            usdt: shownUsdt,
-          }),
+        await qc.invalidateQueries({ queryKey: ['store', 'orders'] })
+        setPlacedOrders(orders)
+        setOrder(orders[0])
+        setBatchNote(
+          error
+            ? `${orders.length} of ${qty} bought. ${error instanceof Error ? error.message : 'The rest were not charged.'}`
+            : null,
         )
-        setPriceNotice('Price moved while you were choosing. Review the updated rate before confirming.')
+        setStep('success')
+        return
+      }
+      if (error instanceof PriceChangedError) {
+        rotateKey()
+        setQuote(await quoteAfterPriceChange(optionId, error, shown))
+        setPriceNotice(
+          step === 'confirm'
+            ? 'Price moved again. Confirm the updated rate to continue.'
+            : 'Price moved while you were choosing. Review the updated rate before confirming.',
+        )
         setStep('confirm')
         return
       }
-      setBuyError(err instanceof Error ? err.message : 'Top-up failed. Please try again.')
+      setBuyError(error instanceof Error ? error.message : 'Top-up failed. Please try again.')
+    } finally {
+      setBatchBuying(false)
+      setBatchProgress(null)
     }
   }
 
   async function handleConfirmTap() {
     if (!selectedPack || !quote || !canBuy) return
     setBuyError(null)
-    try {
-      const result = await buy.mutateAsync({
-        input: {
-          optionId: selectedPack.optionId,
-          shownPriceInr: quote.priceInr,
-          shownUsdt: quote.usdt,
-          ...(selectedProduct?.requiresUid ? { gamingUid: uidInput.trim() } : {}),
-        },
-        key: keyFor(selectedPack.optionId),
-      })
-      rotateKey()
-      setOrder(result)
-      setStep('success')
-    } catch (err) {
-      if (err instanceof PriceChangedError) {
-        rotateKey()
-        setQuote(await quoteAfterPriceChange(selectedPack.optionId, err, quote))
-        setPriceNotice('Price moved again. Confirm the updated rate to continue.')
-        return
-      }
-      setBuyError(err instanceof Error ? err.message : 'Top-up failed. Please try again.')
-    }
+    await placeShownOrders(selectedPack.optionId, quote)
   }
 
   const handleCopy = () => {
@@ -328,6 +344,7 @@ export function GameTopupPage() {
   const selectedAsset = selectedProduct ? brandAsset(selectedProduct.keyword) : null
 
   return (
+    <PullToRefresh onRefresh={() => catalogue.refetch()}>
     <div className="space-y-4 max-w-xl mx-auto w-full pb-2">
       {/* Header */}
       <div className="pb-2.5 border-b border-slate-100 dark:border-slate-800">
@@ -583,7 +600,7 @@ export function GameTopupPage() {
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-sm animate-in fade-in duration-150"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !buy.isPending) closeModal()
+            if (e.target === e.currentTarget && !batchBuying) closeModal()
           }}
         >
           <div
@@ -628,7 +645,7 @@ export function GameTopupPage() {
               <button
                 type="button"
                 onClick={closeModal}
-                disabled={buy.isPending}
+                disabled={batchBuying}
                 aria-label="Close modal"
                 className="w-8 h-8 rounded-full bg-white/80 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
               >
@@ -637,7 +654,34 @@ export function GameTopupPage() {
             </div>
 
             <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
-              {step === 'success' ? (
+              {step === 'success' && (placedOrders.length > 1 || batchNote) ? (
+                <div className="text-center space-y-4 py-2">
+                  <div className="w-16 h-16 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto ring-8 ring-emerald-500/10">
+                    <CheckCircle2 className="w-8 h-8" />
+                  </div>
+                  <div>
+                    <h4 className="text-base font-black">
+                      {placedOrders.length} {placedOrders.length === 1 ? 'order' : 'orders'} placed
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Each top-up is delivered on its own. Open My Orders to watch them finish.
+                    </p>
+                    {batchNote ? (
+                      <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 mt-2">{batchNote}</p>
+                    ) : null}
+                  </div>
+                  <Link
+                    to="/customer/game-topup/orders"
+                    onClick={closeModal}
+                    className="w-full py-3 rounded-2xl font-black bg-gradient-to-r from-[#ffd166] to-[#f7a83b] text-slate-950 flex items-center justify-center"
+                  >
+                    Open My Orders
+                  </Link>
+                  <Button onClick={closeModal} className="w-full py-3 rounded-2xl font-black bg-emerald-600 text-white">
+                    Done
+                  </Button>
+                </div>
+              ) : step === 'success' ? (
                 <div className="text-center space-y-4 py-1">
                   {currentOrder && (
                     <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400">
@@ -784,6 +828,7 @@ export function GameTopupPage() {
                     <h4 className="text-sm font-black">Confirm your top-up</h4>
                     <p className="text-xs text-slate-500">
                       {selectedProduct.name} — {selectedPack?.label}
+                      {qty > 1 ? ` × ${qty}` : ''}
                     </p>
                   </div>
 
@@ -814,7 +859,7 @@ export function GameTopupPage() {
                         Total USDT to Deduct
                       </span>
                       <span className="text-lg font-black text-[#ffd166] font-mono">
-                        {dp2(quote.usdt)} USDT
+                        {dp2(multiplyUsdt(quote.usdt, qty))} USDT
                       </span>
                     </div>
                     <div className="text-right">
@@ -822,7 +867,7 @@ export function GameTopupPage() {
                         Pack Price
                       </span>
                       <span className="text-base font-black text-white font-mono">
-                        ₹{grp2(quote.priceInr)}
+                        ₹{grp2(multiplyInr(quote.priceInr, qty))}
                       </span>
                     </div>
                   </div>
@@ -835,11 +880,11 @@ export function GameTopupPage() {
 
                   <Button
                     onClick={handleConfirmTap}
-                    disabled={buy.isPending}
+                    disabled={batchBuying}
                     className="w-full py-3.5 rounded-2xl font-black bg-gradient-to-r from-[#ffd166] via-[#f7a83b] to-[#f59e26] text-slate-950 shadow-lg text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    {buy.isPending ? (
-                      <span>Processing…</span>
+                    {batchBuying ? (
+                      <span>{batchProgress ?? 'Processing…'}</span>
                     ) : (
                       <>
                         <span>Confirm &amp; Pay</span>
@@ -939,6 +984,8 @@ export function GameTopupPage() {
                     </div>
                   )}
 
+                  <QuantityStepper value={qty} onChange={setQuantity} disabled={batchBuying} />
+
                   {selectedPack && (
                     <div className="p-3.5 rounded-2xl bg-[#111827] text-white border border-slate-800 flex items-center justify-between gap-2 text-xs shadow-sm">
                       <div>
@@ -946,7 +993,7 @@ export function GameTopupPage() {
                           Total USDT to Deduct
                         </span>
                         <span className="text-base sm:text-lg font-black text-[#ffd166] font-mono mt-0.5 block">
-                          {selectedPack.usdtAmount ? `${dp2(selectedPack.usdtAmount)} USDT` : '—'}
+                          {payableUsdt ? `${dp2(payableUsdt)} USDT` : '—'}
                         </span>
                       </div>
                       <div className="text-right shrink-0">
@@ -954,7 +1001,7 @@ export function GameTopupPage() {
                           Pack Price
                         </span>
                         <span className="text-sm sm:text-base font-black text-white font-mono mt-0.5 block">
-                          ₹{grp2(selectedPack.priceInr)}
+                          {payableInr ? `₹${grp2(payableInr)}` : '—'}
                         </span>
                       </div>
                     </div>
@@ -967,14 +1014,20 @@ export function GameTopupPage() {
 
                   <Button
                     onClick={handleBuyTap}
-                    disabled={!canBuy || buy.isPending}
+                    disabled={!canBuy || batchBuying}
                     className="w-full py-3.5 rounded-2xl font-black bg-gradient-to-r from-[#ffd166] via-[#f7a83b] to-[#f59e26] hover:opacity-95 text-slate-950 shadow-lg text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {buy.isPending ? (
-                      <span>Processing…</span>
+                    {batchBuying ? (
+                      <span>{batchProgress ?? 'Processing…'}</span>
                     ) : (
                       <>
-                        <span>{selectedProduct.requiresUid ? 'Continue to Verify UID' : `Buy ${selectedProduct.name}`}</span>
+                        <span>
+                          {selectedProduct.requiresUid
+                            ? 'Continue to Verify UID'
+                            : qty > 1
+                              ? `Buy ${qty} ${selectedProduct.name}`
+                              : `Buy ${selectedProduct.name}`}
+                        </span>
                         <ArrowRight className="w-4 h-4 stroke-[2.5]" />
                       </>
                     )}
@@ -986,5 +1039,6 @@ export function GameTopupPage() {
         </div>
       )}
     </div>
+    </PullToRefresh>
   )
 }
