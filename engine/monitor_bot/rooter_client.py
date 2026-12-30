@@ -213,6 +213,38 @@ def _get_indian_region_cookies() -> list[dict]:
     ]
 
 
+# CleverTap serves the promo popup that has actually failed live checkouts. The
+# sweep in `dismiss_blocking_overlays` fights it after it renders, and the comment
+# there is honest about losing that race sometimes -- which costs a paid order over
+# an advertisement. Refusing the SDK at the network layer removes the race instead
+# of running it: a script that never downloads has nothing to put over Pay.
+#
+# Matched against the whole URL, not just the host, because the SDK is also served
+# from the vendor's CDN under a `wzrk`-named path. Both markers are vendor names
+# ("wzrk" is Wizrocket, CleverTap's former name) and appear nowhere in Rooter's own
+# URLs, so the width costs nothing here.
+_BLOCKED_REQUEST_MARKERS = ("clevertap", "wzrk")
+
+
+def should_block_request(url: str) -> bool:
+    """True when `url` belongs to the promo-popup vendor and must never load."""
+    lowered = (url or "").lower()
+    return any(marker in lowered for marker in _BLOCKED_REQUEST_MARKERS)
+
+
+async def _refuse_vendor_overlay_requests(route):
+    """Route handler: drop the popup vendor's requests, pass everything else."""
+    try:
+        if should_block_request(route.request.url):
+            await route.abort()
+        else:
+            await route.continue_()
+    except Exception as exc:
+        # A context closing mid-flight makes both calls raise. Letting that
+        # propagate would surface as a failed order rather than a closed page.
+        logger.debug("Route handling skipped harmlessly: %s", exc)
+
+
 class BrowserManager:
     """
     Production shared Chromium manager with Idle RAM Reaper:
@@ -318,6 +350,11 @@ class BrowserManager:
             context_args["storage_state"] = str(storage_path)
 
         context = await browser.new_context(**context_args)
+
+        # Registered before the caller can open a page: the first navigation is
+        # the one that pulls the popup SDK in.
+        await context.route("**/*", _refuse_vendor_overlay_requests)
+
         async with self._lock:
             self._active_contexts += 1
             self._last_used_mono = time.monotonic()

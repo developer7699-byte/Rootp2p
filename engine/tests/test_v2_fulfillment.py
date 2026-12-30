@@ -2175,3 +2175,102 @@ def test_a_wallet_found_short_at_checkout_holds_the_order(tmp_path: Path):
             await rt.db.close()
 
     asyncio.run(_run())
+
+
+def test_the_clevertap_popup_sdk_never_reaches_the_page():
+    """
+    The overlay that broke live checkouts is CleverTap's. Dismissing it after it
+    renders is a race the engine loses often enough to fail paid orders, so the
+    SDK is refused at the network layer and the popup has nothing to render from.
+    """
+    for url in (
+        "https://static.clevertap.com/js/clevertap.min.js",
+        "https://eu1.clevertap-prod.com/defineVars.js",
+        "https://sk1.wzrkt.com/a?t=wzrk",
+        "https://d2r1yp2w7bby2u.cloudfront.net/js/wzrk-popup.js",
+    ):
+        assert rooter_client.should_block_request(url) is True, url
+
+
+def test_rooter_s_own_pages_and_assets_are_never_blocked():
+    """A block list that catches the storefront would fail every order instead."""
+    for url in (
+        "https://shop.rooter.gg/",
+        "https://shop.rooter.gg/product/amazon-shopping-voucher",
+        "https://shop.rooter.gg/_next/static/chunks/main.js",
+        "https://api.rooter.gg/v1/order/create",
+        "https://cdn.rooter.gg/images/amazon.png",
+    ):
+        assert rooter_client.should_block_request(url) is False, url
+
+
+def test_a_malformed_url_is_allowed_rather_than_dropped():
+    """An unparseable URL is not evidence of a tracker; dropping it breaks pages."""
+    assert rooter_client.should_block_request("") is False
+    assert rooter_client.should_block_request("not a url") is False
+
+
+def test_every_context_installs_the_block_before_the_first_page_loads():
+    """
+    Registration is the whole protection: a context without the route still
+    downloads the popup. Proven by driving the handler the context registered.
+    """
+
+    class FakeRequest:
+        def __init__(self, url):
+            self.url = url
+
+    class FakeRoute:
+        def __init__(self, url):
+            self.request = FakeRequest(url)
+            self.aborted = False
+            self.continued = False
+
+        async def abort(self, *_a, **_k):
+            self.aborted = True
+
+        async def continue_(self, *_a, **_k):
+            self.continued = True
+
+    class FakeContext:
+        def __init__(self):
+            self.routes = []
+
+        async def route(self, pattern, handler):
+            self.routes.append((pattern, handler))
+
+        def on(self, *_a, **_k):
+            pass
+
+        async def add_cookies(self, *_a, **_k):
+            pass
+
+        async def add_init_script(self, *_a, **_k):
+            pass
+
+    class FakeBrowser:
+        def __init__(self, ctx):
+            self._ctx = ctx
+
+        async def new_context(self, **_kwargs):
+            return self._ctx
+
+    async def _run():
+        ctx = FakeContext()
+        mgr = rooter_client.BrowserManager()
+        with patch.object(mgr, "get_browser", return_value=FakeBrowser(ctx)):
+            await mgr.new_context()
+
+        assert ctx.routes, "no route was registered on the context"
+        pattern, handler = ctx.routes[0]
+        assert pattern == "**/*", pattern
+
+        blocked = FakeRoute("https://static.clevertap.com/js/clevertap.min.js")
+        await handler(blocked)
+        assert blocked.aborted is True and blocked.continued is False
+
+        allowed = FakeRoute("https://shop.rooter.gg/product/amazon-shopping-voucher")
+        await handler(allowed)
+        assert allowed.continued is True and allowed.aborted is False
+
+    asyncio.run(_run())
