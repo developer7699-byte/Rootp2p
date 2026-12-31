@@ -1174,6 +1174,86 @@ describe('game top-ups', () => {
 });
 
 /**
+ * Tier 3 on, with the accept window pinned rather than defaulted: a later
+ * task moves the default, and an assertion that moves with a setting is an
+ * assertion about the setting.
+ *
+ * Shared by the two blocks below — the one that proves a router failure
+ * reaches the desks, and the one that proves nothing takes the order back off
+ * them afterwards. They are two halves of one path, so they are driven from
+ * one set of figures.
+ */
+const WINDOW_SEC = 300;
+const TIER_3_ON = {
+  'giftcard.tier3Enabled': 1,
+  'giftcard.tier3AcceptWindowSec': WINDOW_SEC,
+};
+
+/**
+ * The router refusing this order outright. Pre-configured before the first
+ * `advance`, so the create reply itself is the FAILED observation and one
+ * pass settles it — exactly what `describe('FAILED')` does.
+ */
+async function failAtRouter(
+  orderId: string,
+  key = BUY_KEY,
+  errorCode: string | null = 'OUT_OF_STOCK',
+): Promise<void> {
+  provider.respond(providerOrderIdFor(key), {
+    state: 'FAILED',
+    code: null,
+    pin: null,
+    errorCode,
+  });
+  await settlement.advance(orderId);
+}
+
+/**
+ * An order the *purchase* path broadcast: out of stock everywhere, and the
+ * customer agreed to the wait. It already carries a sourcing row, written
+ * by `PurchaseService` with the journal that locked the money.
+ */
+async function buyAlreadySourcing(): Promise<string> {
+  const order = await purchase.buy({
+    userId,
+    optionId: `${SOURCE_PACK.keyword}:${SOURCE_PACK.faceValueInr}`,
+    shownPriceInr: SOURCE_PACK.priceInr,
+    shownUsdt: USDT_AMOUNT,
+    sourcing: true,
+    idempotencyKey: SOURCE_KEY,
+  });
+  return order.id;
+}
+
+async function sourcingRows() {
+  return t.db.select().from(schema.giftCardSourcing);
+}
+
+/** Opening balance for a desk, so it can post the bond an accept costs. */
+async function fundDesk(deskUserId: string, amount: string) {
+  const deskAccount = await accounts.ensureAccount(deskUserId, 'USDT');
+  await posting.post({
+    idempotencyKey: `fund-desk-${deskUserId}`,
+    memo: 'desk opening balance',
+    lines: [
+      {
+        accountId: deskAccount,
+        accountType: 'AVAILABLE',
+        direction: 'CREDIT',
+        amount,
+        assetSymbol: 'USDT',
+      },
+      {
+        accountType: 'EXTERNAL',
+        direction: 'DEBIT',
+        amount,
+        assetSymbol: 'USDT',
+      },
+    ],
+  });
+}
+
+/**
  * Tier 3 reached from the other end.
  *
  * `PurchaseService` broadcasts to the desks when the customer agreed to wait
@@ -1183,18 +1263,8 @@ describe('game top-ups', () => {
  * is strictly better than refunding — they still get the card — but only
  * while every guard that made the purchase-time offer safe still holds, so
  * each of those is checked here from the failure side.
- *
- * The window is pinned rather than defaulted: a later task moves the
- * default, and an assertion that moves with a setting is an assertion about
- * the setting.
  */
 describe('router failure falls back to the desks', () => {
-  const WINDOW_SEC = 300;
-  const TIER_3_ON = {
-    'giftcard.tier3Enabled': 1,
-    'giftcard.tier3AcceptWindowSec': WINDOW_SEC,
-  };
-
   let deskId: string;
 
   beforeEach(async () => {
@@ -1206,25 +1276,6 @@ describe('router failure falls back to the desks', () => {
     });
   });
 
-  /**
-   * The router refusing this order outright. Pre-configured before the first
-   * `advance`, so the create reply itself is the FAILED observation and one
-   * pass settles it — exactly what `describe('FAILED')` does.
-   */
-  async function failAtRouter(
-    orderId: string,
-    key = BUY_KEY,
-    errorCode: string | null = 'OUT_OF_STOCK',
-  ): Promise<void> {
-    provider.respond(providerOrderIdFor(key), {
-      state: 'FAILED',
-      code: null,
-      pin: null,
-      errorCode,
-    });
-    await settlement.advance(orderId);
-  }
-
   /** A customer-entered rupee amount: a real order whose `packId` is null. */
   async function buyCustom(): Promise<string> {
     const order = await purchase.buy({
@@ -1235,27 +1286,6 @@ describe('router failure falls back to the desks', () => {
       idempotencyKey: CUSTOM_KEY,
     });
     return order.id;
-  }
-
-  /**
-   * An order the *purchase* path broadcast: out of stock everywhere, and the
-   * customer agreed to the wait. It already carries a sourcing row, written
-   * by `PurchaseService` with the journal that locked the money.
-   */
-  async function buyAlreadySourcing(): Promise<string> {
-    const order = await purchase.buy({
-      userId,
-      optionId: `${SOURCE_PACK.keyword}:${SOURCE_PACK.faceValueInr}`,
-      shownPriceInr: SOURCE_PACK.priceInr,
-      shownUsdt: USDT_AMOUNT,
-      sourcing: true,
-      idempotencyKey: SOURCE_KEY,
-    });
-    return order.id;
-  }
-
-  async function sourcingRows() {
-    return t.db.select().from(schema.giftCardSourcing);
   }
 
   it('broadcasts instead of refunding when the router fails', async () => {
@@ -1317,7 +1347,7 @@ describe('router failure falls back to the desks', () => {
   });
 
   it('refunds when tier 3 is off', async () => {
-    build(null, { 'giftcard.tier3Enabled': 0 });
+    build(null, { ...TIER_3_ON, 'giftcard.tier3Enabled': 0 });
     const orderId = await buyOrder();
 
     await failAtRouter(orderId);
@@ -1375,7 +1405,12 @@ describe('router failure falls back to the desks', () => {
     await expect(balances.balances(accountId)).resolves.toMatchObject({
       LOCKED: USDT_AMOUNT,
     });
-    expect((await rowFor(orderId)).status).toBe('SOURCING');
+    // The loser read the same failure a moment after the winner broadcast it,
+    // which is a terminal report arriving on an order the desks already hold
+    // — so it lands on the held queue rather than settling. The block below
+    // is where that rule is proved; here it is only noted, because this is
+    // the one place in this block where two settles overlap.
+    expect((await rowFor(orderId)).status).toBe('MANUAL_REVIEW');
   });
 
   it('does not insert a second sourcing row for an order that already has one', async () => {
@@ -1425,5 +1460,206 @@ describe('router failure falls back to the desks', () => {
     );
 
     await expect(sourcing.feed(deskId, now)).resolves.toHaveLength(1);
+  });
+});
+
+/**
+ * The hole the fallback opens, and the guard that closes it.
+ *
+ * `fail` leaves a broadcast order's USDT `LOCKED` — that lock is what a desk
+ * accepts a bond against — and `SOURCING` is in neither `TERMINAL` nor
+ * `NOT_TERMINAL`, so the poller walks past it. But the poller is not the only
+ * way in. The engine's signed callback (`internal.controller.ts:150` →
+ * `settleFrom`) and the recharge callback (`recharge-callback.controller.ts:80`
+ * → `advance`) both reach the order directly, and the trigger is ordinary:
+ * we broadcast on a read-back refusal *while the engine still held the order*,
+ * and the engine then reports what it actually did.
+ *
+ * Without a guard that report runs `complete()`, which has no status check of
+ * its own, and spends the very `LOCKED` the desks are holding — so either a
+ * desk delivers against money already gone, or the sourcing sweep's expiry
+ * refund finds nothing to return, which is PRD §6.9 broken.
+ *
+ * So a terminal report on a sourced order goes to the held-orders queue for a
+ * human: we may now hold two cards, and only a person can decide which one the
+ * customer gets. The guard keys on the **sourcing row**, not on the order's
+ * status, and the last two tests are why — `hold()` writes `MANUAL_REVIEW`,
+ * which *is* in `NOT_TERMINAL`, so a status-keyed guard would be undone by its
+ * own first hold.
+ */
+describe('a late provider report on a sourced order', () => {
+  let deskId: string;
+
+  beforeEach(async () => {
+    build(null, TIER_3_ON);
+    deskId = await seedUser(t.pool, 'desk@example.test');
+    await capabilities.grant(deskId, 'GIFT_CARD_SOURCE', {
+      actorId: null,
+      reason: 'trusted desk',
+    });
+  });
+
+  /**
+   * The engine's signed terminal callback for an order it did issue, as
+   * `settleFrom` receives it — a body we are handed, never one we asked for.
+   */
+  function completedCallback(code = 'MOCK-late-1'): ProviderOrder {
+    return {
+      providerOrderId: providerOrderIdFor(BUY_KEY),
+      state: 'COMPLETED',
+      deliveryType: 'VOUCHER',
+      code,
+      pin: null,
+      errorCode: null,
+    };
+  }
+
+  it('holds for a human when the router completes an order already sourcing', async () => {
+    const orderId = await buyOrder();
+    await failAtRouter(orderId);
+    expect((await rowFor(orderId)).status).toBe('SOURCING');
+
+    await settlement.settleFrom(orderId, completedCallback());
+
+    const row = await rowFor(orderId);
+    expect(row.status).toBe('MANUAL_REVIEW');
+    // No settlement journal at all: the purchase's lock is still the only
+    // journal this order has, and the LOCKED the desks are bonded against is
+    // untouched.
+    await expect(journalCount(orderId)).resolves.toBe(1);
+    await expect(
+      journalLegs(`giftcard-complete:${orderId}`),
+    ).resolves.toHaveLength(0);
+    await expect(balances.balances(accountId)).resolves.toMatchObject({
+      LOCKED: USDT_AMOUNT,
+    });
+    // The router's code is not written over the desk's. Sealing it here would
+    // hand the customer a card from a provider that a desk may be about to
+    // supersede, with no journal saying which one was paid for.
+    expect(row.secretCiphertext).toBeNull();
+  });
+
+  it('holds for a human when the router reports FAILED twice', async () => {
+    const orderId = await buyOrder();
+    await failAtRouter(orderId);
+
+    // The same failure read a second time — a sweep overlapping itself, or an
+    // operator poking the order through the internal route.
+    await settlement.advance(orderId);
+
+    expect((await rowFor(orderId)).status).toBe('MANUAL_REVIEW');
+    // Never a second broadcast, and never a refund behind the desks.
+    await expect(sourcingRows()).resolves.toHaveLength(1);
+    await expect(
+      journalLegs(`giftcard-failed:${orderId}`),
+    ).resolves.toHaveLength(0);
+    await expect(balances.balances(accountId)).resolves.toMatchObject({
+      LOCKED: USDT_AMOUNT,
+    });
+  });
+
+  it('leaves the sourcing row alone so the desk keeps its claim', async () => {
+    const orderId = await buyOrder();
+    await failAtRouter(orderId);
+    const [broadcast] = await sourcingRows();
+    await fundDesk(deskId, '20');
+    await sourcing.accept(broadcast.id, deskId, 'accept-late-1', Date.now());
+
+    await settlement.settleFrom(orderId, completedCallback());
+
+    const [row] = await sourcingRows();
+    expect(row.status).toBe('ACCEPTED');
+    expect(row.merchantUserId).toBe(deskId);
+    // The desk's bond stays posted and its delivery clock keeps running: the
+    // admin decides, and until they do the desk's claim is exactly what it
+    // was.
+    expect(row.bondReleasedAt).toBeNull();
+    expect(row.deliverDeadlineAt).not.toBeNull();
+    expect((await rowFor(orderId)).status).toBe('MANUAL_REVIEW');
+  });
+
+  it('never places a router order for a card the desks already hold', async () => {
+    // The purchase-time broadcast: out of stock everywhere, the customer
+    // agreed to wait, and nothing was ever submitted. A stray callback —
+    // `recharge-callback.controller.ts:80` does not guard on the order's
+    // status the way `store.controller.ts:316` does — must not turn that into
+    // a router order for a card a desk is at this moment buying.
+    const orderId = await buyAlreadySourcing();
+    const before = provider.createOrderCalls;
+
+    await settlement.advance(orderId);
+
+    expect(provider.createOrderCalls).toBe(before);
+    const row = await rowFor(orderId);
+    expect(row.providerOrderId).toBeNull();
+    expect(row.status).toBe('SOURCING');
+    await expect(sourcingRows()).resolves.toHaveLength(1);
+  });
+
+  it('still refuses to complete once its own hold has put it back in the poller’s claim', async () => {
+    const orderId = await buyOrder();
+    await failAtRouter(orderId);
+    provider.respond(providerOrderIdFor(BUY_KEY), {
+      state: 'COMPLETED',
+      code: 'MOCK-late-2',
+      pin: null,
+      errorCode: null,
+    });
+
+    await settlement.advance(orderId);
+    expect((await rowFor(orderId)).status).toBe('MANUAL_REVIEW');
+    // MANUAL_REVIEW is in NOT_TERMINAL, so the order really is back in the
+    // poller's claim — this is not a hypothetical second visit.
+    await expect(settlement.pending(10)).resolves.toHaveLength(1);
+
+    await settlement.advance(orderId);
+
+    const row = await rowFor(orderId);
+    expect(row.status).toBe('MANUAL_REVIEW');
+    expect(row.secretCiphertext).toBeNull();
+    await expect(
+      journalLegs(`giftcard-complete:${orderId}`),
+    ).resolves.toHaveLength(0);
+    await expect(balances.balances(accountId)).resolves.toMatchObject({
+      LOCKED: USDT_AMOUNT,
+    });
+  });
+
+  it('refuses a late completion after a desk delivered and the customer complained', async () => {
+    // The one state where the sourcing row is DELIVERED and the order is
+    // back in NOT_TERMINAL: a complaint moves the order to MANUAL_REVIEW and
+    // deliberately leaves the row at DELIVERED, because the delivery did
+    // happen. The customer's LOCKED is already spent by `giftcard-tier3:` at
+    // that point, so a late router COMPLETED would try to debit it twice.
+    await t.pool.query(
+      `INSERT INTO store_brand (slug, name, category, colour, product_id)
+       VALUES ($1, $2, 'Shopping', '#111111', $3)`,
+      [PACK.keyword, PACK.productName, PACK.productId],
+    );
+    const orderId = await buyOrder();
+    await failAtRouter(orderId);
+    const [broadcast] = await sourcingRows();
+    await fundDesk(deskId, '20');
+    const now = Date.now();
+    await sourcing.accept(broadcast.id, deskId, 'accept-late-2', now);
+    await sourcing.deliver(
+      broadcast.id,
+      deskId,
+      { code: 'DESK-CODE-1', pin: null },
+      'deliver-late-1',
+      now,
+    );
+    await sourcing.complain(orderId, userId, now);
+    expect((await rowFor(orderId)).status).toBe('MANUAL_REVIEW');
+
+    await settlement.settleFrom(orderId, completedCallback('MOCK-late-3'));
+
+    expect((await rowFor(orderId)).status).toBe('MANUAL_REVIEW');
+    await expect(
+      journalLegs(`giftcard-complete:${orderId}`),
+    ).resolves.toHaveLength(0);
+    const [row] = await sourcingRows();
+    expect(row.status).toBe('DELIVERED');
+    expect(row.bondReleasedAt).toBeNull();
   });
 });
