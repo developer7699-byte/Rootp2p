@@ -212,6 +212,7 @@ const translations: Record<string, string> = {
   'merchantQuick.limits': 'Limits',
   'merchantQuick.alerts': 'Alerts',
   'merchantQuick.profile': 'Desk Profile',
+  'merchantQuick.giftCardDesk': 'Gift Card Desk',
 
   // Merchant Profile & Preferences
   'merchantProfile.title': 'Merchant Desk Profile',

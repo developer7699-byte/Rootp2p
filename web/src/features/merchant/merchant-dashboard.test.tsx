@@ -10,8 +10,17 @@ vi.mock('@/lib/api', async () => {
 
 import { MerchantHome } from './MerchantDashboardPage'
 import { api } from '@/lib/api'
+import { AuthContext, type AuthContextValue, type SessionUser } from '@/lib/auth'
 
 const mockApi = vi.mocked(api)
+
+const merchantUser: SessionUser = {
+  id: 'm1',
+  email: 'm@b.co',
+  displayName: 'Orbit',
+  roles: ['MERCHANT'],
+  status: 'ACTIVE',
+}
 
 const summary = (over: Record<string, unknown> = {}) => ({
   balances: {
@@ -75,13 +84,16 @@ function engine(opts: {
   })
 }
 
-function renderHome() {
+function renderHome(user: SessionUser | null = merchantUser) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const auth = { user, logout: vi.fn() } as unknown as AuthContextValue
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter>
-        <MerchantHome />
-      </MemoryRouter>
+      <AuthContext.Provider value={auth}>
+        <MemoryRouter>
+          <MerchantHome />
+        </MemoryRouter>
+      </AuthContext.Provider>
     </QueryClientProvider>,
   )
 }
@@ -158,4 +170,40 @@ it('surfaces a wallet failure instead of a silent zero balance', async () => {
   })
   renderHome()
   expect(await screen.findByText(/could not load the desk balance/i)).toBeInTheDocument()
+})
+
+/**
+ * A gift card order neither our stock nor Rooter can serve is broadcast to
+ * desks an admin has granted GIFT_CARD_SOURCE (`/merchant/gift-card-desk`).
+ * Quick Actions is the only reachable surface a desk can click into it from,
+ * so the tile must be a real link there, gated on the session's capability.
+ */
+it('gives a desk holding GIFT_CARD_SOURCE a way into the gift card desk', async () => {
+  engine({})
+  renderHome({ ...merchantUser, capabilities: ['GIFT_CARD_SOURCE'] })
+  expect(await screen.findByRole('link', { name: 'Gift Card Desk' })).toHaveAttribute(
+    'href',
+    '/merchant/gift-card-desk',
+  )
+})
+
+it('hides the gift card desk from a desk without the capability', async () => {
+  engine({})
+  renderHome({ ...merchantUser, capabilities: [] })
+  await screen.findByText('Desk Profile')
+  expect(screen.queryByRole('link', { name: 'Gift Card Desk' })).not.toBeInTheDocument()
+})
+
+it('hides the gift card desk, and does not throw, when the session has no capabilities field at all', async () => {
+  engine({})
+  renderHome(merchantUser)
+  await screen.findByText('Desk Profile')
+  expect(screen.queryByRole('link', { name: 'Gift Card Desk' })).not.toBeInTheDocument()
+})
+
+it('hides the gift card desk, and does not throw, for a null session', async () => {
+  engine({})
+  renderHome(null)
+  await screen.findByText('Desk Profile')
+  expect(screen.queryByRole('link', { name: 'Gift Card Desk' })).not.toBeInTheDocument()
 })

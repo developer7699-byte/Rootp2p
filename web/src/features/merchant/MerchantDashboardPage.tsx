@@ -18,9 +18,11 @@ import {
   EyeOff,
   Wallet,
   RefreshCw,
+  Gift,
 } from 'lucide-react'
 import { UsdtLogo } from '@/components/brand/UsdtLogo'
 import { cn } from '@/lib/utils'
+import { useAuth } from '@/lib/auth'
 import { useBalanceRefresh } from '@/lib/useBalanceRefresh'
 import { AnimatedBalance } from '@/components/ui/AnimatedBalance'
 import { t } from '@/lib/copy'
@@ -46,6 +48,7 @@ import { fetchMerchantDocuments } from './merchant-documents-adapter'
 const NA = '—'
 
 export function MerchantHome() {
+  const { user } = useAuth()
   const [isBalanceVisible, setIsBalanceVisible] = useState(true)
   // The prompt used to fire off a sessionStorage flag set once at signup, so
   // a merchant who dismissed it never saw it again — and it gated nothing
@@ -110,6 +113,29 @@ export function MerchantHome() {
 
   const money = (s: string | undefined, suffix = ' USDT') =>
     s === undefined ? NA : isBalanceVisible ? `${dp2(s)}${suffix}` : '••••'
+
+  // A gift card order neither our stock nor Rooter can serve is broadcast to
+  // desks an admin has granted GIFT_CARD_SOURCE. Quick Actions is the only
+  // reachable "everything else" surface for the merchant panel, so the tile
+  // is appended here rather than left behind a URL nobody can click to.
+  const quickActions: {
+    label: string
+    icon: typeof Store
+    to: string
+    badge?: string
+  }[] = [
+    { label: t('merchantQuick.available') || 'Available', icon: Store, to: '/merchant/available-orders', badge: feedOrders.length > 0 ? `${feedOrders.length}` : undefined },
+    { label: t('merchantQuick.escrows') || 'Escrows', icon: Lock, to: '/merchant/active-orders', badge: activeCount > 0 ? `${activeCount}` : undefined },
+    { label: t('merchantQuick.allOrders') || 'All Orders', icon: History, to: '/merchant/orders' },
+    { label: t('merchantQuick.earnings') || 'Earnings', icon: TrendingUp, to: '/merchant/earnings' },
+    { label: t('merchantQuick.banks') || 'Banks / UPI', icon: Building2, to: '/merchant/payment-methods' },
+    { label: t('merchantQuick.limits') || 'Limits', icon: Sliders, to: '/merchant/settings' },
+    { label: t('merchantQuick.alerts') || 'Alerts', icon: Bell, to: '/merchant/notifications' },
+    { label: t('merchantQuick.profile') || 'Desk Profile', icon: UserCheck, to: '/merchant/profile' },
+    ...(user?.capabilities?.includes('GIFT_CARD_SOURCE')
+      ? [{ label: t('merchantQuick.giftCardDesk') || 'Gift Card Desk', icon: Gift, to: '/merchant/gift-card-desk' }]
+      : []),
+  ]
 
   return (
     <div className="space-y-3.5 sm:space-y-4 max-w-lg mx-auto w-full pb-3 relative">
@@ -395,16 +421,7 @@ export function MerchantHome() {
           </span>
         </div>
         <div className="grid grid-cols-4 gap-y-3 min-[380px]:gap-y-3.5 gap-x-1.5 min-[380px]:gap-x-2">
-          {[
-            { label: t('merchantQuick.available') || 'Available', icon: Store, to: '/merchant/available-orders', badge: feedOrders.length > 0 ? `${feedOrders.length}` : undefined },
-            { label: t('merchantQuick.escrows') || 'Escrows', icon: Lock, to: '/merchant/active-orders', badge: activeCount > 0 ? `${activeCount}` : undefined },
-            { label: t('merchantQuick.allOrders') || 'All Orders', icon: History, to: '/merchant/orders' },
-            { label: t('merchantQuick.earnings') || 'Earnings', icon: TrendingUp, to: '/merchant/earnings' },
-            { label: t('merchantQuick.banks') || 'Banks / UPI', icon: Building2, to: '/merchant/payment-methods' },
-            { label: t('merchantQuick.limits') || 'Limits', icon: Sliders, to: '/merchant/settings' },
-            { label: t('merchantQuick.alerts') || 'Alerts', icon: Bell, to: '/merchant/notifications' },
-            { label: t('merchantQuick.profile') || 'Desk Profile', icon: UserCheck, to: '/merchant/profile' },
-          ].map((item) => (
+          {quickActions.map((item) => (
             <Link
               key={item.to}
               to={item.to}
