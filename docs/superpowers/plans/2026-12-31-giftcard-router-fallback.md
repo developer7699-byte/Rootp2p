@@ -39,18 +39,20 @@
 - Modify: `api/src/store/store.module.ts:251-270` (the `StoreSettlementService` factory)
 - Test: `api/src/store/settlement.service.spec.ts` (harness at ~line 315; new `describe('router failure falls back to the desks')`)
 
+**Test helpers:** the spec file already has `fund`, `buyOrder`, `buyTopup`, `rowFor`, `journalCount`, `journalLegs`, `notificationFor` and `balances.balances(accountId)` (returns `{ AVAILABLE, LOCKED }`). Use them; do not invent new ones. The admin-approval test needs a `SourcingService`, which this spec does not yet construct — build one the way `sourcing.spec.ts:160-180` does.
+
 **Interfaces:**
 - Consumes: `CapabilityService.can` / `.anyoneHolds` (`api/src/capability/capability.service.ts`), `SettingsReader.integer` (`api/src/settings/platform-settings.ts`), `schema.giftCardSourcing`.
 - Produces: `StoreSettlementService` constructor gains two trailing parameters **after** `callbackUrl`: `capabilities: CapabilityService`, `settings: SettingsReader = fixedSettings()`. Every later task and every existing spec constructs it with this signature.
 
-- [ ] **Step 1: Write the failing tests** in `settlement.service.spec.ts`, in a new `describe('router failure falls back to the desks')`. Construct the service with `new CapabilityService(t.db)` and `fixedSettings({ 'giftcard.tier3Enabled': 1 })`, and grant `GIFT_CARD_SOURCE` to a seeded desk user before each.
+- [ ] **Step 1: Write the failing tests** in `settlement.service.spec.ts`, in a new `describe('router failure falls back to the desks')`. Construct the service with `new CapabilityService(t.db)` and `fixedSettings({ 'giftcard.tier3Enabled': 1, 'giftcard.tier3AcceptWindowSec': 300 })` — pin the window rather than leaning on the default, which Task 3 changes, and grant `GIFT_CARD_SOURCE` to a seeded desk user before each.
 
 ```ts
 it('broadcasts instead of refunding when the router fails', async () => {
   // buy a non-UID voucher, then settle against a FAILED provider read
   expect(order.status).toBe('SOURCING')
-  expect(await locked(buyerAccount)).toBe(USDT)        // unchanged, still locked
-  expect(await journalByKey(`giftcard-failed:${order.id}`)).toBeUndefined()
+  expect((await balances.balances(accountId)).LOCKED).toBe(USDT)   // unchanged
+  expect(await journalCount(`giftcard-failed:${order.id}`)).toBe(0)
   const [row] = await t.db.select().from(schema.giftCardSourcing)
   expect(row.orderId).toBe(order.id)
   expect(row.acceptDeadlineAt.getTime()).toBe(now + 300_000)
@@ -64,7 +66,7 @@ it('tells the customer their money is safe', async () => {
 it('refunds a top-up rather than sourcing it', async () => {
   // order carries a gaming_uid
   expect(order.status).toBe('FAILED')
-  expect(await available(buyerAccount)).toBe(USDT)
+  expect((await balances.balances(accountId)).AVAILABLE).toBe(USDT)
 })
 
 it('refunds when tier 3 is off', async () => { /* fixedSettings tier3Enabled: 0 */ })
@@ -130,8 +132,8 @@ git commit -m "feat(store): fall back to merchant desks when the router fails"
 it('holds for a human when the router completes an order already sourcing', async () => {
   // order is SOURCING (Task 1), provider now reports COMPLETED with a code
   expect(order.status).toBe('MANUAL_REVIEW')
-  expect(await journalByKey(`giftcard-complete:${order.id}`)).toBeUndefined()
-  expect(order.secretCipher).toBeNull()        // the router's code is not written over the desk's
+  expect(await journalCount(`giftcard-complete:${order.id}`)).toBe(0)
+  expect(order.secretCiphertext).toBeNull()   // the router's code is not written over the desk's
 })
 
 it('holds for a human when the router reports FAILED twice', async () => {
@@ -190,7 +192,7 @@ it('cancels and refunds a broadcast order whose only desk lost the capability', 
   await capabilities.deny(deskId, 'GIFT_CARD_SOURCE', { actorId: adminId, reason: 'test' })
   await sourcing.sweep(t0 + 900_001)
   expect(order.status).toBe('CANCELLED')
-  expect(await available(buyerAccount)).toBe(USDT)
+  expect((await balances.balances(accountId)).AVAILABLE).toBe(USDT)
 })
 ```
 
@@ -296,12 +298,12 @@ it('reaches a desk when the vault is empty and the router fails', async () => {
   await sourcing.accept(sourcingId, deskId, `accept:${sourcingId}`, now)
   await sourcing.deliver(sourcingId, deskId, { code: 'AMZN-TEST-CODE' }, `deliver:${sourcingId}`, now)
   expect(order.status).toBe('COMPLETED')
-  expect(await locked(buyerAccount)).toBe('0.000000000000000000')
+  expect((await balances.balances(accountId)).LOCKED).toBe('0.000000000000000000')
 })
 
 it('refunds in full when no desk takes it within fifteen minutes', async () => {
   await sourcing.sweep(now + 900_001)
-  expect(await available(buyerAccount)).toBe(USDT)
+  expect((await balances.balances(accountId)).AVAILABLE).toBe(USDT)
 })
 ```
 
