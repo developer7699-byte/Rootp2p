@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { AuditService } from '../audit/audit.service';
 import { CapabilityService } from '../capability/capability.service';
 import * as schema from '../db/schema';
 import { DRIZZLE } from '../ledger/account.service';
@@ -37,6 +38,14 @@ const NOT_TERMINAL: ReadonlyArray<GiftCardOrder['status']> = [
   'PROCESSING',
   'MANUAL_REVIEW',
 ];
+
+/**
+ * The audit action for a router report that arrived after the merchant stage
+ * had already cancelled and refunded the order. Named once because it is
+ * both written and read back — it is this path's own idempotency key. See
+ * {@link StoreSettlementService.noteLateReport}.
+ */
+const LATE_REPORT_ACTION = 'GIFT_CARD_LATE_PROVIDER_REPORT';
 
 /**
  * Settling a gift card order against whatever the provider now says (Task 8,
@@ -111,6 +120,19 @@ export class StoreSettlementService {
      * customer's money against a promise nobody can keep.
      */
     private readonly capabilities: CapabilityService,
+    /**
+     * Two moments on the tier 3 path are decisions rather than observations,
+     * and both are taken with nobody watching: handing a customer's locked
+     * funds to the desks, and filing a router report on an order whose money
+     * question is already closed. Neither has an actor, which is exactly why
+     * each needs a row saying what the clock decided and when.
+     *
+     * Written inside the caller's transaction — see `AuditService.record` —
+     * because both are reached from deep inside `advance`'s one transaction
+     * and an audit row that outlived its rollback would describe an order
+     * that was never touched.
+     */
+    private readonly audit: AuditService,
     /**
      * `giftcard.tier3Enabled` and `giftcard.tier3AcceptWindowSec`. Defaulted,
      * unlike `callbackUrl`, because the registry's own defaults are the
@@ -320,6 +342,13 @@ export class StoreSettlementService {
     // description of the situation: we may now hold two cards, and only a
     // person can decide which one the customer gets and what becomes of the
     // other.
+    //
+    // With one exception, and `hold` owns it rather than this guard: an
+    // order the merchant stage already cancelled and refunded stays
+    // `CANCELLED` and is merely recorded. A human is still told, because a
+    // card we paid for may need recovering — but the customer's money
+    // question is closed, and reopening a refunded order into a review state
+    // nothing can close is not protection. See {@link noteLateReport}.
     //
     // Keyed on the sourcing row rather than on `row.status`, and that is
     // load-bearing twice over. `hold` writes `MANUAL_REVIEW`, which is in
@@ -794,9 +823,20 @@ export class StoreSettlementService {
     errorCode: string | null,
   ): Promise<GiftCardOrder> {
     const now = Date.now();
-    const windowSec = await this.settings.integer(
+    const acceptSec = await this.settings.integer(
       'giftcard.tier3AcceptWindowSec',
     );
+    // The deliver window is read for the message, not for the row: the
+    // sourcing row carries only the accept deadline, because the delivery
+    // clock does not start until a desk takes the order. But the figure the
+    // customer is owed is the whole wait, and that is both windows —
+    // `PurchaseService.sourcingOffer` quotes exactly this sum to the customer
+    // who agrees to sourcing at checkout, and a customer who arrives here
+    // after a router failure is waiting for the same two clocks.
+    const deliverSec = await this.settings.integer(
+      'giftcard.tier3DeliverWindowSec',
+    );
+    const etaMinutes = Math.ceil((acceptSec + deliverSec) / 60);
 
     const [updated] = await tx
       .update(schema.giftCardOrder)
@@ -806,23 +846,55 @@ export class StoreSettlementService {
 
     await tx.insert(schema.giftCardSourcing).values({
       orderId: row.id,
-      acceptDeadlineAt: new Date(now + windowSec * 1000),
+      acceptDeadlineAt: new Date(now + acceptSec * 1000),
       createdAt: new Date(now),
       updatedAt: new Date(now),
     });
 
+    // Nobody pressed anything to get here — a provider timed out and a clock
+    // decided to hand a customer's locked funds to the desks. `accept`,
+    // `deliver` and a complaint resolution all leave a row; the step that
+    // starts all three left none, so the only trace of why an order went to
+    // tier 3 was a status change and a provider error code.
+    //
+    // No cost figure and no USDT amount: the audit trail is read by support
+    // screens, and the margin leaks through an audit row just the same
+    // (`PurchaseService.buy` takes the same care).
+    await this.audit.record(
+      {
+        // The platform's own clock, not a person. `AuditService` allows a
+        // null actor precisely for the automated decisions.
+        actorId: null,
+        action: 'GIFT_CARD_SOURCING_BROADCAST',
+        entity: 'gift_card_order',
+        entityId: row.id,
+        reason: 'the router could not issue this card, so it went to the desks',
+        newValue: {
+          errorCode,
+          previousStatus: row.status,
+          acceptWindowSec: acceptSec,
+          deliverWindowSec: deliverSec,
+        },
+      },
+      tx,
+    );
+
     // The one thing this customer needs to hear. They paid, the screen has
     // said "in progress" ever since, and the honest version of what just
     // happened is that it is taking longer and their money has not gone
-    // anywhere. The clock is deliberately not quoted: the accept window is
-    // only the first of tier 3's two, and a figure that understates the wait
-    // is worse than no figure.
+    // anywhere.
+    //
+    // The figure quoted is both windows added together, never the accept
+    // window alone — that is the number the customer is actually waiting
+    // through, and it is the same arithmetic `sourcingOffer` shows the
+    // customer who agrees to sourcing at checkout. Two customers in the same
+    // queue being told two different waits is the drift this avoids.
     await this.notifications.post(
       {
         userId: row.userId,
         type: 'GIFT_CARD',
         title: 'Finding a seller for your gift card',
-        body: `Our supplier could not issue your ${row.productName} ${row.packLabel} just now, so we are finding you a seller instead. Your money is safe — it stays held against this order, and if nobody can fill it in time every USDT comes straight back to your available balance.`,
+        body: `Our supplier could not issue your ${row.productName} ${row.packLabel} just now, so we are finding you a seller instead — usually about ${etaMinutes} minutes. Your money is safe: it stays held against this order, and if nobody can fill it in time every USDT comes straight back to your available balance.`,
         email: true,
       },
       tx,
@@ -846,6 +918,13 @@ export class StoreSettlementService {
     row: GiftCardOrder,
     deliveryType: ProviderOrder['deliveryType'],
   ): Promise<GiftCardOrder> {
+    // A cancelled order has no money question left for a hold to protect,
+    // and `MANUAL_REVIEW` is the wrong place to put one: see
+    // {@link noteLateReport}.
+    if (row.status === 'CANCELLED') {
+      return this.noteLateReport(tx, row, deliveryType);
+    }
+
     const alreadyHeld = row.status === 'MANUAL_REVIEW';
     if (alreadyHeld) {
       return row;
@@ -876,11 +955,112 @@ export class StoreSettlementService {
     return updated;
   }
 
+  /**
+   * A terminal router report on an order the merchant stage already closed
+   * and refunded. The order stays `CANCELLED`; nothing but an audit row and
+   * an admin notification is written.
+   *
+   * It used to go to `MANUAL_REVIEW` with every other late report, and that
+   * was a trap rather than a safeguard. `MANUAL_REVIEW` exists to stop money
+   * moving while a human decides, and there is nothing here for it to stop:
+   * `cancelExpired` has already returned every USDT to the customer and
+   * cancelled both the order and its sourcing row. What `MANUAL_REVIEW` did
+   * instead was reopen a closed order into a state **nothing could close**.
+   * `SourcingService.sweep` keys on the sourcing row, which is `CANCELLED`
+   * and therefore ignored; `resolveHeldOrder` refuses any order carrying a
+   * sourcing row; and `MANUAL_REVIEW` is in `NOT_TERMINAL`, so `pending()`
+   * handed the order back every sweep, forever, each pass calling the
+   * provider again about an order no route could act on. The customer's
+   * history flipped from "Cancelled · Returned to wallet" to "Held for
+   * review · USDT safe" days after they had been paid, and the admin
+   * notification told them funds were locked that were not.
+   *
+   * What is actually left is a question about *our* money, not the
+   * customer's: the provider may have issued a card we paid for and nobody
+   * is now buying. That is a thing to recover, so it is recorded and an
+   * admin is told — but it is not a reason to reopen the customer's order.
+   *
+   * **Idempotent on the audit row.** The engine retries its callback, an
+   * operator can re-fire one, and `CANCELLED` is in neither `TERMINAL` nor
+   * `NOT_TERMINAL` so nothing upstream short-circuits a repeat. A second
+   * report writes nothing and notifies nobody — the same discipline
+   * `hold`'s `alreadyHeld` check applies one branch up, keyed on the one
+   * durable trace this path leaves.
+   */
+  private async noteLateReport(
+    tx: Db,
+    row: GiftCardOrder,
+    deliveryType: ProviderOrder['deliveryType'],
+  ): Promise<GiftCardOrder> {
+    const [seen] = await tx
+      .select({ id: schema.auditLog.id })
+      .from(schema.auditLog)
+      .where(
+        and(
+          eq(schema.auditLog.action, LATE_REPORT_ACTION),
+          eq(schema.auditLog.entity, 'gift_card_order'),
+          eq(schema.auditLog.entityId, row.id),
+        ),
+      )
+      .limit(1);
+    if (seen) return row;
+
+    await this.audit.record(
+      {
+        actorId: null,
+        action: LATE_REPORT_ACTION,
+        entity: 'gift_card_order',
+        entityId: row.id,
+        reason:
+          'the supplier reported on an order the merchant stage had already cancelled and refunded',
+        newValue: {
+          orderStatus: row.status,
+          providerOrderId: row.providerOrderId,
+          deliveryType,
+        },
+      },
+      tx,
+    );
+
+    for (const adminId of await this.superAdmins(tx)) {
+      await this.notifications.post(
+        {
+          userId: adminId,
+          type: 'GIFT_CARD',
+          title: 'Supplier reported on a cancelled gift card order',
+          body: `Order ${row.id} (${row.productName} ${row.packLabel}) was cancelled and the customer refunded in full before the supplier reported on it. The order stays cancelled and no further money moves — the customer already has theirs back. If the supplier did issue a card it is ours to recover from them, not the customer's to be charged for.`,
+        },
+        tx,
+      );
+    }
+
+    return row;
+  }
+
+  /**
+   * A non-terminal provider report changes the order's status and nothing
+   * else — but only for an order whose status is still the provider's to
+   * describe.
+   *
+   * `SOURCING` and `CANCELLED` are not. Both belong to the merchant stage,
+   * whose row owns every clock and every ending from the moment `broadcast`
+   * writes it, and the engine knows nothing about either. Letting a
+   * `PENDING`/`PROCESSING` callback through rewrote "Finding a seller" back
+   * to "In progress" on an order the desks were actively filling, and
+   * rewrote a refunded, cancelled order to `PENDING` — which also put it
+   * back in `pending()`'s rotation showing "In progress · USDT safe" to a
+   * customer who had been paid days earlier. No money moved either way; the
+   * screen simply lied, which on a money product is its own kind of damage.
+   *
+   * Terminal reports on those two orders do not come here at all — `apply`'s
+   * sourcing guard takes them first.
+   */
   private async statusOnly(
     tx: Db,
     row: GiftCardOrder,
     state: 'PENDING' | 'PROCESSING',
   ): Promise<GiftCardOrder> {
+    if (row.status === 'SOURCING' || row.status === 'CANCELLED') return row;
     if (row.status === state) return row;
 
     const [updated] = await tx

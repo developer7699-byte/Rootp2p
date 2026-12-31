@@ -158,6 +158,7 @@ beforeEach(async () => {
     notifications,
     null,
     capabilities,
+    new AuditService(t.db),
     settings,
   );
 

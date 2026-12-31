@@ -389,6 +389,7 @@ function build(
     notifications,
     callbackUrl,
     capabilities,
+    new AuditService(t.db),
     settings,
   );
   // The desks' own half of tier 3, on the same settings as the service that
@@ -1184,9 +1185,19 @@ describe('game top-ups', () => {
  * one set of figures.
  */
 const WINDOW_SEC = 300;
+/**
+ * Pinned for the same reason the accept window is, and needed here because
+ * the fallback notification quotes the **sum** of the two — the whole wait,
+ * not the first clock of it. Both figures are the test's, so "15 minutes"
+ * below is arithmetic this file can be held to rather than a default it
+ * happens to agree with today.
+ */
+const DELIVER_WINDOW_SEC = 600;
+const ETA_MINUTES = (WINDOW_SEC + DELIVER_WINDOW_SEC) / 60;
 const TIER_3_ON = {
   'giftcard.tier3Enabled': 1,
   'giftcard.tier3AcceptWindowSec': WINDOW_SEC,
+  'giftcard.tier3DeliverWindowSec': DELIVER_WINDOW_SEC,
 };
 
 /**
@@ -1320,7 +1331,7 @@ describe('router failure falls back to the desks', () => {
     );
   });
 
-  it('tells the customer their money is safe', async () => {
+  it('tells the customer their money is safe, and how long', async () => {
     const orderId = await buyOrder();
 
     await failAtRouter(orderId);
@@ -1328,6 +1339,61 @@ describe('router failure falls back to the desks', () => {
     const n = await notificationFor(userId);
     expect(n.title).toBe('Finding a seller for your gift card');
     expect(n.body).toMatch(/money is safe/i);
+    // The figure the spec asks for twice, and the one `sourcingOffer` quotes
+    // to a customer who agrees to sourcing at checkout. Without it the two
+    // doors into the same queue told two different stories: one "about 15
+    // minutes", the other an unbounded "we are finding you a seller".
+    expect(n.body).toMatch(new RegExp(`about ${ETA_MINUTES} minutes`, 'i'));
+  });
+
+  it('quotes both clocks, not just the accept window', async () => {
+    // The discriminating case: windows that do not add up to the default 15,
+    // and whose first clock alone would read as a different number. A
+    // notification built from the accept window would say 2 minutes here.
+    build(null, {
+      ...TIER_3_ON,
+      'giftcard.tier3AcceptWindowSec': 120,
+      'giftcard.tier3DeliverWindowSec': 180,
+    });
+    const orderId = await buyOrder();
+
+    await failAtRouter(orderId);
+
+    expect((await notificationFor(userId)).body).toMatch(/about 5 minutes/i);
+  });
+
+  it('records the broadcast in the audit trail', async () => {
+    // Nobody pressed anything to get here — a clock handed a customer's
+    // locked funds to the desks. `accept`, `deliver` and a complaint
+    // resolution all leave a row; the step that starts all three left none.
+    const orderId = await buyOrder();
+
+    await failAtRouter(orderId);
+
+    const rows = await t.pool.query<{
+      action: string;
+      actor_id: string | null;
+      entity: string;
+      entity_id: string;
+      new_value: { errorCode: string | null; previousStatus: string };
+    }>(
+      `SELECT action, actor_id, entity, entity_id, new_value
+         FROM audit_log WHERE entity_id = $1 ORDER BY created_at`,
+      [orderId],
+    );
+    const broadcast = rows.rows.find(
+      (r) => r.action === 'GIFT_CARD_SOURCING_BROADCAST',
+    );
+    expect(broadcast).toBeDefined();
+    // The platform's clock, not a person.
+    expect(broadcast!.actor_id).toBeNull();
+    expect(broadcast!.entity).toBe('gift_card_order');
+    expect(broadcast!.new_value.errorCode).toBe('OUT_OF_STOCK');
+    // No cost figure and no USDT amount — an audit row is read by support
+    // screens, and the margin leaks through one just the same.
+    expect(JSON.stringify(broadcast!.new_value)).not.toMatch(
+      /providerCost|usdtAmount/,
+    );
   });
 
   it('refunds a top-up rather than sourcing it', async () => {
@@ -1359,11 +1425,21 @@ describe('router failure falls back to the desks', () => {
     await expect(sourcingRows()).resolves.toHaveLength(0);
   });
 
-  it('refunds when no desk holds GIFT_CARD_SOURCE', async () => {
+  it('refunds when the only approved desk has been denied', async () => {
     // Locking a customer's money against a card nobody is approved to source
     // is worse than handing it back — the same test `sourcingDecision` makes
     // before it ever offers the wait.
-    await capabilities.revoke(deskId, 'GIFT_CARD_SOURCE', 'ALLOW');
+    //
+    // `deny`, not `revoke`. This used to revoke, which deletes the ALLOW row
+    // outright — a state an operator cannot reach: the admin users screen
+    // offers grant and deny and nothing else. So the refusal was proven for
+    // a mechanism nobody has, while the one an admin actually presses left
+    // `anyoneHolds` answering true and every failed order still broadcasting
+    // into a room where `assertMaySource` refused the only desk in it.
+    await capabilities.deny(deskId, 'GIFT_CARD_SOURCE', {
+      actorId: null,
+      reason: 'desk suspended',
+    });
     const orderId = await buyOrder();
 
     await failAtRouter(orderId);
@@ -1508,10 +1584,14 @@ describe('router failure falls back to the desks', () => {
  */
 describe('a late provider report on a sourced order', () => {
   let deskId: string;
+  /** Somebody has to be on the other end of the held-queue notification. */
+  let adminId: string;
 
   beforeEach(async () => {
     build(null, TIER_3_ON);
     deskId = await seedUser(t.pool, 'desk@example.test');
+    adminId = await seedUser(t.pool, 'late-report-admin@example.test');
+    await grantRole(adminId, 'SUPER_ADMIN');
     await capabilities.grant(deskId, 'GIFT_CARD_SOURCE', {
       actorId: null,
       reason: 'trusted desk',
@@ -1681,7 +1761,7 @@ describe('a late provider report on a sourced order', () => {
     expect(row.status).toBe('DELIVERED');
     expect(row.bondReleasedAt).toBeNull();
   });
-  it('refuses a late completion after the sweep cancelled the sourcing and refunded', async () => {
+  it('leaves a cancelled, refunded order cancelled and records the conflict', async () => {
     // The sourcing is finished and the customer has their money back, so on
     // the face of it the desks are out and ordinary settlement could resume.
     // It cannot. `complete()` debits `LOCKED`, and `postDebit` compares the
@@ -1705,7 +1785,15 @@ describe('a late provider report on a sourced order', () => {
 
     await settlement.settleFrom(orderId, completedCallback('MOCK-late-4'));
 
-    expect((await rowFor(orderId)).status).toBe('MANUAL_REVIEW');
+    // Still cancelled. It used to become MANUAL_REVIEW, and that was a trap
+    // rather than a safeguard: `sweep` keys on the sourcing row, which is
+    // CANCELLED and ignored; `resolveHeldOrder` refuses any order carrying a
+    // sourcing row; and MANUAL_REVIEW is in NOT_TERMINAL, so the poller
+    // re-read this order from the provider every pass, forever, with no
+    // route able to close it — while the customer's history flipped from
+    // "Cancelled · Returned to wallet" to "Held for review · USDT safe" days
+    // after they had been paid.
+    expect((await rowFor(orderId)).status).toBe('CANCELLED');
     await expect(
       journalLegs(`giftcard-complete:${orderId}`),
     ).resolves.toHaveLength(0);
@@ -1716,5 +1804,109 @@ describe('a late provider report on a sourced order', () => {
       LOCKED: USDT_AMOUNT,
     });
     expect((await rowFor(liveOrderId)).status).toBe('PENDING');
+
+    // Not silently dropped, either: the provider may have issued a card we
+    // paid for, and that is ours to recover.
+    const audits = await t.pool.query<{ actor_id: string | null }>(
+      `SELECT actor_id FROM audit_log
+        WHERE entity_id = $1 AND action = 'GIFT_CARD_LATE_PROVIDER_REPORT'`,
+      [orderId],
+    );
+    expect(audits.rows).toHaveLength(1);
+    expect(audits.rows[0].actor_id).toBeNull();
+
+    // And the SUPER_ADMIN is told the truth about the money. The old body
+    // said "The customer's funds stay locked", which on a refunded order is
+    // simply false.
+    const adminNote = await notificationFor(adminId);
+    expect(adminNote.title).toMatch(/cancelled/i);
+    expect(adminNote.body).not.toMatch(/stay locked/i);
+    expect(adminNote.body).toMatch(/refunded in full/i);
+  });
+
+  it('does not re-notify when the same late report arrives twice', async () => {
+    // The engine retries its callback and an operator can re-fire one, and
+    // CANCELLED is in neither TERMINAL nor NOT_TERMINAL, so nothing upstream
+    // short-circuits the repeat. The audit row is this path's own
+    // idempotency key.
+    const orderId = await buyOrder();
+    await failAtRouter(orderId);
+    const [broadcast] = await sourcingRows();
+    await sourcing.sweep(broadcast.acceptDeadlineAt.getTime() + 1);
+
+    await settlement.settleFrom(orderId, completedCallback('MOCK-late-5'));
+    await settlement.settleFrom(orderId, completedCallback('MOCK-late-5'));
+
+    const audits = await t.pool.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM audit_log
+        WHERE entity_id = $1 AND action = 'GIFT_CARD_LATE_PROVIDER_REPORT'`,
+      [orderId],
+    );
+    expect(audits.rows[0].n).toBe('1');
+    const notes = await t.pool.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM notification WHERE user_id = $1`,
+      [adminId],
+    );
+    expect(notes.rows[0].n).toBe('1');
+    expect((await rowFor(orderId)).status).toBe('CANCELLED');
+  });
+
+  it('keeps a cancelled order out of the poller for good', async () => {
+    // The other half of the old trap: MANUAL_REVIEW put a refunded order
+    // back in `pending()`, so every sweep called `provider.readOrder` on an
+    // order nobody could act on.
+    const orderId = await buyOrder();
+    await failAtRouter(orderId);
+    const [broadcast] = await sourcingRows();
+    await sourcing.sweep(broadcast.acceptDeadlineAt.getTime() + 1);
+
+    await settlement.settleFrom(orderId, completedCallback('MOCK-late-6'));
+
+    await expect(settlement.pending(10)).resolves.toHaveLength(0);
+  });
+
+  it('does not rewrite a cancelled order back to PENDING', async () => {
+    // A non-terminal report moves no money, so this is purely what the
+    // customer's screen says — and it said "In progress · USDT safe" about
+    // an order that had been refunded days earlier.
+    const orderId = await buyOrder();
+    await failAtRouter(orderId);
+    const [broadcast] = await sourcingRows();
+    await sourcing.sweep(broadcast.acceptDeadlineAt.getTime() + 1);
+
+    await settlement.settleFrom(orderId, {
+      providerOrderId: providerOrderIdFor(BUY_KEY),
+      state: 'PROCESSING',
+      deliveryType: 'VOUCHER',
+      code: null,
+      pin: null,
+      errorCode: null,
+    });
+
+    expect((await rowFor(orderId)).status).toBe('CANCELLED');
+    await expect(settlement.pending(10)).resolves.toHaveLength(0);
+  });
+
+  it('does not rewrite a SOURCING order back to PROCESSING', async () => {
+    // "Finding a seller" is the merchant stage's word, and the engine knows
+    // nothing about that stage. Reverting it to "In progress" while a desk
+    // is actively buying the card tells the customer the wrong thing about
+    // who has their order.
+    const orderId = await buyOrder();
+    await failAtRouter(orderId);
+
+    await settlement.settleFrom(orderId, {
+      providerOrderId: providerOrderIdFor(BUY_KEY),
+      state: 'PROCESSING',
+      deliveryType: 'VOUCHER',
+      code: null,
+      pin: null,
+      errorCode: null,
+    });
+
+    expect((await rowFor(orderId)).status).toBe('SOURCING');
+    // And the desks still hold it, untouched.
+    const [row] = await sourcingRows();
+    expect(row.status).toBe('BROADCAST');
   });
 });

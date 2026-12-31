@@ -256,6 +256,7 @@ function makeEngineAdminClient(): EngineAdminClient | null {
         posting: PostingService,
         notifications: NotificationService,
         capabilities: CapabilityService,
+        audit: AuditService,
         settings: PlatformSettingsService,
       ) =>
         new StoreSettlementService(
@@ -273,6 +274,10 @@ function makeEngineAdminClient(): EngineAdminClient | null {
           // broadcasts and the service that serves the broadcast must read
           // one set of windows and one approval list.
           capabilities,
+          // The same audit service every other tier 3 step writes through,
+          // so a broadcast sits in one trail beside the accept and the
+          // delivery it leads to.
+          audit,
           settings,
         ),
       inject: [
@@ -282,6 +287,7 @@ function makeEngineAdminClient(): EngineAdminClient | null {
         PostingService,
         NotificationService,
         CapabilityService,
+        AuditService,
         PlatformSettingsService,
       ],
     },
