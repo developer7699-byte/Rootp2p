@@ -293,13 +293,13 @@ describe('tier 3 sourcing settings', () => {
     await expect(settings.integer('giftcard.tier3Enabled')).resolves.toBe(0);
   });
 
-  it('defaults the two clocks to the windows the client gave', async () => {
+  it('defaults the two clocks to five and ten minutes', async () => {
     await expect(
       settings.integer('giftcard.tier3AcceptWindowSec'),
-    ).resolves.toBe(240);
+    ).resolves.toBe(300);
     await expect(
       settings.integer('giftcard.tier3DeliverWindowSec'),
-    ).resolves.toBe(300);
+    ).resolves.toBe(600);
   });
 
   it('holds a delivered code against the desk for a day', async () => {

@@ -227,7 +227,10 @@ describe('the offer', () => {
     const err = await rejection(buy());
 
     expect(err).toBeInstanceOf(ConflictException);
-    expect((err as ConflictException).getResponse()).toMatchObject({
+    const body = (err as ConflictException).getResponse() as {
+      message: string;
+    };
+    expect(body).toMatchObject({
       code: 'SOURCING_AVAILABLE',
       optionId: 'amazon:500.00',
       priceInr: PRICE,
@@ -235,6 +238,10 @@ describe('the offer', () => {
       // Both clocks, because that is the wait being agreed to.
       etaSeconds: 900,
     });
+    // The sentence a customer actually reads has no protection of its own —
+    // guard it here so a future change to the template or the rounding
+    // can't drift from the two clocks above in silence.
+    expect(body.message).toMatch(/about 15 minutes/);
     // An offer is a refusal: nothing written, nothing charged.
     expect(await counts()).toEqual({ orders: 0, journals: 0 });
     await expect(balances.balances(accountId)).resolves.toMatchObject({
