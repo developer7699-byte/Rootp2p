@@ -233,7 +233,7 @@ describe('the offer', () => {
       priceInr: PRICE,
       usdtAmount: USDT,
       // Both clocks, because that is the wait being agreed to.
-      etaSeconds: 540,
+      etaSeconds: 900,
     });
     // An offer is a refusal: nothing written, nothing charged.
     expect(await counts()).toEqual({ orders: 0, journals: 0 });
@@ -252,7 +252,7 @@ describe('the offer', () => {
   it('refuses as out of stock when no desk may source', async () => {
     // Promising to find a card that nobody is allowed to go and buy is
     // worse than the wall it replaced: the money would lock and come back
-    // four minutes later.
+    // five minutes later.
     await capabilities.deny(deskId, 'GIFT_CARD_SOURCE', {
       actorId: null,
       reason: 'desk suspended',

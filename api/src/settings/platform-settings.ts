@@ -316,26 +316,26 @@ export const PLATFORM_SETTINGS = {
   },
   'giftcard.tier3AcceptWindowSec': {
     kind: 'INTEGER',
-    default: 240,
+    default: 300,
     min: 30,
     max: 1800,
     description:
       'How long every eligible desk has to take a sourcing order before it ' +
-      'is cancelled and the customer refunded in full. The customer is ' +
-      'watching a clock for this long plus the delivery window, and was ' +
-      'shown the total before agreeing, so raising it makes a promise ' +
-      'somebody already accepted longer.',
+      'is cancelled and the customer refunded in full. Five minutes. The ' +
+      'customer is watching a clock for this long plus the delivery ' +
+      'window, and was shown the total before agreeing, so raising it ' +
+      'makes a promise somebody already accepted longer.',
   },
   'giftcard.tier3DeliverWindowSec': {
     kind: 'INTEGER',
-    default: 300,
+    default: 600,
     min: 60,
     max: 3600,
     description:
       'How long the desk that took an order has to go and buy the card and ' +
-      'hand over its code. Running out cancels the order, refunds the ' +
-      'customer in full and returns the desk its bond untouched — a missed ' +
-      'clock is not a penalty.',
+      'hand over its code. Ten minutes. Running out cancels the order, ' +
+      'refunds the customer in full and returns the desk its bond ' +
+      'untouched — a missed clock is not a penalty.',
   },
   'giftcard.tier3ComplaintWindowHours': {
     kind: 'INTEGER',

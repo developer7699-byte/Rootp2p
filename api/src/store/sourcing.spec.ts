@@ -423,7 +423,7 @@ describe('the race', () => {
     const id = await broadcast();
 
     await expect(
-      sourcing.accept(id, deskId, 'a', t0 + 241_000),
+      sourcing.accept(id, deskId, 'a', t0 + 301_000),
     ).rejects.toThrow(/SOURCING_EXPIRED/);
   });
 });
@@ -519,7 +519,7 @@ describe('the delivery', () => {
     const id = await accepted();
 
     await expect(
-      sourcing.deliver(id, deskId, { code: 'AMZN-5555' }, 'd1', t0 + 301_000),
+      sourcing.deliver(id, deskId, { code: 'AMZN-5555' }, 'd1', t0 + 601_000),
     ).rejects.toThrow(/SOURCING_EXPIRED/);
   });
 
@@ -536,7 +536,7 @@ describe('the clocks', () => {
   it('refunds in full when no desk took it in time', async () => {
     const id = await broadcast();
 
-    const result = await sourcing.sweep(t0 + 241_000);
+    const result = await sourcing.sweep(t0 + 301_000);
 
     expect(result.cancelled).toEqual([id]);
     expect(await orderStatus(id)).toBe('CANCELLED');
@@ -550,7 +550,7 @@ describe('the clocks', () => {
     const id = await broadcast();
     await sourcing.accept(id, deskId, 'a', t0);
 
-    await sourcing.sweep(t0 + 600_000);
+    await sourcing.sweep(t0 + 601_000);
 
     expect(await orderStatus(id)).toBe('CANCELLED');
     await expect(balances.balances(buyerAccount)).resolves.toMatchObject({
@@ -566,8 +566,8 @@ describe('the clocks', () => {
   it('posts one refund when the sweep runs twice', async () => {
     await broadcast();
 
-    await sourcing.sweep(t0 + 241_000);
-    const second = await sourcing.sweep(t0 + 242_000);
+    await sourcing.sweep(t0 + 301_000);
+    const second = await sourcing.sweep(t0 + 302_000);
 
     // Nothing left for it to find, and nothing posted a second time.
     expect(second.cancelled).toEqual([]);
@@ -599,6 +599,30 @@ describe('the clocks', () => {
 
     expect(await orderStatus(id)).toBe('CANCELLED');
     expect((await sourcingRow(id)).cancel_reason).toMatch(/gave the order up/);
+    await expect(balances.balances(buyerAccount)).resolves.toMatchObject({
+      AVAILABLE: '100.000000000000000000',
+    });
+  });
+
+  it('cancels and refunds a broadcast order whose only desk lost the capability', async () => {
+    // Strip the rival first so the desk really is the only one approved
+    // when the order broadcasts — then take the capability away from under
+    // it. The sweep must still clear the order on time, not hang waiting on
+    // a desk that can no longer act.
+    await capabilities.deny(rivalId, 'GIFT_CARD_SOURCE', {
+      actorId: adminId,
+      reason: 'test',
+    });
+    const id = await broadcast();
+
+    await capabilities.deny(deskId, 'GIFT_CARD_SOURCE', {
+      actorId: adminId,
+      reason: 'test',
+    });
+
+    await sourcing.sweep(t0 + 900_001);
+
+    expect(await orderStatus(id)).toBe('CANCELLED');
     await expect(balances.balances(buyerAccount)).resolves.toMatchObject({
       AVAILABLE: '100.000000000000000000',
     });
