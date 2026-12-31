@@ -33,6 +33,11 @@ export type SessionUser = {
    * until the owner picks one, and the emails claim nothing while it is.
    */
   antiPhishingCode?: string | null
+  /**
+   * Admin-granted desk capabilities (e.g. `GIFT_CARD_SOURCE`). `/auth/me`
+   * has always returned this; the type simply did not declare it.
+   */
+  capabilities?: string[]
 }
 
 /** The three flows that end at the one-time-code screen. */

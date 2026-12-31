@@ -1,7 +1,9 @@
+import { useAuth } from '@/lib/auth'
 import { MobileSimulatorLayout } from './MobileSimulatorLayout'
-import { merchantLinks } from './DeskLayout'
+import { merchantLinksFor } from './DeskLayout'
 
 export function MerchantLayout() {
-  return <MobileSimulatorLayout panelType="merchant" sideLinks={merchantLinks} />
+  const { user } = useAuth()
+  return <MobileSimulatorLayout panelType="merchant" sideLinks={merchantLinksFor(user)} />
 }
 

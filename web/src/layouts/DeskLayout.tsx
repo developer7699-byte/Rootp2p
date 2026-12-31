@@ -4,7 +4,7 @@ import { Logo } from '@/components/brand/Logo'
 import { ThemeToggle } from '@/components/brand/ThemeToggle'
 import { Button } from '@/components/ui/button'
 import { PrototypeBanner } from '@/components/layout/SiteChrome'
-import { useAuth } from '@/lib/auth'
+import { useAuth, type SessionUser } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 import { MobileSimulatorLayout } from './MobileSimulatorLayout'
 
@@ -86,6 +86,22 @@ export const merchantLinks: [string, string][] = [
   ['/merchant/profile', 'Profile'],
   ['/merchant/settings', 'Settings'],
 ]
+
+// Gift card desks are broadcast-only (PRD gift-card fallback): a desk only
+// reaches `/merchant/gift-card-desk` once an admin has granted it
+// GIFT_CARD_SOURCE, so the link is appended rather than baked into the
+// constant above.
+export function merchantLinksFor(user: SessionUser | null): [string, string][] {
+  if (!user?.capabilities?.includes('GIFT_CARD_SOURCE')) {
+    return merchantLinks
+  }
+  const orderIndex = merchantLinks.findIndex(([path]) => path === '/merchant/orders')
+  return [
+    ...merchantLinks.slice(0, orderIndex + 1),
+    ['/merchant/gift-card-desk', 'Gift card desk'],
+    ...merchantLinks.slice(orderIndex + 1),
+  ]
+}
 
 export const adminLinks: [string, string][] = [
   ['/admin/dashboard', 'Overview'],
