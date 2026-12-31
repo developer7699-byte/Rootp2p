@@ -157,6 +157,8 @@ beforeEach(async () => {
     posting,
     notifications,
     null,
+    capabilities,
+    settings,
   );
 
   userId = await seedUser(t.pool, 'shopper@example.test');

@@ -1,12 +1,17 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { asc, eq, inArray } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { CapabilityService } from '../capability/capability.service';
 import * as schema from '../db/schema';
 import { DRIZZLE } from '../ledger/account.service';
 import { PostingService } from '../ledger/posting.service';
 import type { PostingLine } from '../ledger/ledger.types';
 import { Decimal, inr, payoutDown, usdt, usdtString } from '../money/money';
 import { NotificationService } from '../notifications/notification.service';
+import {
+  fixedSettings,
+  type SettingsReader,
+} from '../settings/platform-settings';
 import { owesCode } from './fulfilment.port';
 import type { FulfilmentProvider, ProviderOrder } from './fulfilment.port';
 import type { GiftCardOrder } from './purchase.service';
@@ -41,6 +46,13 @@ const NOT_TERMINAL: ReadonlyArray<GiftCardOrder['status']> = [
  * `AVAILABLE → LOCKED`, frozen at a rate and a cost nobody re-reads. This
  * service is the other half — it never re-quotes anything, it only asks the
  * provider what happened and applies exactly one of four outcomes.
+ *
+ * The one of those four that is not purely about this provider is the
+ * failure. A card the router cannot issue may still be obtainable from a
+ * merchant desk, so `fail` hands the order to tier 3 rather than refunding
+ * it whenever every guard that makes a broadcast safe holds — see `fail`
+ * and {@link maySource}. That path posts no journal at all: the money
+ * simply stays where the purchase locked it.
  *
  * **Idempotent per order, by two independent mechanisms.** The row is read
  * `FOR UPDATE` and a `COMPLETED`/`FAILED` row returns immediately, before the
@@ -87,6 +99,19 @@ export class StoreSettlementService {
      * gives: a defaulted wiring compiles and silently ships the wrong one.
      */
     private readonly callbackUrl: string | null,
+    /**
+     * Read for one question only: is *anybody* approved to source gift
+     * cards? A fallback that broadcasts to an empty room would lock a
+     * customer's money against a promise nobody can keep.
+     */
+    private readonly capabilities: CapabilityService,
+    /**
+     * `giftcard.tier3Enabled` and `giftcard.tier3AcceptWindowSec`. Defaulted,
+     * unlike `callbackUrl`, because the registry's own defaults are the
+     * correct wiring — tier 3 ships off — so a missed injection fails closed
+     * into today's refund rather than into a silently wrong broadcast.
+     */
+    private readonly settings: SettingsReader = fixedSettings(),
   ) {}
 
   async advance(orderId: string): Promise<GiftCardOrder> {
@@ -182,7 +207,8 @@ export class StoreSettlementService {
           if (err instanceof ProviderRejection) {
             this.log.error(
               `Gift card order ${current.id} was refused by the provider when read back ` +
-                `with status ${err.status}; the customer has been refunded.`,
+                `with status ${err.status}; it has been taken off the provider — refunded, ` +
+                `or broadcast to the merchant desks where tier 3 can source it.`,
             );
             return this.fail(tx, current, err.errorCode);
           }
@@ -318,11 +344,13 @@ export class StoreSettlementService {
       // will never succeed — a drifted price, an unknown keyword, a product
       // it no longer sells — so retrying it every fifteen seconds would hold
       // the customer's money forever against an order that cannot settle.
-      // Refunded here on the same path a FAILED poll takes.
+      // Settled here on the same path a FAILED poll takes, which is also how
+      // a refusal reaches the merchant desks when tier 3 can source it.
       if (err instanceof ProviderRejection) {
         this.log.error(
           `Gift card order ${row.id} was refused by the provider with status ` +
-            `${err.status}; the customer has been refunded.`,
+            `${err.status}; it has been taken off the provider — refunded, or ` +
+            `broadcast to the merchant desks where tier 3 can source it.`,
         );
         return { row: await this.fail(tx, row, err.errorCode), observed: null };
       }
@@ -524,6 +552,13 @@ export class StoreSettlementService {
    * `FAILED` returns the exact USDT that was debited at purchase, never a
    * re-quote at whatever the rate happens to be now — the figure is read off
    * the row, not recomputed.
+   *
+   * Except that a refund is now the *second* answer this path considers. The
+   * router failing is not the same as the card being unobtainable: our own
+   * merchant desks may still be able to buy it, and a customer who gets the
+   * card they asked for is better served than one handed their money back.
+   * So a failure the desks could take is broadcast to them instead
+   * ({@link maySource}), and only a failure nobody can take is refunded.
    */
   private async fail(
     tx: Db,
@@ -537,6 +572,29 @@ export class StoreSettlementService {
      */
     errorCode: string | null,
   ): Promise<GiftCardOrder> {
+    // Already with the desks, and therefore no longer ours to settle. Two
+    // orders reach here that way: the one a sweep broadcast a moment ago
+    // while a second sweep was reading the same failure, and the one
+    // `PurchaseService` broadcast at purchase time because nothing could
+    // serve it in the first place.
+    //
+    // Returning the money now would be the expensive mistake. A desk is
+    // either holding a bond against this order or about to take one, and
+    // the sourcing sweep already owns both endings — it refunds in full
+    // when nobody takes it in time, and pays the desk when one delivers.
+    // Refunding behind it would hand the customer their USDT and the card.
+    //
+    // The order row is held `FOR UPDATE` by every caller of this method, so
+    // this read-then-write cannot interleave with another settlement of the
+    // same order; `gift_card_sourcing.order_id` is UNIQUE as the backstop.
+    if (await this.sourcingExists(tx, row.id)) {
+      return row;
+    }
+
+    if (await this.maySource(row, tx)) {
+      return this.broadcast(tx, row, errorCode);
+    }
+
     const total = usdt(row.usdtAmount);
 
     await this.posting.postDebit(
@@ -570,6 +628,104 @@ export class StoreSettlementService {
         type: 'GIFT_CARD',
         title: 'Gift card purchase failed',
         body: `Your ${row.productName} ${row.packLabel} purchase could not be completed. ${usdtString(total)} USDT has been returned to your available balance.`,
+        email: true,
+      },
+      tx,
+    );
+
+    return updated;
+  }
+
+  /**
+   * Whether this failure may go to the desks instead of back to the wallet.
+   *
+   * Deliberately the same three tests `PurchaseService.sourcingDecision`
+   * makes before it offers the wait, asked in the same order. The two paths
+   * arrive at tier 3 from opposite directions — one from a customer who
+   * agreed in advance, one from a router that failed afterwards — and a
+   * broadcast that is safe to make at purchase time is exactly the broadcast
+   * that is safe to make here. Any drift between the two lists would mean an
+   * order could be sourced only by the route nobody was watching.
+   */
+  private async maySource(row: GiftCardOrder, tx: Db): Promise<boolean> {
+    // PRD rule 13. A top-up credits a live game account; the desks deal in
+    // strings and can no more fill one than our own vault can. Tested on the
+    // player ID the customer confirmed, which is the only thing on the row
+    // that says the order is one — there is no `requires_uid` column, and
+    // the catalogue that had one may have been re-synced since.
+    if (row.gamingUid !== null) return false;
+
+    if ((await this.settings.integer('giftcard.tier3Enabled')) < 1) {
+      return false;
+    }
+
+    // Asked before promising, exactly as the purchase path asks it: holding
+    // a customer's money against a card no desk is even allowed to source is
+    // worse than handing it back. Read inside this transaction so the answer
+    // is the one that holds at the moment the row is written.
+    return this.capabilities.anyoneHolds('GIFT_CARD_SOURCE', tx);
+  }
+
+  /** Whether the desks already have this order. One sourcing per order. */
+  private async sourcingExists(tx: Db, orderId: string): Promise<boolean> {
+    const [existing] = await tx
+      .select({ id: schema.giftCardSourcing.id })
+      .from(schema.giftCardSourcing)
+      .where(eq(schema.giftCardSourcing.orderId, orderId))
+      .limit(1);
+    return Boolean(existing);
+  }
+
+  /**
+   * The order moves to the desks, and **no journal is posted at all**.
+   *
+   * That is the whole shape of this path: the customer's USDT was moved
+   * `AVAILABLE → LOCKED` by the purchase and it simply stays there, which is
+   * also what the screen has been showing them since they paid. Nothing is
+   * returned, nothing is spent, and the sourcing row is written against a
+   * lock that already exists — the same invariant `PurchaseService` states
+   * where it writes one, that a broadcast with no lock behind it is an order
+   * desks could accept against nothing.
+   *
+   * The router's own `errorCode` is still recorded. The order did fail with
+   * the provider, support will be asked why, and `SOURCING` alone does not
+   * say which of the three tiers gave up.
+   */
+  private async broadcast(
+    tx: Db,
+    row: GiftCardOrder,
+    errorCode: string | null,
+  ): Promise<GiftCardOrder> {
+    const now = Date.now();
+    const windowSec = await this.settings.integer(
+      'giftcard.tier3AcceptWindowSec',
+    );
+
+    const [updated] = await tx
+      .update(schema.giftCardOrder)
+      .set({ status: 'SOURCING', errorCode, updatedAt: new Date(now) })
+      .where(eq(schema.giftCardOrder.id, row.id))
+      .returning();
+
+    await tx.insert(schema.giftCardSourcing).values({
+      orderId: row.id,
+      acceptDeadlineAt: new Date(now + windowSec * 1000),
+      createdAt: new Date(now),
+      updatedAt: new Date(now),
+    });
+
+    // The one thing this customer needs to hear. They paid, the screen has
+    // said "in progress" ever since, and the honest version of what just
+    // happened is that it is taking longer and their money has not gone
+    // anywhere. The clock is deliberately not quoted: the accept window is
+    // only the first of tier 3's two, and a figure that understates the wait
+    // is worse than no figure.
+    await this.notifications.post(
+      {
+        userId: row.userId,
+        type: 'GIFT_CARD',
+        title: 'Finding a seller for your gift card',
+        body: `Our supplier could not issue your ${row.productName} ${row.packLabel} just now, so we are finding you a seller instead. Your money is safe — it stays held against this order, and if nobody can fill it in time every USDT comes straight back to your available balance.`,
         email: true,
       },
       tx,

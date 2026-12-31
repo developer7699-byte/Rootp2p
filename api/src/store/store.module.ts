@@ -255,6 +255,8 @@ function makeEngineAdminClient(): EngineAdminClient | null {
         secretBox: SecretBox,
         posting: PostingService,
         notifications: NotificationService,
+        capabilities: CapabilityService,
+        settings: PlatformSettingsService,
       ) =>
         new StoreSettlementService(
           db.db,
@@ -266,6 +268,12 @@ function makeEngineAdminClient(): EngineAdminClient | null {
           // is the same as unset, and the engine's SSRF guard alerts on a
           // callback_url it cannot resolve.
           process.env.STORE_CALLBACK_URL?.trim() || null,
+          // Both for the router-to-desk fallback, and both the same
+          // instances `SourcingService` above is given: the service that
+          // broadcasts and the service that serves the broadcast must read
+          // one set of windows and one approval list.
+          capabilities,
+          settings,
         ),
       inject: [
         DbService,
@@ -273,6 +281,8 @@ function makeEngineAdminClient(): EngineAdminClient | null {
         SecretBox,
         PostingService,
         NotificationService,
+        CapabilityService,
+        PlatformSettingsService,
       ],
     },
     {

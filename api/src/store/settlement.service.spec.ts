@@ -11,6 +11,8 @@ import { MockRateProvider } from '../rates/rate.provider';
 import { RateService } from '../rates/rate.service';
 import { fixedSettings } from '../settings/platform-settings';
 import { CatalogueService } from './catalogue.service';
+import { CodeFingerprint } from './code-fingerprint';
+import { SourcingService } from './sourcing.service';
 import { StorefrontService } from './storefront.service';
 import type {
   Catalogue,
@@ -65,6 +67,28 @@ const TOPUP_PACK = {
   uidLabel: 'Free Fire Player UID',
 };
 
+/**
+ * A pack the provider lists and cannot fill, on a brand of its own.
+ *
+ * Its figures are `PACK`'s, so the pinned USDT constant carries over
+ * unchanged; the one difference that matters is `inStock: false`, which is
+ * what sends a purchase down the tier 3 path and produces a `SOURCING` order
+ * nothing in this suite had to fabricate by hand.
+ */
+const SOURCE_PACK = {
+  packId: 2,
+  label: '₹900',
+  faceValueInr: '900.00',
+  priceInr: '858.06',
+  inStock: false,
+  productId: 2,
+  productName: 'Amazon Gift Card',
+  keyword: 'amazon',
+  costInr: '849.56',
+  requiresUid: false,
+  uidLabel: null,
+};
+
 /** An invented player ID. The client's real one never enters this repository. */
 const TOPUP_UID = '1700000001';
 const TOPUP_USDT = '0.766989453499520613';
@@ -75,6 +99,8 @@ const USDT_AMOUNT = '8.226845637583892617';
 const EXTERNAL_LEG = '8.145349952061361457';
 const REVENUE_LEG = '0.081495685522531160';
 const BUY_KEY = 'buy-1';
+const SOURCE_KEY = 'buy-sourcing-1';
+const CUSTOM_KEY = 'buy-custom-1';
 
 /**
  * Deterministic from an order's own idempotency key, so a test can predict
@@ -138,6 +164,7 @@ class StubProvider implements FulfilmentProvider {
           category: 'Shopping',
           requiresUid: false,
           uidLabel: null,
+          allowCustom: true,
           packs: [
             {
               packId: PACK.packId,
@@ -145,6 +172,26 @@ class StubProvider implements FulfilmentProvider {
               faceValueInr: PACK.faceValueInr,
               priceInr: PACK.priceInr,
               inStock: PACK.inStock,
+            },
+          ],
+        },
+        {
+          // Listed, out of stock, and carried by nothing else: the one
+          // option on this shelf a purchase can only have by agreeing to
+          // wait for a desk.
+          productId: SOURCE_PACK.productId,
+          keyword: SOURCE_PACK.keyword,
+          name: SOURCE_PACK.productName,
+          category: 'Shopping',
+          requiresUid: false,
+          uidLabel: null,
+          packs: [
+            {
+              packId: SOURCE_PACK.packId,
+              label: SOURCE_PACK.label,
+              faceValueInr: SOURCE_PACK.faceValueInr,
+              priceInr: SOURCE_PACK.priceInr,
+              inStock: SOURCE_PACK.inStock,
             },
           ],
         },
@@ -176,7 +223,27 @@ class StubProvider implements FulfilmentProvider {
 
   packForOrder(packId: number): Promise<PackForOrder | null> {
     if (packId === TOPUP_PACK.packId) return Promise.resolve(TOPUP_PACK);
+    if (packId === SOURCE_PACK.packId) return Promise.resolve(SOURCE_PACK);
     return Promise.resolve(packId === PACK.packId ? PACK : null);
+  }
+
+  /**
+   * A customer-entered rupee amount, priced at the pinned pack's figures so
+   * the suite's USDT constant still applies. The only thing the settlement
+   * path reads differently about one of these is `packId`, which is null.
+   */
+  customPackForOrder(
+    keyword: string,
+    amountInr: string,
+  ): Promise<PackForOrder | null> {
+    if (keyword !== PACK.keyword) return Promise.resolve(null);
+    return Promise.resolve({
+      ...PACK,
+      packId: null,
+      isCustom: true,
+      label: `₹${amountInr}`,
+      faceValueInr: `${amountInr}.00`,
+    });
   }
 
   createOrder(req: CreateOrderRequest): Promise<ProviderOrder> {
@@ -258,6 +325,7 @@ class StubProvider implements FulfilmentProvider {
 }
 
 const SECRET_KEY = `k1:${Buffer.alloc(32, 7).toString('base64')}`;
+const FINGERPRINT_KEY = Buffer.alloc(32, 9).toString('base64');
 
 let t: TestDb;
 let accounts: AccountService;
@@ -271,6 +339,7 @@ let rateProvider: MockRateProvider;
 let rates: RateService;
 let purchase: PurchaseService;
 let settlement: StoreSettlementService;
+let sourcing: SourcingService;
 let userId: string;
 let accountId: string;
 
@@ -319,6 +388,22 @@ function build(
     posting,
     notifications,
     callbackUrl,
+    capabilities,
+    settings,
+  );
+  // The desks' own half of tier 3, on the same settings as the service that
+  // broadcasts into it — what a desk is shown has to be the row the
+  // fallback just wrote, not one built from a second set of windows.
+  sourcing = new SourcingService(
+    t.db,
+    posting,
+    accounts,
+    capabilities,
+    new SecretBox(SECRET_KEY),
+    new CodeFingerprint(FINGERPRINT_KEY),
+    new AuditService(t.db),
+    notifications,
+    settings,
   );
 }
 
@@ -1085,5 +1170,260 @@ describe('game top-ups', () => {
       LOCKED: '0.000000000000000000',
       AVAILABLE: '100.000000000000000000',
     });
+  });
+});
+
+/**
+ * Tier 3 reached from the other end.
+ *
+ * `PurchaseService` broadcasts to the desks when the customer agreed to wait
+ * *before* any money moved. This suite is the case nobody agreed to: the
+ * order went to the router, the router could not fill it, and the question
+ * is what happens to a customer whose money is already LOCKED. Broadcasting
+ * is strictly better than refunding — they still get the card — but only
+ * while every guard that made the purchase-time offer safe still holds, so
+ * each of those is checked here from the failure side.
+ *
+ * The window is pinned rather than defaulted: a later task moves the
+ * default, and an assertion that moves with a setting is an assertion about
+ * the setting.
+ */
+describe('router failure falls back to the desks', () => {
+  const WINDOW_SEC = 300;
+  const TIER_3_ON = {
+    'giftcard.tier3Enabled': 1,
+    'giftcard.tier3AcceptWindowSec': WINDOW_SEC,
+  };
+
+  let deskId: string;
+
+  beforeEach(async () => {
+    build(null, TIER_3_ON);
+    deskId = await seedUser(t.pool, 'desk@example.test');
+    await capabilities.grant(deskId, 'GIFT_CARD_SOURCE', {
+      actorId: null,
+      reason: 'trusted desk',
+    });
+  });
+
+  /**
+   * The router refusing this order outright. Pre-configured before the first
+   * `advance`, so the create reply itself is the FAILED observation and one
+   * pass settles it — exactly what `describe('FAILED')` does.
+   */
+  async function failAtRouter(
+    orderId: string,
+    key = BUY_KEY,
+    errorCode: string | null = 'OUT_OF_STOCK',
+  ): Promise<void> {
+    provider.respond(providerOrderIdFor(key), {
+      state: 'FAILED',
+      code: null,
+      pin: null,
+      errorCode,
+    });
+    await settlement.advance(orderId);
+  }
+
+  /** A customer-entered rupee amount: a real order whose `packId` is null. */
+  async function buyCustom(): Promise<string> {
+    const order = await purchase.buy({
+      userId,
+      optionId: `${PACK.keyword}:custom:900`,
+      shownPriceInr: PACK.priceInr,
+      shownUsdt: USDT_AMOUNT,
+      idempotencyKey: CUSTOM_KEY,
+    });
+    return order.id;
+  }
+
+  /**
+   * An order the *purchase* path broadcast: out of stock everywhere, and the
+   * customer agreed to the wait. It already carries a sourcing row, written
+   * by `PurchaseService` with the journal that locked the money.
+   */
+  async function buyAlreadySourcing(): Promise<string> {
+    const order = await purchase.buy({
+      userId,
+      optionId: `${SOURCE_PACK.keyword}:${SOURCE_PACK.faceValueInr}`,
+      shownPriceInr: SOURCE_PACK.priceInr,
+      shownUsdt: USDT_AMOUNT,
+      sourcing: true,
+      idempotencyKey: SOURCE_KEY,
+    });
+    return order.id;
+  }
+
+  async function sourcingRows() {
+    return t.db.select().from(schema.giftCardSourcing);
+  }
+
+  it('broadcasts instead of refunding when the router fails', async () => {
+    const orderId = await buyOrder();
+
+    await failAtRouter(orderId);
+
+    const row = await rowFor(orderId);
+    expect(row.status).toBe('SOURCING');
+    // The router's own reason, kept for support exactly as a refund keeps it.
+    expect(row.errorCode).toBe('OUT_OF_STOCK');
+
+    // The money does not move at all. No compensating journal, no second
+    // debit — the purchase's lock is still the only journal this order has.
+    await expect(balances.balances(accountId)).resolves.toMatchObject({
+      LOCKED: USDT_AMOUNT,
+    });
+    await expect(journalCount(orderId)).resolves.toBe(1);
+    await expect(
+      journalLegs(`giftcard-failed:${orderId}`),
+    ).resolves.toHaveLength(0);
+
+    const [broadcast] = await sourcingRows();
+    expect(broadcast.orderId).toBe(orderId);
+    expect(broadcast.status).toBe('BROADCAST');
+    expect(broadcast.merchantUserId).toBeNull();
+    // Asserted against the row's own clock rather than the test's, so the
+    // arithmetic — the pinned window, in milliseconds — is exact rather than
+    // a tolerance around `Date.now()`.
+    expect(broadcast.acceptDeadlineAt.getTime()).toBe(
+      broadcast.createdAt.getTime() + WINDOW_SEC * 1000,
+    );
+  });
+
+  it('tells the customer their money is safe', async () => {
+    const orderId = await buyOrder();
+
+    await failAtRouter(orderId);
+
+    const n = await notificationFor(userId);
+    expect(n.title).toBe('Finding a seller for your gift card');
+    expect(n.body).toMatch(/money is safe/i);
+  });
+
+  it('refunds a top-up rather than sourcing it', async () => {
+    // PRD rule 13: a top-up is an action on a live game account, so no desk
+    // can fill one. The desks deal in strings.
+    build(null, { ...TIER_3_ON, 'giftcard.topupsEnabled': 1 });
+    const orderId = await buyTopup();
+
+    await failAtRouter(orderId, TOPUP_KEY, 'INVALID_UID');
+
+    expect((await rowFor(orderId)).status).toBe('FAILED');
+    await expect(balances.balances(accountId)).resolves.toMatchObject({
+      AVAILABLE: '100.000000000000000000',
+      LOCKED: '0.000000000000000000',
+    });
+    await expect(sourcingRows()).resolves.toHaveLength(0);
+  });
+
+  it('refunds when tier 3 is off', async () => {
+    build(null, { 'giftcard.tier3Enabled': 0 });
+    const orderId = await buyOrder();
+
+    await failAtRouter(orderId);
+
+    expect((await rowFor(orderId)).status).toBe('FAILED');
+    await expect(balances.balances(accountId)).resolves.toMatchObject({
+      AVAILABLE: '100.000000000000000000',
+    });
+    await expect(sourcingRows()).resolves.toHaveLength(0);
+  });
+
+  it('refunds when no desk holds GIFT_CARD_SOURCE', async () => {
+    // Locking a customer's money against a card nobody is approved to source
+    // is worse than handing it back — the same test `sourcingDecision` makes
+    // before it ever offers the wait.
+    await capabilities.revoke(deskId, 'GIFT_CARD_SOURCE', 'ALLOW');
+    const orderId = await buyOrder();
+
+    await failAtRouter(orderId);
+
+    expect((await rowFor(orderId)).status).toBe('FAILED');
+    await expect(balances.balances(accountId)).resolves.toMatchObject({
+      AVAILABLE: '100.000000000000000000',
+    });
+    await expect(sourcingRows()).resolves.toHaveLength(0);
+  });
+
+  it('broadcasts a custom-amount voucher whose packId is null', async () => {
+    const orderId = await buyCustom();
+    expect((await rowFor(orderId)).packId).toBeNull();
+
+    await failAtRouter(orderId, CUSTOM_KEY);
+
+    expect((await rowFor(orderId)).status).toBe('SOURCING');
+    await expect(sourcingRows()).resolves.toHaveLength(1);
+  });
+
+  it('writes one sourcing row when two settles race the same failed order', async () => {
+    const orderId = await buyOrder();
+    provider.respond(providerOrderIdFor(BUY_KEY), {
+      state: 'FAILED',
+      code: null,
+      pin: null,
+      errorCode: 'OUT_OF_STOCK',
+    });
+
+    await Promise.all([
+      settlement.advance(orderId),
+      settlement.advance(orderId),
+    ]);
+
+    await expect(sourcingRows()).resolves.toHaveLength(1);
+    // And the loser refunds nothing: the desks are holding this order now,
+    // so returning the money behind them would pay a card out twice.
+    await expect(balances.balances(accountId)).resolves.toMatchObject({
+      LOCKED: USDT_AMOUNT,
+    });
+    expect((await rowFor(orderId)).status).toBe('SOURCING');
+  });
+
+  it('does not insert a second sourcing row for an order that already has one', async () => {
+    const orderId = await buyAlreadySourcing();
+    await expect(sourcingRows()).resolves.toHaveLength(1);
+
+    await failAtRouter(orderId, SOURCE_KEY);
+
+    await expect(sourcingRows()).resolves.toHaveLength(1);
+    expect((await rowFor(orderId)).status).toBe('SOURCING');
+    await expect(balances.balances(accountId)).resolves.toMatchObject({
+      LOCKED: USDT_AMOUNT,
+    });
+  });
+
+  it('falls back from MANUAL_REVIEW that later resolves to FAILED', async () => {
+    const orderId = await buyOrder();
+    provider.respond(providerOrderIdFor(BUY_KEY), {
+      state: 'MANUAL_REVIEW',
+      code: null,
+      pin: null,
+      errorCode: null,
+    });
+    await settlement.advance(orderId);
+    expect((await rowFor(orderId)).status).toBe('MANUAL_REVIEW');
+
+    await failAtRouter(orderId);
+
+    expect((await rowFor(orderId)).status).toBe('SOURCING');
+    await expect(sourcingRows()).resolves.toHaveLength(1);
+    await expect(balances.balances(accountId)).resolves.toMatchObject({
+      LOCKED: USDT_AMOUNT,
+    });
+  });
+
+  it('shows the fallback broadcast only to desks the admin approved', async () => {
+    const orderId = await buyOrder();
+    await failAtRouter(orderId);
+    const [row] = await sourcingRows();
+    expect(row.orderId).toBe(orderId);
+    const now = Date.now();
+
+    const stranger = await seedUser(t.pool, 'nobody@example.test');
+    await expect(sourcing.feed(stranger, now)).rejects.toThrow(/not approved/i);
+    await expect(sourcing.accept(row.id, stranger, 'k', now)).rejects.toThrow(
+      /not approved/i,
+    );
+
+    await expect(sourcing.feed(deskId, now)).resolves.toHaveLength(1);
   });
 });
