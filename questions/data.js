@@ -4862,3 +4862,169 @@ answer('qr-scan-primary-2026-12-26', {
   Q3: [0, ''],
   Q4: [1, ''],
 });
+
+round({
+  id: 'giftcard-three-tier-2026-12-31',
+  title: 'Gift card fulfilment chain — inventory → router → merchant',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'The chain you described is already built. Is the real ask "turn it on and finish the wiring", or something different?',
+      ctx: `Today an order walks exactly the path you described. purchase.service.ts:337 asks, in order: can our own vault serve it (admin inventory, /admin/gift-cards/inventory), can the Rooter provider serve it (router catalogue, /admin/gift-cards/router), and if neither can, it broadcasts the order to merchant desks (sourcing.service.ts, desk screen at /merchant/gift-card-desk). Only merchants an admin has granted GIFT_CARD_SOURCE in Admin -> Users see that feed; the capability is granted to no role by default, desk by desk. The desk bonds USDT, pastes the code, and we hand the code to the customer.`,
+      o: [
+        'It is the same thing. Finish it: turn tier 3 on, add the missing nav link to the desk, and prove the whole chain end to end.',
+        'Mostly the same, but I want changes to how it behaves. I will describe them.',
+        'Different from what I meant. The chain I want is not this one.',
+      ],
+      r: 0,
+      why: `I traced the three hops and the admin-configures-merchants part in code, and they match your description point for point. The real gaps are small and listed in Q2 and Q3. Rebuilding would throw away a tested ledger path (bonds, refunds, complaint window) for nothing.`,
+    },
+    {
+      id: 'Q2',
+      t: 'Tier 3 ships switched OFF. Turn it on now, or leave it off until you pick the desks?',
+      ctx: `The platform setting giftcard.tier3Enabled defaults to 0. While it is 0, an order no vault and no router can serve is refused and nothing is charged — the merchant hop never happens. The comment in platform-settings.ts says it ships off deliberately, because turning it on starts locking customer money against a promise from a desk.`,
+      o: [
+        'Turn it on in staging only, after at least one desk holds GIFT_CARD_SOURCE. Production stays off until you say so.',
+        'Turn it on everywhere now.',
+        'Leave it off. I only want the wiring and the screens ready.',
+      ],
+      r: 0,
+      why: `The switch is already built, so this is a decision, not work. Staging-first lets you watch a real order walk all three hops before any customer money is locked against a desk that may not deliver.`,
+    },
+    {
+      id: 'Q3',
+      t: 'The router accepts an order, then fails to deliver. Should it fall back to a merchant desk?',
+      ctx: `Right now the merchant hop is only tried at the moment of purchase, when the router has no stock. If the router takes the order and then reports FAILED, settlement.service.ts refunds the customer in full and stops. Your description says the order goes to merchants when the router "responds with not found" — which this case arguably is, just later.`,
+      o: [
+        'Keep the refund. A failure after the router took the order is a different situation and a clean refund is the honest answer.',
+        'Fall back: on a router failure, broadcast the order to the desks instead of refunding, and only refund if no desk takes it.',
+        'Fall back only when the router failure code says the card was unavailable, not for every failure.',
+      ],
+      r: 0,
+      why: `A refund is already correct, already tested, and already returns the exact USDT that was debited. A fallback means holding a customer's money through a second clock after the first one failed, and the failure codes we get back are not reliable enough to tell "out of stock" from "we broke". If you want it, option 2 is honest about the cost; option 2 also needs a new idempotency boundary so a late COMPLETED from the router cannot land on an order a desk has already sourced.`,
+    },
+    {
+      id: 'Q4',
+      t: 'A sourcing desk is a full merchant today. Should it be gift-card only?',
+      ctx: `You said the configured merchant sees "only this gift card order". Today a desk you grant GIFT_CARD_SOURCE is still an ordinary merchant: it keeps the whole merchant panel — P2P available orders, active orders, settlements, withdrawals. The capability only adds the gift card feed on top. Separately, the gift card desk screen exists at /merchant/gift-card-desk but no link to it appears in the merchant side nav, so nobody can actually reach it by clicking.`,
+      o: [
+        'Add the nav link, shown only to desks that hold the capability. A gift card desk stays a normal merchant otherwise.',
+        'Add the nav link, and also hide the P2P screens from a desk configured for gift cards. Gift cards only.',
+        'Make it a separate merchant type in the admin, with its own panel.',
+      ],
+      r: 0,
+      why: `Option 1 is one small change and matches how the rest of the panel already gates screens. Option 2 means a merchant can no longer do both jobs, which you may not want — most desks with float are useful on P2P too. Option 3 is a new role, new admin screens and new tests for a distinction one capability flag already makes.`,
+    },
+  ],
+});
+
+answer('giftcard-three-tier-2026-12-31', {
+  Q1: [0, ''],
+  Q2: [0, ''],
+  Q3: [2, 'and not broadcast to all merchant admin will configure this broadcast to specific merchant'],
+  Q4: [0, ''],
+});
+
+round({
+  id: 'giftcard-three-tier-r2-2026-12-31',
+  title: 'Gift card chain — targeting the broadcast, and the late router failure',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'You said the broadcast must not go to all merchants. Which of these is the targeting you mean?',
+      ctx: `Today a sourcing order is shown to every desk that holds GIFT_CARD_SOURCE, and the first one to tap Accept wins the race (sourcing.service.ts feed + accept). That capability is already granted desk by desk by an admin in Admin -> Users and is granted to no role, so "only merchants the admin picked" is already true at the panel level. Your comment may mean that, or it may mean a narrower routing per brand or per order.`,
+      o: [
+        'The capability list is the targeting. An admin grants GIFT_CARD_SOURCE to the desks they trust and every one of them sees the feed. Nothing new to build.',
+        'Per brand. The admin assigns brands (Amazon, Flipkart, ...) to each desk, and a sourcing order is only shown to desks assigned that brand.',
+        'Per order. When an order needs sourcing, an admin picks which desk or desks it goes to, and only they see it.',
+      ],
+      r: 0,
+      why: `Option 1 is what the code already does and it matches "admin configures specific merchants" word for word. Option 2 is a real feature with real value — a desk that only deals in Amazon should not see Flipkart jobs — and costs a desk/brand table, an admin screen and a filter on the feed. Option 3 puts a human in the middle of a four-minute clock: the order sits unseen until an admin notices it, which is how these orders expire and refund. If you want narrowing, I would take option 2.`,
+    },
+    {
+      id: 'Q2',
+      t: 'Which router failures should fall back to the desks?',
+      ctx: `You chose "fall back only when the failure code says the card was unavailable". The engine reports one of about 27 codes. These are the ones that plainly mean "this card could not be bought": OUT_OF_STOCK, PACK_NOT_FOUND, CHECKOUT_NOT_FOUND, CHECKOUT_DISABLED, CUSTOM_INPUT_UNAVAILABLE. These mean something else broke on our side or the router's and the card may well be fine: PAYMENT_FAILED, SESSION_EXPIRED, AUTOMATION_EXCEPTION, INSUFFICIENT_FOR_ORDER (our engine float ran out), CONFIRMATION_TIMEOUT.`,
+      o: [
+        'The five availability codes fall back. Everything else refunds exactly as it does today.',
+        'The five availability codes plus INSUFFICIENT_OR_DISABLED and WRONG_PACK_OR_PRICE_MISMATCH, which usually also mean we cannot buy that pack.',
+        'Anything that reached FAILED falls back. Simpler to reason about, no list to maintain.',
+      ],
+      r: 0,
+      why: `A short list of codes that unambiguously mean "no card" keeps the fallback honest. The wider list in option 2 mixes in price drift, which a desk cannot fix and which should refund so the customer re-buys at a real price. Option 3 would send a customer into a second wait because our own engine ran out of float, which is our problem, not theirs.`,
+    },
+    {
+      id: 'Q3',
+      t: 'On a late fallback the customer has already paid. Ask them again, or just do it?',
+      ctx: `At purchase time we never source without asking: an out-of-stock card returns SOURCING_AVAILABLE, nothing is charged, and the customer taps yes to accept the wait. A router failure happens minutes later — their money is already locked and they are watching a progress screen. Falling back starts a second clock of up to the accept window plus the delivery window on money they have already parted with.`,
+      o: [
+        'Ask. Hold the order, show the same "we can source this, about N minutes" prompt on the order screen, and fall back only if they say yes. Refund immediately if they say no or do not answer within the accept window.',
+        'Just do it. They already agreed to buy this card; move the order to SOURCING and tell them we are finding it, with a cancel button.',
+        'Just do it, and skip the prompt only when the extra wait is short. Ask when it is long.',
+      ],
+      r: 0,
+      why: `The consent at purchase was consent to a charge for a card in stock, not to a wait that had not happened yet — and the whole tier-3 design was built around asking first. Option 2 is faster and defensible since a cancel button is always there, but a customer who wanted their money back now has to find it. Option 3 adds a threshold setting and two code paths for one question.`,
+    },
+  ],
+});
+
+answer('giftcard-three-tier-r2-2026-12-31', {
+  Q1: [0, ''],
+  Q2: [2, ''],
+  Q3: [
+    1,
+    'No second prompt. Show a friendly status: inventory first, then Rooter, and when Rooter fails with a reason in the backend it falls back to the merchant desks. The customer sees "your money is safe, you will receive the code in about N minutes." The merchant desk window is 15 minutes, then refund.',
+  ],
+});
+
+round({
+  id: 'giftcard-three-tier-r3-2026-12-31',
+  title: 'Gift card chain — how the router-failure fallback gets built',
+  settled: false,
+  qs: [
+    {
+      id: 'Q1',
+      t: 'Where does the fallback happen?',
+      ctx: `settlement.service.ts has exactly one refund point, fail(). Both ways a router order dies reach it: the poll that reads back FAILED, and a create call the engine refuses outright. Today fail() posts LOCKED -> AVAILABLE, stamps the order FAILED and emails "purchase failed". The fallback has to replace that, and the question is whether it replaces it in place or later.`,
+      o: [
+        'In fail(), in the same transaction. Instead of refunding, leave the money LOCKED, move the order to SOURCING, write the sourcing row with a 15-minute deadline and send the friendly notification. The money never moves and the order keeps its id.',
+        'Refund first, then re-place the order through the normal purchase path with sourcing: true.',
+        'Mark it FAILED as today, and let a background job pick up recently-failed orders and broadcast them.',
+      ],
+      r: 0,
+      why: `Option 1 is the only one where the customer's money stays put. Option 2 unlocks and re-locks it, mints a second order with a second id and re-prices at whatever the rate is now — the customer agreed to a number and would be charged a different one. Option 3 has the same re-pricing problem plus a window where the screen says "failed, refunded" before it says "finding a seller". Option 1 also reuses the sourcing row insert purchase.service.ts already does, so the desk feed needs no change at all.`,
+    },
+    {
+      id: 'Q2',
+      t: 'Your 15 minutes — is that the whole merchant stage, or just the delivery part?',
+      ctx: `Tier 3 runs two clocks today, both admin settings: tier3AcceptWindowSec (240s) is how long desks have to take the job, tier3DeliverWindowSec (300s) is how long the winning desk has to buy the card and paste the code. They add up to 9 minutes today. Running out of either cancels the order and refunds in full. "The merchant desk window would be 15 min" can mean the pair should add to 15, or that delivery alone becomes 15.`,
+      o: [
+        'The pair adds to 15. Accept 5 minutes, deliver 10 minutes. The customer is quoted ~15 and refunded at 15 at the latest.',
+        'Delivery alone becomes 15, on top of the existing 4-minute accept window. Worst case ~19 minutes.',
+        'One flat 15-minute clock for fallback orders, separate from the two that purchase-time sourcing uses.',
+      ],
+      r: 0,
+      why: `Option 1 makes 15 the number the customer is told and the number at which their money comes back, which is what "after this it would be refunded" reads like. These are admin settings, so you can retune both without a deploy. Option 3 means a third clock and a second cancel path in the sweep for a promise that is already expressible with the two we have.`,
+    },
+    {
+      id: 'Q3',
+      t: 'The router fails, a desk sources the card, and then the router reports COMPLETED after all. What then?',
+      ctx: `This is real: the engine posts a signed terminal callback whenever it finishes, and a create call that timed out on our side may still have gone through on theirs. Once the order moves to SOURCING the poller stops visiting it, but the callback arrives on its own and lands in the same settle path. If nothing guards it, the order gets completed a second time — the customer is charged once but we have paid for two cards, and whichever code is written second overwrites the first.`,
+      o: [
+        'Guard it: a terminal provider report on a SOURCING order moves the order to MANUAL_REVIEW and notifies the admin. We may genuinely hold two cards and a human should decide which the customer gets and what happens to the other.',
+        'Ignore it. The order is the desks now; drop any later provider report on the floor.',
+        'Let the provider win: cancel the sourcing, release the desk bond, deliver the router code.',
+      ],
+      r: 0,
+      why: `A router COMPLETED means a card we paid for exists. Option 2 throws it away silently — we are out of pocket with no record a human will ever see. Option 3 sounds tidy but it races the desk: if the desk has already delivered, the customer has a code, and cancelling under it punishes a desk that did its job on time. MANUAL_REVIEW already exists, already has an admin screen, and is exactly the "we cannot decide this automatically" state.`,
+    },
+  ],
+});
+
+answer('giftcard-three-tier-r3-2026-12-31', {
+  Q1: [0, ''],
+  Q2: [0, ''],
+  Q3: [0, 'I want to understand all the scenarios and reasons when Rooter falls back to merchant sourcing'],
+});
