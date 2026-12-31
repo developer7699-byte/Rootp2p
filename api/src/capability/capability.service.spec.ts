@@ -154,3 +154,104 @@ describe('override hygiene (PRD §9.3)', () => {
     );
   });
 });
+
+/**
+ * "Is anybody approved for this?" — the question tier 3 asks before it locks
+ * a customer's money against a promise a desk has to keep.
+ *
+ * The discriminating case is the third one. `deny()` writes a separate DENY
+ * row rather than removing the ALLOW, and the admin users screen offers no
+ * revoke at all, so pressing deny is the whole of un-approval as an operator
+ * experiences it. A count of ALLOW rows went on answering `true` through it.
+ */
+describe('anyoneHolds (tier 3 eligibility)', () => {
+  let deskId: string;
+  let otherDeskId: string;
+
+  beforeEach(async () => {
+    deskId = await seedUser(t.pool, 'cap-desk@example.test');
+    otherDeskId = await seedUser(t.pool, 'cap-desk-2@example.test');
+  });
+
+  it('is false when nobody has been approved', async () => {
+    expect(await capabilities.anyoneHolds('GIFT_CARD_SOURCE')).toBe(false);
+  });
+
+  it('is true once a desk is granted it', async () => {
+    await capabilities.grant(deskId, 'GIFT_CARD_SOURCE', meta());
+    expect(await capabilities.anyoneHolds('GIFT_CARD_SOURCE')).toBe(true);
+  });
+
+  it('is false once the only approved desk is denied', async () => {
+    await capabilities.grant(deskId, 'GIFT_CARD_SOURCE', meta());
+    await capabilities.deny(deskId, 'GIFT_CARD_SOURCE', meta());
+    expect(await capabilities.anyoneHolds('GIFT_CARD_SOURCE')).toBe(false);
+    // The ALLOW row is still there — that is the point. Deny does not delete
+    // it, and nothing an operator can press does.
+    const r = await t.pool.query(
+      `SELECT effect FROM user_capability WHERE user_id = $1 AND capability = 'GIFT_CARD_SOURCE' ORDER BY effect`,
+      [deskId],
+    );
+    expect(r.rows.map((row) => (row as { effect: string }).effect)).toEqual([
+      'ALLOW',
+      'DENY',
+    ]);
+  });
+
+  it('stays true when one of two approved desks is denied', async () => {
+    // The subtraction is per user, not per capability. Suspending one desk
+    // must not close tier 3 for the one still trusted.
+    await capabilities.grant(deskId, 'GIFT_CARD_SOURCE', meta());
+    await capabilities.grant(otherDeskId, 'GIFT_CARD_SOURCE', meta());
+    await capabilities.deny(deskId, 'GIFT_CARD_SOURCE', meta());
+    expect(await capabilities.anyoneHolds('GIFT_CARD_SOURCE')).toBe(true);
+  });
+
+  it('a deny of a different capability does not count', async () => {
+    await capabilities.grant(deskId, 'GIFT_CARD_SOURCE', meta());
+    await capabilities.deny(deskId, 'P2P_SELL', meta());
+    expect(await capabilities.anyoneHolds('GIFT_CARD_SOURCE')).toBe(true);
+  });
+
+  it('an expired deny lets the desk back in', async () => {
+    // A risk hold with an expiry is the common case, and it must lapse here
+    // exactly as it lapses in `effective()`.
+    await capabilities.grant(deskId, 'GIFT_CARD_SOURCE', meta());
+    await capabilities.deny(
+      deskId,
+      'GIFT_CARD_SOURCE',
+      meta({ expiresAt: past() }),
+    );
+    expect(await capabilities.anyoneHolds('GIFT_CARD_SOURCE')).toBe(true);
+  });
+
+  it('a live deny with an expiry still shuts it', async () => {
+    await capabilities.grant(deskId, 'GIFT_CARD_SOURCE', meta());
+    await capabilities.deny(
+      deskId,
+      'GIFT_CARD_SOURCE',
+      meta({ expiresAt: future() }),
+    );
+    expect(await capabilities.anyoneHolds('GIFT_CARD_SOURCE')).toBe(false);
+  });
+
+  it('an expired grant holds nothing', async () => {
+    await capabilities.grant(
+      deskId,
+      'GIFT_CARD_SOURCE',
+      meta({ expiresAt: past() }),
+    );
+    expect(await capabilities.anyoneHolds('GIFT_CARD_SOURCE')).toBe(false);
+  });
+
+  it('agrees with can() for the desk it is asked about', async () => {
+    // The two have to agree, and this is the drift that was shipped: the
+    // broadcast asked `anyoneHolds` and the desk's own feed asked `can`, so
+    // one said yes while the other said no and the order went out to a room
+    // where every door was locked.
+    await capabilities.grant(deskId, 'GIFT_CARD_SOURCE', meta());
+    await capabilities.deny(deskId, 'GIFT_CARD_SOURCE', meta());
+    expect(await capabilities.can(deskId, 'GIFT_CARD_SOURCE')).toBe(false);
+    expect(await capabilities.anyoneHolds('GIFT_CARD_SOURCE')).toBe(false);
+  });
+});

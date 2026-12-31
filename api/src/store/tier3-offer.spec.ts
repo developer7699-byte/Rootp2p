@@ -256,16 +256,58 @@ describe('the offer', () => {
     expect(await counts()).toEqual({ orders: 0, journals: 0 });
   });
 
-  it('refuses as out of stock when no desk may source', async () => {
+  it('refuses as out of stock when the only approved desk is denied', async () => {
     // Promising to find a card that nobody is allowed to go and buy is
     // worse than the wall it replaced: the money would lock and come back
-    // five minutes later.
+    // fifteen minutes later.
+    //
+    // `deny` rather than `revoke`, deliberately: deny is the only
+    // un-approval an operator can actually press. The admin users screen
+    // offers grant and deny and nothing else, and `revoke` appears nowhere
+    // in its adapter — so a test that revoked would prove the refusal for a
+    // mechanism nobody in staging has.
     await capabilities.deny(deskId, 'GIFT_CARD_SOURCE', {
       actorId: null,
       reason: 'desk suspended',
     });
 
-    await expect(buy()).rejects.toThrow(/out of stock/i);
+    const err = await rejection(buy());
+
+    // Asserted on the code, never on the message. "out of stock" matches the
+    // *offer* just as happily as the refusal — `sourcingOffer`'s own sentence
+    // opens "… is out of stock, but we can try to source it for you" — so a
+    // regex on the text passed this test for the entire time the deny was
+    // being ignored.
+    expect(err).toBeInstanceOf(ConflictException);
+    const body = (err as ConflictException).getResponse() as {
+      code?: string;
+      message: string;
+    };
+    expect(body.code).not.toBe('SOURCING_AVAILABLE');
+    expect(body.message).toMatch(/out of stock/i);
+    // A refusal charges nothing and writes nothing, same as the offer.
+    expect(await counts()).toEqual({ orders: 0, journals: 0 });
+  });
+
+  it('leaves the ALLOW row in place when a desk is denied', async () => {
+    // Why the test above has to be the shape it is. `deny` does not delete
+    // the grant — the unique key is (user, capability, effect) precisely so
+    // a grant cannot overwrite a hold — so "is anybody approved?" has to
+    // subtract denies rather than count ALLOW rows. It did not, and this is
+    // the row that made the difference invisible.
+    await capabilities.deny(deskId, 'GIFT_CARD_SOURCE', {
+      actorId: null,
+      reason: 'desk suspended',
+    });
+
+    const rows = await t.pool.query<{ effect: string }>(
+      `SELECT effect FROM user_capability
+        WHERE user_id = $1 AND capability = 'GIFT_CARD_SOURCE'
+        ORDER BY effect`,
+      [deskId],
+    );
+    expect(rows.rows.map((r) => r.effect)).toEqual(['ALLOW', 'DENY']);
+    expect(await capabilities.anyoneHolds('GIFT_CARD_SOURCE')).toBe(false);
   });
 
   it('never offers to source a game top-up', async () => {
