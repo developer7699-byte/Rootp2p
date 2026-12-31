@@ -58,6 +58,7 @@ import {
   BuyGiftCardDto,
   DeliverSourcedCardDto,
   ReplaceCardDto,
+  ResolveComplaintDto,
   ImportAccountCookieDto,
   LoadVaultBatchDto,
   PauseEngineDto,
@@ -564,6 +565,50 @@ export class StoreController {
         userId: row.userId,
       })),
     );
+  }
+
+  /**
+   * The other half of that queue: a complaint about a **desk-sourced** code.
+   *
+   * `POST .../resolve` above is the engine's half and deliberately refuses
+   * these — the engine cannot resolve an order the desks own. Without this
+   * route the pair was incomplete in the one direction that costs money:
+   * a complaint leaves the order `MANUAL_REVIEW` with the sourcing row still
+   * `DELIVERED`, and `sweep`'s bond release requires the order to be
+   * `COMPLETED`, so the desk's bond stayed frozen indefinitely and the
+   * customer got no answer from anybody.
+   *
+   * `REFUND` makes the customer whole out of that bond and cancels the
+   * order; `DISMISS` releases the bond and the order goes back to
+   * `COMPLETED`. Both move money, and both are idempotent in the service on
+   * `giftcard-tier3-complaint:<sourcing id>` plus the `bondReleasedAt`
+   * guard — the same shape `replaceCard` relies on, which is why neither
+   * carries an `Idempotency-Key` header.
+   *
+   * `AdminGuard` + `@RequiresAdmin()`, like every other mutation on this
+   * queue: SUPPORT reads held orders but does not decide whose money the
+   * bond becomes.
+   */
+  @Post('v1/admin/store/orders/:id/complaint')
+  @UseGuards(AdminGuard)
+  @RequiresAdmin()
+  async resolveSourcingComplaint(
+    @CurrentUser() user: AuthUser,
+    @Param('id', DisplayIdPipe) id: string,
+    @Body() dto: ResolveComplaintDto,
+  ) {
+    // The service writes the audit row itself, with the same actor and
+    // reason, once the journal has actually posted — so there is no second
+    // one here. Recording a decision before knowing it took effect is the
+    // mistake `setVaultBrandLowStockThreshold` documents avoiding.
+    await this.sourcing.resolveComplaint(
+      id,
+      user.sub,
+      dto.outcome,
+      dto.reason,
+      Date.now(),
+    );
+    return ok({ resolved: id, outcome: dto.outcome });
   }
 
   // ---------------------------------------------------------------------

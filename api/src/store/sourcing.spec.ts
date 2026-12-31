@@ -702,6 +702,82 @@ describe('a dead code', () => {
     expect(await orderStatus(id)).toBe('COMPLETED');
   });
 
+  it('refuses to decide a sourcing nobody has delivered yet', async () => {
+    // The route this method now sits behind takes an order id and nothing
+    // else, so a BROADCAST or ACCEPTED sourcing reaches it on any typo. Both
+    // carry a null `merchant_account_id` until a desk takes them, and the
+    // bond release would post against that null rather than refuse — a money
+    // path failing halfway rather than at the door.
+    const id = await broadcast();
+    const orderId = await orderIdOf(id);
+
+    await expect(
+      sourcing.resolveComplaint(orderId, adminId, 'REFUND', 'mistyped', t0),
+    ).rejects.toThrow(/bond/i);
+
+    await sourcing.accept(id, deskId, 'a', t0);
+    await expect(
+      sourcing.resolveComplaint(orderId, adminId, 'REFUND', 'mistyped', t0),
+    ).rejects.toThrow(/bond/i);
+    // The desk's bond is exactly where it was.
+    await expect(balances.balances(deskAccount)).resolves.toMatchObject({
+      BONDED: USDT,
+    });
+  });
+
+  it('refuses to decide an order nobody has complained about', async () => {
+    // A delivered order inside its complaint window has a held bond too.
+    // Deciding one here would release it early — out from under a customer
+    // who may still be about to complain, which is what the window is for.
+    const id = await delivered();
+    const orderId = await orderIdOf(id);
+
+    await expect(
+      sourcing.resolveComplaint(
+        orderId,
+        adminId,
+        'DISMISS',
+        'tidying the queue',
+        t0 + 3_600_000,
+      ),
+    ).rejects.toThrow(/complained/i);
+
+    expect(await orderStatus(id)).toBe('COMPLETED');
+    await expect(balances.balances(deskAccount)).resolves.toMatchObject({
+      BONDED: USDT,
+    });
+  });
+
+  it('refuses a second decision on the same complaint', async () => {
+    const id = await delivered();
+    const orderId = await orderIdOf(id);
+    await sourcing.complain(orderId, buyerId, t0 + 3_600_000);
+    await sourcing.resolveComplaint(
+      orderId,
+      adminId,
+      'DISMISS',
+      'voucher redeemed fine on a second attempt',
+      t0 + 4_000_000,
+    );
+
+    // `bondReleasedAt` is set, so there is nothing left to decide — and a
+    // second pass must not try to release a bond that is already gone.
+    await expect(
+      sourcing.resolveComplaint(
+        orderId,
+        adminId,
+        'REFUND',
+        'changed my mind',
+        t0 + 4_100_000,
+      ),
+    ).rejects.toThrow(/bond/i);
+
+    await expect(balances.balances(deskAccount)).resolves.toMatchObject({
+      AVAILABLE: '104.950000000000000000',
+      BONDED: '0.000000000000000000',
+    });
+  });
+
   it('refuses a complaint from somebody else’s account', async () => {
     const id = await delivered();
 

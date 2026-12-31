@@ -403,6 +403,59 @@ describe('the store over http', () => {
       .expect(403);
   });
 
+  /**
+   * The other half of the held queue: a complaint about a desk-sourced code.
+   *
+   * `SourcingService.resolveComplaint` had no route at all, which left the
+   * one ending nothing else can reach. A complaint leaves the order
+   * `MANUAL_REVIEW` with its sourcing row still `DELIVERED`, and `sweep`'s
+   * bond release requires `COMPLETED` — so the desk's bond stayed frozen
+   * indefinitely and the customer got no answer from anybody.
+   *
+   * The money outcomes are proven against the service in `sourcing.spec.ts`,
+   * where a real desk can accept and deliver. What is proven here is the one
+   * thing that spec cannot say: that an admin can reach it, and that nobody
+   * else can.
+   */
+  describe('resolving a sourced-card complaint', () => {
+    it('refuses it to a non-admin', async () => {
+      await request(http)
+        .post(`/v1/admin/store/orders/${heldOrderId}/complaint`)
+        .set(authHeader(buyerId))
+        .send({ outcome: 'DISMISS', reason: 'not mine to decide' })
+        .expect(403);
+    });
+
+    it('is reachable by an admin, and refuses an order with no held bond', async () => {
+      // 409, not 404: the route exists and the guard let the admin through —
+      // this order simply never went to the desks. A missing route answered
+      // 404 here for the whole of this feature's life.
+      const res = await request(http)
+        .post(`/v1/admin/store/orders/${heldOrderId}/complaint`)
+        .set(authHeader(adminId))
+        .send({ outcome: 'REFUND', reason: 'customer says the code is dead' })
+        .expect(409);
+
+      expect(JSON.stringify(res.body)).toMatch(/bond/i);
+    });
+
+    it('refuses an outcome it does not recognise', async () => {
+      await request(http)
+        .post(`/v1/admin/store/orders/${heldOrderId}/complaint`)
+        .set(authHeader(adminId))
+        .send({ outcome: 'MAYBE', reason: 'undecided' })
+        .expect(400);
+    });
+
+    it('refuses a decision with no reason', async () => {
+      await request(http)
+        .post(`/v1/admin/store/orders/${heldOrderId}/complaint`)
+        .set(authHeader(adminId))
+        .send({ outcome: 'DISMISS' })
+        .expect(400);
+    });
+  });
+
   it('lists the held order for an admin, with no code', async () => {
     const res = await request(http)
       .get('/v1/admin/store/held')

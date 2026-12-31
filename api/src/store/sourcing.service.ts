@@ -737,6 +737,25 @@ export class SourcingService {
    * An admin decides a complaint. `REFUND` makes the customer whole out of
    * the desk's bond, which is the one thing the bond is for; `DISMISS`
    * releases it and the order goes back to `COMPLETED`.
+   *
+   * Reachable over HTTP at `POST v1/admin/store/orders/:id/complaint`. It
+   * was not, for a while, and the gap had teeth: a complaint moves the order
+   * to `MANUAL_REVIEW` and leaves the sourcing row `DELIVERED`, which is
+   * exactly the shape `sweep`'s bond release refuses to touch. With no route
+   * the desk's bond stayed frozen indefinitely and the customer never got an
+   * answer. `resolveHeldOrder` could not stand in for it either — it refuses
+   * any order carrying a sourcing row, because the engine cannot resolve one
+   * the desks own.
+   *
+   * **The preconditions are checked, not assumed.** `merchantAccountId` and
+   * `bondUsdt` are nullable on the row and are written by `accept`, so they
+   * are null for a sourcing still `BROADCAST` — and a bond release against a
+   * null account is not a refusal, it is a crash halfway through a money
+   * path. Requiring `DELIVERED` is what makes them present: nothing reaches
+   * that status without having been accepted first. They are still read
+   * explicitly below rather than asserted away, because "the status implies
+   * it" is a claim about code elsewhere in this file, and this is the
+   * transaction that posts the journal.
    */
   async resolveComplaint(
     orderId: string,
@@ -756,17 +775,37 @@ export class SourcingService {
         .where(eq(schema.giftCardSourcing.orderId, orderId))
         .limit(1)
         .for('update');
-      if (!row || row.bondReleasedAt !== null) {
+      if (!row || row.status !== 'DELIVERED' || row.bondReleasedAt !== null) {
         throw new ConflictException(
           'There is no held bond on this order to decide about.',
         );
       }
+      const merchantAccountId = row.merchantAccountId;
+      const bondUsdt = row.bondUsdt;
+      if (merchantAccountId === null || bondUsdt === null) {
+        // Unreachable by construction — `accept` writes both before any row
+        // can reach `DELIVERED` — and refused rather than asserted anyway,
+        // because the alternative is a half-posted journal on a money path.
+        throw new ConflictException(
+          'This sourcing has no desk or bond recorded against it, so there is nothing to decide about.',
+        );
+      }
       const order = await this.orderFor(tx, orderId);
+      // Only an order a human has actually been asked about. A `COMPLETED`
+      // order inside its complaint window has a held bond too, and deciding
+      // one here would release it early — out from under a customer who may
+      // still be about to complain, which is the whole reason the window
+      // exists.
+      if (order.status !== 'MANUAL_REVIEW') {
+        throw new ConflictException(
+          'Nobody has complained about this order, so there is nothing to decide. The bond is released automatically when the complaint window closes.',
+        );
+      }
 
       await this.posting.postDebit(
-        row.merchantAccountId!,
+        merchantAccountId,
         'BONDED',
-        row.bondUsdt!,
+        bondUsdt,
         {
           idempotencyKey: `giftcard-tier3-complaint:${row.id}`,
           memo: `gift card complaint ${outcome.toLowerCase()}`,
@@ -774,10 +813,10 @@ export class SourcingService {
             outcome === 'REFUND'
               ? complaintRefundLegs({
                   customerAccountId: order.accountId,
-                  merchantAccountId: row.merchantAccountId!,
-                  bondUsdt: row.bondUsdt!,
+                  merchantAccountId,
+                  bondUsdt,
                 })
-              : bondReleaseLegs(row.merchantAccountId!, row.bondUsdt!),
+              : bondReleaseLegs(merchantAccountId, bondUsdt),
         },
         tx,
       );
