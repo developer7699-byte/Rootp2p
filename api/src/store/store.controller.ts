@@ -763,6 +763,29 @@ export class StoreController {
       );
     }
 
+    // Not every held order is the engine's. A router failure hands the order
+    // to the merchant desks and leaves the customer's USDT locked against
+    // their claim, and a terminal router report arriving afterwards parks it
+    // on this queue (`settlement.service.ts`, the sourcing guard in `apply`)
+    // — two overlapping sweeps of one failed order are enough to do it.
+    //
+    // Resolving one here would do nothing at all: the engine's signed
+    // callback returns through `settleFrom`, where that same guard holds the
+    // order again and writes neither journal nor status. The admin would see
+    // 200 and no change. Refused instead, naming where the order actually is,
+    // because an operator who cannot tell these from engine-held ones on the
+    // listing can only find out by trying.
+    const [sourcing] = await this.db
+      .select({ id: schema.giftCardSourcing.id })
+      .from(schema.giftCardSourcing)
+      .where(eq(schema.giftCardSourcing.orderId, row.id))
+      .limit(1);
+    if (sourcing) {
+      throw new ConflictException(
+        'This order went to the merchant desks, so the engine cannot resolve it. Its outcome belongs to the sourcing flow — a desk delivers it, or its window closes and the customer is refunded in full.',
+      );
+    }
+
     // The code requirement, decided here because only this far down is it
     // known which kind of order is being resolved. `ResolveHeldOrderDto`
     // validates the shape of a code; it cannot tell a voucher from a top-up.

@@ -38,37 +38,6 @@ const NOT_TERMINAL: ReadonlyArray<GiftCardOrder['status']> = [
   'MANUAL_REVIEW',
 ];
 
-type SourcingStatus = (typeof schema.giftCardSourcing.$inferSelect)['status'];
-
-/**
- * The sourcing statuses in which the desks still own the order, and the
- * provider therefore does not. See {@link sourcedLive} for what that
- * ownership forbids.
- *
- * `BROADCAST` and `ACCEPTED` are the obvious ones: a desk is holding a bond
- * against this order, or is about to, and `SourcingService.sweep` owns both
- * of their endings.
- *
- * `DELIVERED` is here for one specific reason. A desk delivering spends the
- * customer's `LOCKED` in the `giftcard-tier3:` journal and completes the
- * order — which `TERMINAL` would then cover — but a complaint moves the
- * *order* back to `MANUAL_REVIEW` and deliberately leaves the sourcing row at
- * `DELIVERED`, because the delivery did happen. That is a live sourcing with
- * a non-terminal order and a `LOCKED` already spent, and it is precisely the
- * state in which completing from the provider side would debit the same
- * money twice.
- *
- * `CANCELLED` is the one that is not live. Both ways a sourcing cancels
- * (`cancelExpired`, and a refunded complaint) have already returned the
- * customer's USDT in full and left the order `CANCELLED`, so the desks are
- * out and there is nothing of theirs left to protect.
- */
-const LIVE_SOURCING: ReadonlyArray<SourcingStatus> = [
-  'BROADCAST',
-  'ACCEPTED',
-  'DELIVERED',
-];
-
 /**
  * Settling a gift card order against whatever the provider now says (Task 8,
  * docs/decisions/2026-12-05-phase-2-store-and-recharge.md).
@@ -88,7 +57,7 @@ const LIVE_SOURCING: ReadonlyArray<SourcingStatus> = [
  * That hand-off has a second half, and it is a rule rather than an outcome:
  * once the desks hold an order, nothing the provider says afterwards may
  * complete it or place it again. A terminal report on one goes to a human
- * instead — see {@link LIVE_SOURCING}, the guard at the top of `apply`, and
+ * instead — see {@link sourcingExists}, the guard at the top of `apply`, and
  * the one in `advance` that skips the submission.
  *
  * **Idempotent per order, by two independent mechanisms.** The row is read
@@ -171,13 +140,13 @@ export class StoreSettlementService {
         return row;
       }
 
-      // The desks already hold this order, so it is not ours to place with
-      // the router. An unsubmitted order in this state is one `fail`
-      // broadcast *because* the submission was refused, or one
-      // `PurchaseService` broadcast because nothing could serve it at all —
-      // either way, creating a provider order now would buy a second card
-      // for a customer who is about to be handed the first, and the engine
-      // would then report a COMPLETED we could do nothing useful with.
+      // This order is tier 3's, so it is not ours to place with the router.
+      // An unsubmitted order carrying a sourcing row is one `fail` broadcast
+      // *because* the submission was refused, or one `PurchaseService`
+      // broadcast because nothing could serve it at all — either way,
+      // creating a provider order now would buy a second card for a customer
+      // who is about to be handed the first, and the engine would then report
+      // a COMPLETED we could do nothing useful with.
       //
       // Only the submission is skipped. An order the engine *did* accept
       // still gets read back below, because what it says is information a
@@ -186,7 +155,7 @@ export class StoreSettlementService {
       // `store.controller.ts:316` guards its own advance on `status !==
       // 'PENDING'`, but `recharge-callback.controller.ts:80` does not, so
       // this is the only place the rule holds for every caller.
-      if (!row.providerOrderId && (await this.sourcedLive(tx, row.id))) {
+      if (!row.providerOrderId && (await this.sourcingExists(tx, row.id))) {
         return row;
       }
 
@@ -334,7 +303,7 @@ export class StoreSettlementService {
     row: GiftCardOrder,
     observed: ProviderOrder,
   ): Promise<GiftCardOrder> {
-    // A terminal report about an order the desks are holding. The router
+    // A terminal report about an order that went to the desks. The router
     // still had this order when `fail` broadcast it — that is what a
     // read-back refusal means — so it may genuinely finish one later and say
     // so, through its signed callback or an operator's advance.
@@ -353,17 +322,20 @@ export class StoreSettlementService {
     // other.
     //
     // Keyed on the sourcing row rather than on `row.status`, and that is
-    // load-bearing: `hold` writes `MANUAL_REVIEW`, which is in
+    // load-bearing twice over. `hold` writes `MANUAL_REVIEW`, which is in
     // `NOT_TERMINAL`, so the poller re-claims the order on its next pass and
-    // comes back here with the same COMPLETED. A guard reading
-    // `status === 'SOURCING'` would not survive its own first hold.
+    // comes back here with the same COMPLETED — a guard reading
+    // `status === 'SOURCING'` would not survive its own first hold. And a
+    // sourcing that has already *ended* leaves the order `CANCELLED`, a
+    // status in neither list, where completing would spend a different
+    // order's lock entirely; see {@link sourcingExists}.
     //
     // PENDING and PROCESSING fall through untouched: they move no money, and
     // a status the engine is still working through says nothing a desk needs
     // protecting from.
     if (
       (observed.state === 'COMPLETED' || observed.state === 'FAILED') &&
-      (await this.sourcedLive(tx, row.id))
+      (await this.sourcingExists(tx, row.id))
     ) {
       return this.hold(tx, row, observed.deliveryType);
     }
@@ -662,11 +634,13 @@ export class StoreSettlementService {
      */
     errorCode: string | null,
   ): Promise<GiftCardOrder> {
-    // Already with the desks, and therefore no longer ours to settle. Two
-    // orders reach here that way: the one a sweep broadcast a moment ago
-    // while a second sweep was reading the same failure, and the one
-    // `PurchaseService` broadcast at purchase time because nothing could
-    // serve it in the first place.
+    // Already with the desks, and therefore no longer ours to settle. One
+    // route reaches here that way, now that a terminal *reading* of a sourced
+    // order is held for a human before `apply` ever calls this and an
+    // unsubmitted one is never put to the router: the read-back refusal. An
+    // engine restarted onto a database that never saw our orders answers 404
+    // for an id it issued, and that throws into this method from `advance`
+    // with the broadcast already written.
     //
     // Returning the money now would be the expensive mistake. A desk is
     // either holding a bond against this order or about to take one, and
@@ -677,7 +651,7 @@ export class StoreSettlementService {
     // The order row is held `FOR UPDATE` by every caller of this method, so
     // this read-then-write cannot interleave with another settlement of the
     // same order; `gift_card_sourcing.order_id` is UNIQUE as the backstop.
-    if ((await this.sourcingStatus(tx, row.id)) !== null) {
+    if (await this.sourcingExists(tx, row.id)) {
       return row;
     }
 
@@ -757,38 +731,46 @@ export class StoreSettlementService {
   }
 
   /**
-   * The desks' claim on this order, or `null` if they have never had one.
+   * Whether this order is tier 3's — whether the desks have it, in any state,
+   * a sourcing that is over included.
    *
-   * One query answering two different questions, which is why it hands back
-   * the status rather than a yes. `fail` asks whether a row exists *at all*,
-   * because `gift_card_sourcing.order_id` is UNIQUE and there is one sourcing
-   * per order however that sourcing ended. {@link sourcedLive} asks the
-   * narrower question of whether the desks still own it.
-   */
-  private async sourcingStatus(
-    tx: Db,
-    orderId: string,
-  ): Promise<SourcingStatus | null> {
-    const [existing] = await tx
-      .select({ status: schema.giftCardSourcing.status })
-      .from(schema.giftCardSourcing)
-      .where(eq(schema.giftCardSourcing.orderId, orderId))
-      .limit(1);
-    return existing?.status ?? null;
-  }
-
-  /**
-   * Whether a desk still has a claim on this order — the one question that
-   * decides whether a provider report may move this order's money. See
-   * {@link LIVE_SOURCING} for which statuses count and why.
+   * There is one sourcing row per order (`gift_card_sourcing.order_id` is
+   * UNIQUE) and nothing ever deletes it, so "a row exists" and "this order
+   * left the router" are the same question. Every status counts, and the two
+   * that look as though they should not are exactly why this is asked of the
+   * sourcing row rather than of `row.status`:
+   *
+   * - `DELIVERED` — the desk's code settled the order and spent the
+   *   customer's `LOCKED` in `giftcard-tier3:`. A complaint then moves the
+   *   *order* back to `MANUAL_REVIEW` and deliberately leaves the row at
+   *   `DELIVERED`, because the delivery did happen. That is a non-terminal
+   *   order whose lock is already gone.
+   * - `CANCELLED` — written only by `SourcingService.cancelExpired`, which
+   *   has refunded the customer in full and left the order `CANCELLED`
+   *   first. Being paid back is not protection: `CANCELLED` is in neither
+   *   `TERMINAL` nor `NOT_TERMINAL`, so nothing upstream stops a provider
+   *   report reaching it, and `postDebit` compares a debit against the
+   *   account's **aggregate** `LOCKED` rather than this order's lock
+   *   (`posting.service.ts:131-143`). Completing a refunded order therefore
+   *   spends a *different*, live order's lock, and that order then settles
+   *   underwater. The customer is paid once and charged twice.
+   *
+   * (A complaint resolved as `REFUND` cancels the **order** but leaves its
+   * sourcing row `DELIVERED` with only `bondReleasedAt` set, so it is the
+   * first case above and not the second. `cancelExpired` really is the only
+   * writer of a `CANCELLED` sourcing.)
    *
    * Read inside the caller's transaction, which holds the order row `FOR
    * UPDATE`, so the answer cannot go stale between the check and what the
    * caller does about it.
    */
-  private async sourcedLive(tx: Db, orderId: string): Promise<boolean> {
-    const status = await this.sourcingStatus(tx, orderId);
-    return status !== null && LIVE_SOURCING.includes(status);
+  private async sourcingExists(tx: Db, orderId: string): Promise<boolean> {
+    const [existing] = await tx
+      .select({ id: schema.giftCardSourcing.id })
+      .from(schema.giftCardSourcing)
+      .where(eq(schema.giftCardSourcing.orderId, orderId))
+      .limit(1);
+    return Boolean(existing);
   }
 
   /**

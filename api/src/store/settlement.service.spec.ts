@@ -1414,13 +1414,32 @@ describe('router failure falls back to the desks', () => {
   });
 
   it('does not insert a second sourcing row for an order that already has one', async () => {
-    const orderId = await buyAlreadySourcing();
+    // `fail()` reached a second time for an order the desks already hold.
+    //
+    // The route there is the read-back refusal, and only that one: a second
+    // *FAILED reading* is a terminal report on a sourced order and is held
+    // for a human before `fail` is ever called, while an unsubmitted order is
+    // never put to the router at all. But an engine restarted onto a database
+    // that never saw our orders answers 404 for an id it issued, and that
+    // throws into `fail` from `advance` with the broadcast already written.
+    const orderId = await buyOrder();
+    await failAtRouter(orderId);
     await expect(sourcingRows()).resolves.toHaveLength(1);
 
-    await failAtRouter(orderId, SOURCE_KEY);
+    provider.refuseNextRead = new ProviderRejection(
+      'Rooter GET /api/v1/orders/ORD_X failed with status 404.',
+      404,
+      'Order not found',
+    );
+    await settlement.advance(orderId);
 
+    // One sourcing row, and no refund behind the desks holding it: the
+    // customer's USDT is still the lock a desk can bond against.
     await expect(sourcingRows()).resolves.toHaveLength(1);
     expect((await rowFor(orderId)).status).toBe('SOURCING');
+    await expect(
+      journalLegs(`giftcard-failed:${orderId}`),
+    ).resolves.toHaveLength(0);
     await expect(balances.balances(accountId)).resolves.toMatchObject({
       LOCKED: USDT_AMOUNT,
     });
@@ -1661,5 +1680,41 @@ describe('a late provider report on a sourced order', () => {
     const [row] = await sourcingRows();
     expect(row.status).toBe('DELIVERED');
     expect(row.bondReleasedAt).toBeNull();
+  });
+  it('refuses a late completion after the sweep cancelled the sourcing and refunded', async () => {
+    // The sourcing is finished and the customer has their money back, so on
+    // the face of it the desks are out and ordinary settlement could resume.
+    // It cannot. `complete()` debits `LOCKED`, and `postDebit` compares the
+    // request against the account's **aggregate** LOCKED rather than this
+    // order's own lock (`posting.service.ts:131-143`) — so one other live
+    // order of the same customer's is all it takes for a refunded order to
+    // be paid for a second time out of somebody else's money, leaving that
+    // order to settle underwater. The second buy below is the whole test.
+    const orderId = await buyOrder();
+    await failAtRouter(orderId);
+    const [broadcast] = await sourcingRows();
+
+    // Nobody took it in time: the sweep refunds in full, cancels the order
+    // and cancels the sourcing row.
+    await sourcing.sweep(broadcast.acceptDeadlineAt.getTime() + 1);
+    expect((await rowFor(orderId)).status).toBe('CANCELLED');
+    expect((await sourcingRows())[0].status).toBe('CANCELLED');
+
+    // A second, unrelated order of this customer's, with a lock of its own.
+    const liveOrderId = await buyOrder('buy-2');
+
+    await settlement.settleFrom(orderId, completedCallback('MOCK-late-4'));
+
+    expect((await rowFor(orderId)).status).toBe('MANUAL_REVIEW');
+    await expect(
+      journalLegs(`giftcard-complete:${orderId}`),
+    ).resolves.toHaveLength(0);
+    // The refund is still in the customer's hands and the live order's lock
+    // is still the live order's.
+    await expect(balances.balances(accountId)).resolves.toMatchObject({
+      AVAILABLE: '91.773154362416107383',
+      LOCKED: USDT_AMOUNT,
+    });
+    expect((await rowFor(liveOrderId)).status).toBe('PENDING');
   });
 });

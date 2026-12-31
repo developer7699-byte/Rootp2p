@@ -741,6 +741,43 @@ describe('the store over http', () => {
       expect(engine.calls).toHaveLength(0);
     });
 
+    it('refuses to resolve an order the merchant desks are holding', async () => {
+      // A held order is not always the engine's. A router failure broadcasts
+      // to tier 3 and leaves the order SOURCING, and a terminal report that
+      // arrives afterwards parks it on this very queue — an ordinary pair of
+      // overlapping sweeps is enough to do it.
+      //
+      // Forwarding that to the engine resolves nothing here: the signed
+      // callback it fires comes back through `settleFrom`, where the sourcing
+      // guard holds the order again and writes nothing. The admin would get
+      // 200 and no change, with nothing on the screen saying why, so it is
+      // refused here and the refusal names where the order actually is.
+      const sourcedHeldId = await buy(
+        buyerId,
+        'mock-terminal:5000.00',
+        '4900.00',
+        '50.515463917525773195',
+        'store-spec-sourced-held',
+      );
+      const settlement = moduleFixture.get(StoreSettlementService);
+      await settlement.advance(sourcedHeldId);
+      await settlement.advance(sourcedHeldId);
+      await pool.query(
+        `INSERT INTO gift_card_sourcing (order_id, accept_deadline_at)
+         VALUES ($1, now() + interval '5 minutes')`,
+        [sourcedHeldId],
+      );
+
+      const res = await request(http)
+        .post(`/v1/admin/store/orders/${sourcedHeldId}/resolve`)
+        .set(authHeader(adminId))
+        .send({ status: 'FAILED', note: 'n', reason: 'desk is sourcing it' })
+        .expect(409);
+
+      expect(JSON.stringify(res.body)).toMatch(/desk/i);
+      expect(engine.calls).toHaveLength(0);
+    });
+
     it('passes the keyword through to a single-product sync', async () => {
       await request(http)
         .post('/v1/admin/store/sync')
