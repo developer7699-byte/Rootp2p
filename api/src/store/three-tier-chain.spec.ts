@@ -9,7 +9,10 @@ import { makeTestDb, seedUser, type TestDb } from '../ledger/test-db';
 import { NotificationService } from '../notifications/notification.service';
 import { MockRateProvider } from '../rates/rate.provider';
 import { RateService } from '../rates/rate.service';
-import { fixedSettings } from '../settings/platform-settings';
+import {
+  fixedSettings,
+  PLATFORM_SETTINGS,
+} from '../settings/platform-settings';
 import { BrandRegistryService } from './brand-registry.service';
 import { CatalogueService } from './catalogue.service';
 import { CodeFingerprint } from './code-fingerprint';
@@ -80,13 +83,24 @@ const BUY_KEY = 'buy-1';
 
 /**
  * The merchant stage's ceiling: five minutes to take the order, ten more to
- * hand over a code. Deliberately read off the shipped defaults rather than
- * pinned through `fixedSettings`, because "fifteen minutes" is the claim
- * being made — a test that set its own windows would prove only that it can
- * add up its own numbers.
+ * hand over a code. Read off the shipped defaults rather than pinned through
+ * `fixedSettings`, because "fifteen minutes" is the claim being made — a test
+ * that set its own windows would prove only that it can add up its own
+ * numbers.
+ *
+ * Derived from the registry rather than copied out of it. They were literals
+ * under this same comment for a while, which is a claim about where a number
+ * came from that nothing checked: moving a default would have left the
+ * comment true and the test passing against the old figure.
  */
-const ACCEPT_WINDOW_MS = 300_000;
-const DELIVER_WINDOW_MS = 600_000;
+function defaultWindowMs(
+  key: 'tier3AcceptWindowSec' | 'tier3DeliverWindowSec',
+) {
+  return Number(PLATFORM_SETTINGS[`giftcard.${key}`].default) * 1000;
+}
+
+const ACCEPT_WINDOW_MS = defaultWindowMs('tier3AcceptWindowSec');
+const DELIVER_WINDOW_MS = defaultWindowMs('tier3DeliverWindowSec');
 const MERCHANT_STAGE_MS = ACCEPT_WINDOW_MS + DELIVER_WINDOW_MS;
 
 const PACK = {
@@ -430,8 +444,14 @@ describe('tier 1: our own vault', () => {
     expect(order.status).toBe('COMPLETED');
     expect(order.source).toBe('VAULT');
     // The whole point of tier 1: the order was finished by the purchase
-    // itself. Nothing was submitted, so there was never a settlement pass to
-    // run, and the router was not asked a single question.
+    // itself. Nothing was submitted and nothing was read back, so no card was
+    // ever bought from the router for an order our own shelf filled.
+    //
+    // `calls` records order-placing and order-reading only — `catalogue()`
+    // and `packForOrder()` really are called, because the storefront prices
+    // every option against the router's catalogue before the vault wins on
+    // price. Those are questions about a price list, not about an order, and
+    // widening `calls` to cover them would make this assertion unwritable.
     expect(router.calls).toEqual([]);
 
     // A card paid for outside this platform owes nobody, so there is no lock
