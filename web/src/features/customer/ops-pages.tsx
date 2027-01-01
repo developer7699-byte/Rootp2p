@@ -2492,7 +2492,12 @@ export type AccountSection =
  * fifteen minutes, which is why the screen says so rather than implying the
  * device is locked out this instant.
  */
-function SessionsSection() {
+/**
+ * Signed-in devices. Panel-agnostic on purpose — the merchant desk reads the
+ * same `GET /auth/sessions`, and a second copy of this would be a second
+ * place to get session revocation wrong.
+ */
+function SessionsSection({ basePath = '/customer' }: { basePath?: string }) {
   const { user, logout } = useAuth()
   const qc = useQueryClient()
   const [notice, setNotice] = useState<string | null>(null)
@@ -2543,7 +2548,7 @@ function SessionsSection() {
   return (
     <div className="space-y-4 max-w-lg mx-auto w-full pb-4">
       <div className="flex items-center gap-2.5 pb-2 border-b border-slate-100 dark:border-slate-800">
-        <BackButton fallback="/customer/dashboard" />
+        <BackButton fallback={`${basePath}/dashboard`} />
         <div>
           <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
             Signed-In Devices
@@ -2804,9 +2809,12 @@ function ReferralsSection() {
 export function AccountLive({
   title,
   section,
+  basePath = '/customer',
 }: {
   title: string
   section?: AccountSection
+  /** Which panel is hosting this, so its back-links go home. */
+  basePath?: string
 }) {
   const { user, logout } = useAuth()
   const { theme, toggle } = useTheme()
@@ -2908,7 +2916,7 @@ export function AccountLive({
   }
 
   if (resolvedSection === 'sessions') {
-    return <SessionsSection />
+    return <SessionsSection basePath={basePath} />
   }
 
   // 'security' or 'verification' — strictly live account fields, no invented KYC tiers

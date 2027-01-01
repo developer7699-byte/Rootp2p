@@ -214,6 +214,7 @@ const translations: Record<string, string> = {
   'merchantQuick.profile': 'Desk Profile',
   'merchantQuick.giftCardDesk': 'Gift Card Desk',
   'merchantQuick.support': 'Support',
+  'merchantQuick.security': 'Security',
 
   // Merchant Profile & Preferences
   'merchantProfile.title': 'Merchant Desk Profile',

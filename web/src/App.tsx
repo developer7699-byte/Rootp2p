@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import { MerchantGiftCardDesk } from '@/features/merchant/MerchantGiftCardDesk'
+import { MerchantSecurity } from '@/features/merchant/MerchantSecurityPage'
 import { AppProviders } from '@/app/providers'
 import { PrototypeBanner, SiteFooter, SiteHeader } from '@/components/layout/SiteChrome'
 import { BecomeMerchantPage, ForgotPasswordPage, LoginPage, RegisterPage, VerifyOtpPage } from '@/features/auth/pages'
@@ -232,6 +233,13 @@ export function AppRoutes() {
               inbox, not two. Only the panel's own back-links differ. */}
           <Route path="gift-card-desk" element={<MerchantGiftCardDesk />} />
           <Route path="support" element={<SupportDesk basePath="/merchant" />} />
+          {/* Account security. Every route behind these has existed since the
+              customer app shipped; the merchant panel called none of them. */}
+          <Route path="security" element={<MerchantSecurity />} />
+          <Route
+            path="sessions"
+            element={<AccountLive title="Sessions" section="sessions" basePath="/merchant" />}
+          />
           <Route
             path="support/:ticketId"
             element={<TicketDetail basePath="/merchant" />}
