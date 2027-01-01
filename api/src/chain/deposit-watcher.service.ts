@@ -87,9 +87,20 @@ export class DepositWatcherService {
    * a day at that pace. Catch-up keeps the same chunk size and the same
    * cursor rule — it never jumps a block — and simply does not wait 45
    * seconds between chunks.
+   *
+   * The target is the head **as it stood when this started**, read once.
+   * Re-reading it after every chunk means chasing it: a chunk costs a round
+   * trip, BSC finalizes another block or two inside that round trip, and the
+   * loop goes again for them — several extra `eth_getLogs` every 45 seconds,
+   * for ever, against a metered endpoint. Blocks that arrive mid-catch-up
+   * are not lost; they are simply the next tick's work, which is the same
+   * 45 seconds every ordinary deposit already waits.
    */
   async catchUp(): Promise<CatchUpResult> {
     return this.withScanLock(async () => {
+      // Read once, before the first chunk. Everything finalized by now gets
+      // scanned in this call, however far behind the cursor is.
+      const target = await this.chain.finalizedBlockNumber();
       let last: ScanResult = { from: 0n, to: 0n, credited: [] };
       const credited: string[] = [];
       let chunks = 0;
@@ -100,14 +111,12 @@ export class DepositWatcherService {
         credited.push(...last.credited);
 
         if (last.from > last.to) break;
-
-        const finalized = await this.chain.finalizedBlockNumber();
-        if (last.to >= finalized) break;
+        if (last.to >= target) break;
 
         if (chunks === 1 || chunks % 20 === 0) {
           this.log.log(
             `Deposit watcher catching up: scanned through block ${last.to}, ` +
-              `${finalized - last.to} blocks still behind.`,
+              `${target - last.to} blocks still behind.`,
           );
         }
       }

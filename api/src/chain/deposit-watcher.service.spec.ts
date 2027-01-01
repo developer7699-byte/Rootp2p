@@ -352,6 +352,64 @@ describe('where the watcher reads', () => {
     );
   });
 
+  /**
+   * The head is read once, not after every chunk.
+   *
+   * Re-reading it each lap means chasing it: a chunk costs a round trip and
+   * BSC finalizes another block inside that round trip, so the loop goes
+   * again for it — for ever, on a watcher that is already current. The fake
+   * below is that worst case made explicit: every read of the head finds a
+   * new block. Against a loop that re-read it, this never terminates.
+   */
+  it('reads the head once instead of chasing a chain that keeps moving', async () => {
+    await watcher.scanOnce();
+    chain.ranges = [];
+    let reads = 0;
+    chain.finalizedBlockNumber = () => {
+      reads += 1;
+      return Promise.resolve(100n + BigInt(reads));
+    };
+
+    const result = await watcher.catchUp();
+
+    expect(result.chunks).toBe(1);
+    expect(chain.ranges).toHaveLength(1);
+  });
+
+  /** Blocks that land mid-catch-up are the next tick's work, not lost. */
+  it('credits a deposit that arrived while it was catching up, on the next run', async () => {
+    await watcher.scanOnce();
+    chain.finalized = 220n;
+    chain.logs = [
+      transfer({
+        amount: '2',
+        blockNumber: 215n,
+        txHash: `0x${'c'.repeat(64)}`,
+      }),
+    ];
+
+    await watcher.catchUp();
+    expect(await balances.balance(accountId, 'AVAILABLE')).toBe(
+      '2.000000000000000000',
+    );
+
+    // A block finalized after that run began: untouched by it, picked up here.
+    chain.finalized = 260n;
+    chain.logs.push(
+      transfer({
+        amount: '3',
+        blockNumber: 255n,
+        txHash: `0x${'d'.repeat(64)}`,
+      }),
+    );
+
+    await watcher.catchUp();
+
+    expect(await balances.balance(accountId, 'AVAILABLE')).toBe(
+      '5.000000000000000000',
+    );
+  });
+
   it('does not advance its cursor when the scan failed', async () => {
     chain.failNextLogs = new Error('rpc went away');
 
