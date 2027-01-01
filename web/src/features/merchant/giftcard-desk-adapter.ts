@@ -34,6 +34,34 @@ export async function fetchAcceptedJobs(): Promise<AcceptedJob[]> {
   return api<AcceptedJob[]>('/merchant/giftcard/accepted')
 }
 
+/**
+ * Work this desk has finished with, either way.
+ *
+ * `accepted` returns ACCEPTED rows only, so a job disappeared the moment it
+ * was delivered — a desk could see what it owed and never what it had done,
+ * nor whether a bond on a delivered card had come back yet.
+ */
+export type FinishedJob = {
+  id: string
+  brandSlug: string
+  productName: string
+  faceValueInr: string
+  packLabel: string
+  payoutUsdt: string
+  bondUsdt: string
+  status: 'DELIVERED' | 'CANCELLED'
+  acceptedAt: string | null
+  deliveredAt: string | null
+  /** Null while the complaint window is still open on a delivered card. */
+  bondReleasedAt: string | null
+  /** Which clock ran out, or that the desk gave it up. Null on a delivery. */
+  cancelReason: string | null
+}
+
+export async function fetchSourcingHistory(): Promise<FinishedJob[]> {
+  return api<FinishedJob[]>('/merchant/giftcard/history')
+}
+
 /** Money mutation: the engine requires an Idempotency-Key (400 without). */
 export async function acceptSourcing(
   id: string,

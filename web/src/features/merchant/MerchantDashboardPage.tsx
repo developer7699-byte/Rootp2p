@@ -19,6 +19,7 @@ import {
   Wallet,
   RefreshCw,
   Gift,
+  LifeBuoy,
 } from 'lucide-react'
 import { UsdtLogo } from '@/components/brand/UsdtLogo'
 import { cn } from '@/lib/utils'
@@ -132,6 +133,9 @@ export function MerchantHome() {
     { label: t('merchantQuick.limits') || 'Limits', icon: Sliders, to: '/merchant/settings' },
     { label: t('merchantQuick.alerts') || 'Alerts', icon: Bell, to: '/merchant/notifications' },
     { label: t('merchantQuick.profile') || 'Desk Profile', icon: UserCheck, to: '/merchant/profile' },
+    // `/merchant/support` has been routed since the shared ticket surface
+    // landed, and was reachable only from a modal inside the profile screen.
+    { label: t('merchantQuick.support') || 'Support', icon: LifeBuoy, to: '/merchant/support' },
     ...(user?.capabilities?.includes('GIFT_CARD_SOURCE')
       ? [{ label: t('merchantQuick.giftCardDesk') || 'Gift Card Desk', icon: Gift, to: '/merchant/gift-card-desk' }]
       : []),

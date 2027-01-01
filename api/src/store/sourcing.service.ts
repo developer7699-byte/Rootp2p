@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { AuditService } from '../audit/audit.service';
 import { CapabilityService } from '../capability/capability.service';
@@ -73,6 +73,31 @@ export interface AcceptedSourcingRow {
   acceptedAt: Date;
   /** Seconds until the deliver deadline; 0 once it has passed. */
   secondsLeft: number;
+}
+
+/**
+ * A job this desk has finished with, either way.
+ *
+ * Separate from `AcceptedSourcingRow` because the two answer different
+ * questions. An accepted job is an obligation with a clock on it; a finished
+ * one is a record, and the only things worth saying about it are how it
+ * ended, when, and whether the bond ever came back.
+ */
+export interface SourcingHistoryRow {
+  id: string;
+  brandSlug: string;
+  productName: string;
+  faceValueInr: string;
+  packLabel: string;
+  payoutUsdt: string;
+  bondUsdt: string;
+  status: 'DELIVERED' | 'CANCELLED';
+  acceptedAt: Date | null;
+  deliveredAt: Date | null;
+  /** Null while the complaint window is still open on a delivered card. */
+  bondReleasedAt: Date | null;
+  /** Which clock ran out, or that the desk gave it up. Null on a delivery. */
+  cancelReason: string | null;
 }
 
 export interface DeliverInput {
@@ -218,6 +243,68 @@ export class SourcingService {
             Math.ceil((row.deliverDeadlineAt.getTime() - now) / 1000),
           )
         : 0,
+    }));
+  }
+
+  /**
+   * What this desk has finished, newest first.
+   *
+   * `mine` returns `ACCEPTED` only, so a job vanished from the desk the
+   * instant it delivered one — the merchant could see what they owed and
+   * never what they had done. Same scoping as `mine`: the caller's own id
+   * in the WHERE clause, never a desk id off the wire.
+   *
+   * Not behind `assertMaySource`, deliberately and like `mine`. Losing
+   * `GIFT_CARD_SOURCE` stops a desk taking new work; it must not erase the
+   * record of work it already did, least of all a bond still held against
+   * an open complaint window.
+   */
+  async history(
+    merchantUserId: string,
+    limit = 50,
+  ): Promise<SourcingHistoryRow[]> {
+    const rows = await this.db
+      .select({
+        id: schema.giftCardSourcing.displayId,
+        brandSlug: schema.giftCardOrder.productKeyword,
+        productName: schema.giftCardOrder.productName,
+        faceValueInr: schema.giftCardOrder.faceValueInr,
+        packLabel: schema.giftCardOrder.packLabel,
+        payoutUsdt: schema.giftCardSourcing.payoutUsdt,
+        bondUsdt: schema.giftCardSourcing.bondUsdt,
+        status: schema.giftCardSourcing.status,
+        acceptedAt: schema.giftCardSourcing.acceptedAt,
+        deliveredAt: schema.giftCardSourcing.deliveredAt,
+        bondReleasedAt: schema.giftCardSourcing.bondReleasedAt,
+        cancelReason: schema.giftCardSourcing.cancelReason,
+      })
+      .from(schema.giftCardSourcing)
+      .innerJoin(
+        schema.giftCardOrder,
+        eq(schema.giftCardOrder.id, schema.giftCardSourcing.orderId),
+      )
+      .where(
+        and(
+          eq(schema.giftCardSourcing.merchantUserId, merchantUserId),
+          inArray(schema.giftCardSourcing.status, ['DELIVERED', 'CANCELLED']),
+        ),
+      )
+      .orderBy(desc(schema.giftCardSourcing.updatedAt))
+      .limit(Math.min(Math.max(1, Math.floor(limit)), 200));
+
+    return rows.map((row) => ({
+      id: row.id,
+      brandSlug: row.brandSlug,
+      productName: row.productName,
+      faceValueInr: row.faceValueInr,
+      packLabel: row.packLabel,
+      payoutUsdt: row.payoutUsdt ?? '0',
+      bondUsdt: row.bondUsdt ?? '0',
+      status: row.status as 'DELIVERED' | 'CANCELLED',
+      acceptedAt: row.acceptedAt,
+      deliveredAt: row.deliveredAt,
+      bondReleasedAt: row.bondReleasedAt,
+      cancelReason: row.cancelReason,
     }));
   }
 

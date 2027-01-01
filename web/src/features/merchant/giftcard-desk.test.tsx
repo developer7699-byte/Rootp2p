@@ -33,7 +33,34 @@ const JOB = {
   secondsLeft: 600,
 }
 
-function mount(over: { feed?: unknown; accepted?: unknown } = {}) {
+const DELIVERED = {
+  id: 'SRCDELIVERED1',
+  brandSlug: 'amazon',
+  productName: 'Amazon Gift Card',
+  faceValueInr: '500.00',
+  packLabel: '₹500 pack',
+  payoutUsdt: '5.430000000000000000',
+  bondUsdt: '5.430000000000000000',
+  status: 'DELIVERED' as const,
+  acceptedAt: '2026-12-25T10:00:00.000Z',
+  deliveredAt: '2026-12-25T10:05:00.000Z',
+  bondReleasedAt: null,
+  cancelReason: null,
+}
+
+const CANCELLED = {
+  ...DELIVERED,
+  id: 'SRCCANCELLED1',
+  productName: 'Flipkart Gift Card',
+  status: 'CANCELLED' as const,
+  deliveredAt: null,
+  bondReleasedAt: '2026-12-25T11:00:00.000Z',
+  cancelReason: 'the desk did not deliver in time',
+}
+
+function mount(
+  over: { feed?: unknown; accepted?: unknown; history?: unknown } = {},
+) {
   mockApi.mockImplementation(async (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     if (path === '/merchant/giftcard/feed' && method === 'GET') {
@@ -43,6 +70,11 @@ function mount(over: { feed?: unknown; accepted?: unknown } = {}) {
     }
     if (path === '/merchant/giftcard/accepted' && method === 'GET')
       return (over.accepted ?? []) as never
+    if (path === '/merchant/giftcard/history' && method === 'GET') {
+      const h = over.history ?? []
+      if (h instanceof Error) throw h
+      return h as never
+    }
     if (method === 'POST') return {} as never
     return {} as never
   })
@@ -171,4 +203,44 @@ it('says plainly when there is nothing to take', async () => {
   expect(
     await screen.findByText(/No orders need sourcing right now/i),
   ).toBeInTheDocument()
+})
+
+/**
+ * `accepted` returns ACCEPTED rows only, so a job vanished from the desk the
+ * moment its code was delivered — a merchant could see what they owed and
+ * never what they had done.
+ */
+it('keeps a delivered job on the desk, with the bond it still holds', async () => {
+  mount({ history: [DELIVERED] })
+
+  expect(await screen.findByText('SRCDELIVERED1', { exact: false })).toBeInTheDocument()
+  expect(screen.getByText('DELIVERED')).toBeInTheDocument()
+  expect(screen.getByText(/5\.43 USDT paid/)).toBeInTheDocument()
+  // The delivery journal does not return the bond; the complaint window has
+  // to close first, and the desk is told so rather than left guessing.
+  expect(screen.getByText(/bond still held/i)).toBeInTheDocument()
+})
+
+it('shows a cancelled job and why it ended', async () => {
+  mount({ history: [CANCELLED] })
+
+  expect(await screen.findByText('Flipkart Gift Card')).toBeInTheDocument()
+  expect(screen.getByText('CANCELLED')).toBeInTheDocument()
+  expect(screen.getByText(/did not deliver in time/)).toBeInTheDocument()
+})
+
+it('says the history is empty rather than nothing at all', async () => {
+  mount({ history: [] })
+
+  expect(
+    await screen.findByText(/have not finished a sourcing job yet/i),
+  ).toBeInTheDocument()
+})
+
+it('reports a failed history read instead of an empty history', async () => {
+  mount({ history: new Error('history is down') })
+
+  const alerts = await screen.findAllByRole('alert')
+  expect(alerts.some((a) => /could not load your past jobs/i.test(a.textContent ?? ''))).toBe(true)
+  expect(screen.queryByText(/have not finished a sourcing job yet/i)).toBeNull()
 })

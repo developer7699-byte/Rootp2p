@@ -350,6 +350,83 @@ describe('a desk\'s accepted jobs', () => {
   });
 });
 
+/**
+ * `mine` returns ACCEPTED only, so a delivered job vanished from the desk —
+ * the merchant could see what they owed and never what they had done.
+ */
+describe("a desk's finished jobs", () => {
+  it('keeps a delivered job, with its payout and its held bond', async () => {
+    const id = await broadcast();
+    await sourcing.accept(id, deskId, 'accept-hist', t0);
+    await sourcing.deliver(
+      id,
+      deskId,
+      { code: 'AMZN-9999-0000', pin: null, expiresAt: null },
+      'deliver-hist',
+      t0 + 1000,
+    );
+
+    // Gone from the obligations list, which is the behaviour being kept.
+    expect(await sourcing.mine(deskId, t0 + 1000)).toEqual([]);
+
+    const [row] = await sourcing.history(deskId);
+    expect(row).toMatchObject({
+      status: 'DELIVERED',
+      payoutUsdt: USDT,
+      cancelReason: null,
+    });
+    expect(row.deliveredAt).not.toBeNull();
+    // The delivery journal does not return the bond; the complaint window
+    // has to close first, and the desk is told so rather than left guessing.
+    expect(row.bondReleasedAt).toBeNull();
+  });
+
+  it('keeps a cancelled job and says why it ended', async () => {
+    const id = await broadcast();
+    await sourcing.accept(id, deskId, 'accept-giveup', t0);
+    // `cancel` brings the deliver clock forward; the sweep is the one path
+    // that refunds and writes CANCELLED.
+    await sourcing.cancel(id, deskId, t0 + 1000);
+    await sourcing.sweep(t0 + 2000);
+
+    const [row] = await sourcing.history(deskId);
+    expect(row.status).toBe('CANCELLED');
+    expect(row.cancelReason).toEqual(expect.any(String));
+  });
+
+  it('shows nothing before anything has finished', async () => {
+    const id = await broadcast();
+    await sourcing.accept(id, deskId, 'accept-open', t0);
+
+    expect(await sourcing.history(deskId)).toEqual([]);
+  });
+
+  it("never shows another desk's finished job", async () => {
+    const id = await broadcast();
+    await sourcing.accept(id, deskId, 'accept-mine-hist', t0);
+    await sourcing.cancel(id, deskId, t0 + 1000);
+    await sourcing.sweep(t0 + 2000);
+
+    const otherDesk = await seedUser(t.pool, 'third-desk@example.test');
+    expect(await sourcing.history(otherDesk)).toEqual([]);
+  });
+
+  /** Revoking the capability stops new work; it must not erase old work. */
+  it('still answers a desk whose sourcing capability was taken away', async () => {
+    const id = await broadcast();
+    await sourcing.accept(id, deskId, 'accept-revoked', t0);
+    await sourcing.cancel(id, deskId, t0 + 1000);
+    await sourcing.sweep(t0 + 2000);
+
+    await capabilities.deny(deskId, 'GIFT_CARD_SOURCE', {
+      actorId: null,
+      reason: 'desk stood down',
+    });
+
+    expect(await sourcing.history(deskId)).toHaveLength(1);
+  });
+});
+
 describe('the race', () => {
   it('gives one sourcing to exactly one of two desks', async () => {
     const id = await broadcast();

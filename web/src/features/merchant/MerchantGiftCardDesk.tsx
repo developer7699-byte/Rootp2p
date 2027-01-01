@@ -14,6 +14,7 @@ import {
   deliverSourcing,
   fetchAcceptedJobs,
   fetchSourcingFeed,
+  fetchSourcingHistory,
   type AcceptedJob,
 } from './giftcard-desk-adapter'
 
@@ -48,6 +49,7 @@ export function MerchantGiftCardDesk() {
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['sourcing-feed'] })
     void qc.invalidateQueries({ queryKey: ['sourcing-accepted'] })
+    void qc.invalidateQueries({ queryKey: ['sourcing-history'] })
     // Accepting bonds USDT and delivering releases the payout, so the
     // wallet on the next screen must not still show the old figure.
     void qc.invalidateQueries({ queryKey: ['wallet'] })
@@ -67,6 +69,15 @@ export function MerchantGiftCardDesk() {
     queryFn: fetchAcceptedJobs,
     retry: false,
     refetchInterval: 15_000,
+  })
+
+  // Finished work does not change on a clock the way the feed does, so this
+  // is refetched on the same invalidation as the other two rather than
+  // polled.
+  const history = useQuery({
+    queryKey: ['sourcing-history'],
+    queryFn: fetchSourcingHistory,
+    retry: false,
   })
 
   const take = useMutation({
@@ -110,6 +121,7 @@ export function MerchantGiftCardDesk() {
   const busy = take.isPending || deliver.isPending || giveUp.isPending
   const offers = feed.data ?? []
   const jobs = accepted.data ?? []
+  const past = history.data ?? []
 
   const refused =
     feed.isError && /not approved|forbidden/i.test(String(feed.error))
@@ -288,6 +300,81 @@ export function MerchantGiftCardDesk() {
               code. The bond caps how many orders one desk can sit on; it is
               not a fee.
             </p>
+          </section>
+
+          {/* Work already finished with, either way. */}
+          <section className="space-y-2">
+            <h2 className="text-xs font-black uppercase tracking-wider text-slate-400">
+              History
+            </h2>
+
+            {history.isLoading ? (
+              <p className="p-6 text-center text-xs text-slate-400">Loading…</p>
+            ) : history.isError ? (
+              <QueryErrorState
+                title="Could not load your past jobs"
+                error={history.error}
+                onRetry={() => void history.refetch()}
+              />
+            ) : past.length === 0 ? (
+              <p className="p-5 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-900/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
+                You have not finished a sourcing job yet.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {past.map((job) => {
+                  const delivered = job.status === 'DELIVERED'
+                  return (
+                    <div
+                      key={job.id}
+                      className="p-3.5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800 space-y-1.5 shadow-2xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-xs font-black text-slate-900 dark:text-white block truncate">
+                            {job.productName}
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            {job.packLabel} · ₹{grp2(job.faceValueInr)} · {job.id}
+                          </span>
+                        </div>
+                        <span
+                          className={cn(
+                            'text-[10px] font-black px-2 py-0.5 rounded-full shrink-0',
+                            delivered
+                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                              : 'bg-slate-500/10 text-slate-500 dark:text-slate-400',
+                          )}
+                        >
+                          {job.status}
+                        </span>
+                      </div>
+
+                      <div className="text-[10px] text-slate-500 space-y-0.5">
+                        {delivered ? (
+                          <>
+                            <span className="block font-bold text-emerald-600 dark:text-emerald-400">
+                              +{dp2(job.payoutUsdt)} USDT paid
+                            </span>
+                            {/* The delivery journal does not return the bond;
+                                a complaint window has to close first. Saying
+                                so beats a merchant wondering where it went. */}
+                            <span className="flex items-center gap-1">
+                              <Lock className="w-3 h-3" />
+                              {job.bondReleasedAt
+                                ? `${dp2(job.bondUsdt)} USDT bond released`
+                                : `${dp2(job.bondUsdt)} USDT bond still held — the complaint window is open`}
+                            </span>
+                          </>
+                        ) : (
+                          <span>{job.cancelReason ?? 'Released before delivery.'}</span>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </section>
         </>
       )}
