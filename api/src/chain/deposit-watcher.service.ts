@@ -38,6 +38,10 @@ export interface ScanResult {
   credited: string[];
 }
 
+export interface CatchUpResult extends ScanResult {
+  chunks: number;
+}
+
 /**
  * Finds deposits and credits them (PRD §8.2).
  *
@@ -63,7 +67,77 @@ export class DepositWatcherService {
     private readonly notifications?: NotificationService,
   ) {}
 
+  /**
+   * One scan at a time. The deposit job and the sweep job both used to call
+   * `scanOnce`, and a catch-up that runs for minutes would otherwise overlap
+   * itself and race the cursor.
+   */
+  private scanTail: Promise<void> = Promise.resolve();
+
   async scanOnce(): Promise<ScanResult> {
+    return this.withScanLock(() => this.scanOnceUnlocked());
+  }
+
+  /**
+   * Walks every unscanned finalized block, `maxBlockRange` at a time.
+   *
+   * One 500-block pass every 45 seconds is enough while the watcher is
+   * current. After an outage it is how a deposit sits on-chain for hours
+   * while the in-app wallet stays empty: 600,000 blocks behind takes most of
+   * a day at that pace. Catch-up keeps the same chunk size and the same
+   * cursor rule — it never jumps a block — and simply does not wait 45
+   * seconds between chunks.
+   */
+  async catchUp(): Promise<CatchUpResult> {
+    return this.withScanLock(async () => {
+      let last: ScanResult = { from: 0n, to: 0n, credited: [] };
+      const credited: string[] = [];
+      let chunks = 0;
+
+      for (;;) {
+        last = await this.scanOnceUnlocked();
+        chunks += 1;
+        credited.push(...last.credited);
+
+        if (last.from > last.to) break;
+
+        const finalized = await this.chain.finalizedBlockNumber();
+        if (last.to >= finalized) break;
+
+        if (chunks === 1 || chunks % 20 === 0) {
+          this.log.log(
+            `Deposit watcher catching up: scanned through block ${last.to}, ` +
+              `${finalized - last.to} blocks still behind.`,
+          );
+        }
+      }
+
+      if (chunks > 1) {
+        this.log.log(
+          `Deposit watcher caught up at block ${last.to} after ${chunks} scans.`,
+        );
+      }
+
+      return { from: last.from, to: last.to, credited, chunks };
+    });
+  }
+
+  private async withScanLock<T>(work: () => Promise<T>): Promise<T> {
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const previous = this.scanTail;
+    this.scanTail = previous.catch(() => undefined).then(() => next);
+    await previous.catch(() => undefined);
+    try {
+      return await work();
+    } finally {
+      release();
+    }
+  }
+
+  private async scanOnceUnlocked(): Promise<ScanResult> {
     const networkId = await this.networkId();
     const finalized = await this.chain.finalizedBlockNumber();
     const cursor = await this.cursor(networkId, finalized);

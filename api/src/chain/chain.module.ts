@@ -152,7 +152,7 @@ export class ChainModule {
                     networkCode: config.networkCode,
                     hotWalletAddress: hotAccount(process.env.BSC_HD_SEED ?? '')
                       .address,
-                    maxBlockRange: 500n,
+                    maxBlockRange: 5000n,
                     startBlock: config.startBlock,
                   },
                   new NotificationService(db.db),

@@ -2320,6 +2320,7 @@ async def purchase_product(
             topup_verified_signal = False
             page_status_snippet = ""
             wallet_after = None
+            uncharged_reset = False
 
             # Poll the receipt against a wall-clock budget, not a fixed count of
             # iterations: a slow box stretches every probe inside the loop, so a
@@ -2454,7 +2455,11 @@ async def purchase_product(
                 ):
                     after_auth = await _extract_wallet_and_auth_state(page)
                     if _no_charge_proven(wallet_before, after_auth, wallet_before_source):
-                        explicit_failure = api_errors[-1] if api_errors else "Checkout did not submit (wallet unchanged)."
+                        # Wallet proof beats a missing receipt: Rooter never took
+                        # the money, so this is a reset checkout, not a payment
+                        # failure. PAYMENT_FAILED is non-retryable and used to
+                        # refund a card the next attempt would usually deliver.
+                        uncharged_reset = True
                         break
 
             # Do not scrape wallet_after from the checkout/receipt page: Rooter's
@@ -2481,6 +2486,29 @@ async def purchase_product(
                     "payable_price": live_payable or expected_payable_price or target_float,
                     "provider_order_id": provider_order_id,
                     "wallet_after": wallet_after,
+                    "duration_seconds": elapsed,
+                    "screenshot_path": final_shot,
+                }
+
+            if uncharged_reset:
+                reason = (
+                    api_errors[-1]
+                    if api_errors
+                    else "Checkout did not submit (wallet unchanged)."
+                )
+                await _notify(
+                    f"❌ *Checkout did not submit ({elapsed}s):*\n`{reason}`",
+                    photo_path=final_shot,
+                )
+                return {
+                    "success": False,
+                    "status": "FAILED",
+                    "payment_attempted": True,
+                    "charge_verified_absent": True,
+                    "error_code": "CHECKOUT_DID_NOT_SUBMIT",
+                    "error": reason,
+                    "provider_order_id": None,
+                    "wallet_after": wallet_before,
                     "duration_seconds": elapsed,
                     "screenshot_path": final_shot,
                 }
