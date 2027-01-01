@@ -33,6 +33,25 @@ export interface MerchantStats {
    * desk has never been assigned an order — there is nothing to divide.
    */
   completionRate: string | null;
+  /**
+   * What the desk has earned sourcing gift cards (tier 3), kept apart from
+   * the P2P figures above rather than folded into them.
+   *
+   * Two different trades with two different risks: a P2P settlement pays a
+   * spread realised in rupees outside the system, a sourcing job pays a
+   * fixed USDT payout against a bond. Summing them into one "volume" would
+   * describe a business the desk is not running.
+   */
+  giftCard: GiftCardStats;
+}
+
+export interface GiftCardStats {
+  deliveredJobs: number;
+  /** Frozen at accept, so this is what was actually paid. */
+  payoutUsdt: string;
+  todayPayoutUsdt: string;
+  /** Still bonded against delivered cards whose complaint window is open. */
+  bondHeldUsdt: string;
 }
 
 /**
@@ -105,6 +124,29 @@ export class MerchantStatsService {
       .from(schema.merchantReview)
       .where(eq(schema.merchantReview.merchantUserId, userId));
 
+    /**
+     * The desk's sourcing side. Scoped to the caller's own jobs, like every
+     * other figure here — no desk id is accepted (PRD §13.5).
+     *
+     * `bondHeldUsdt` counts delivered jobs whose bond has not come back:
+     * the delivery journal deliberately does not release it, so a desk that
+     * only saw "payout credited" was looking at less than the whole story.
+     */
+    const [gift] = await this.db
+      .select({
+        deliveredJobs: sql<string>`count(*) filter (where ${schema.giftCardSourcing.status} = 'DELIVERED')`,
+        payoutUsdt: sql<string>`coalesce(sum(${schema.giftCardSourcing.payoutUsdt})
+          filter (where ${schema.giftCardSourcing.status} = 'DELIVERED'), 0)`,
+        todayPayoutUsdt: sql<string>`coalesce(sum(${schema.giftCardSourcing.payoutUsdt})
+          filter (where ${schema.giftCardSourcing.status} = 'DELIVERED'
+            and ${schema.giftCardSourcing.deliveredAt} >= date_trunc('day', now())), 0)`,
+        bondHeldUsdt: sql<string>`coalesce(sum(${schema.giftCardSourcing.bondUsdt})
+          filter (where ${schema.giftCardSourcing.status} = 'DELIVERED'
+            and ${schema.giftCardSourcing.bondReleasedAt} is null), 0)`,
+      })
+      .from(schema.giftCardSourcing)
+      .where(eq(schema.giftCardSourcing.merchantUserId, userId));
+
     const assigned = Number(rate?.assigned ?? 0);
     const completed = Number(rate?.completed ?? 0);
 
@@ -119,6 +161,12 @@ export class MerchantStatsService {
       ratingCount: Number(rating?.count ?? 0),
       completionRate:
         assigned === 0 ? null : ((completed / assigned) * 100).toFixed(1),
+      giftCard: {
+        deliveredJobs: Number(gift?.deliveredJobs ?? 0),
+        payoutUsdt: String(gift?.payoutUsdt ?? '0'),
+        todayPayoutUsdt: String(gift?.todayPayoutUsdt ?? '0'),
+        bondHeldUsdt: String(gift?.bondHeldUsdt ?? '0'),
+      },
     };
   }
 }

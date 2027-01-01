@@ -66,6 +66,20 @@ export type MerchantStats = {
   ratingCount: number
   /** Percent to one place, null when the desk was never assigned an order. */
   completionRate: string | null
+  /**
+   * The desk's gift-card sourcing side, deliberately apart from the P2P
+   * figures above. Two different trades with two different risks: summing
+   * them into one "volume" would describe a business the desk is not
+   * running. Optional so an engine that predates this field reads as zero
+   * rather than crashing the screen.
+   */
+  giftCard?: {
+    deliveredJobs: number
+    payoutUsdt: string
+    todayPayoutUsdt: string
+    /** Still bonded against delivered cards whose complaint window is open. */
+    bondHeldUsdt: string
+  }
 }
 
 export async function fetchMerchantStats(): Promise<MerchantStats> {

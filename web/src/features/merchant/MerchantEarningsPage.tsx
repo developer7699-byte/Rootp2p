@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { TrendingUp, ShieldCheck, CheckCircle2, Receipt, ArrowLeftRight, Info } from 'lucide-react'
+import { TrendingUp, ShieldCheck, CheckCircle2, Receipt, ArrowLeftRight, Info, Gift, Lock } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
 import { Skeleton } from '@/components/ui/skeleton'
 import { dp2, grp2 } from '@/features/customer/wallet-adapter'
-import { fetchDesk, fetchMerchantStats } from './merchant-orders-adapter'
+import { fetchDesk, fetchMerchantStats, isDeskOpen } from './merchant-orders-adapter'
+import { cn } from '@/lib/utils'
 import { t } from '@/lib/copy'
 
 /**
@@ -18,7 +19,31 @@ export function MerchantEarnings({ view = 'earnings' }: { view?: 'earnings' | 'p
   const deskQ = useQuery({ queryKey: ['merchant-desk'], queryFn: fetchDesk })
 
   const stats = statsQ.data
+  const giftCard = stats?.giftCard
   const isPerformance = view === 'performance'
+
+  /**
+   * The desk's real state, not a fixed "LIVE". This badge used to be the
+   * string literal `LIVE`, which it rendered for a paused desk, a desk the
+   * platform had stopped, and a merchant with no desk at all — the same
+   * defect the dashboard header had. `deskQ` was already loaded here for the
+   * Desk Status row below, so the answer was on the page the whole time.
+   *
+   * LIVE only when the desk is ACTIVE *and* taking a side; an ACTIVE desk
+   * with both sides switched off is PAUSED, which is what the merchant did.
+   */
+  const deskBadge = deskQ.isError
+    ? 'Status unavailable'
+    : deskQ.isLoading
+      ? '…'
+      : deskQ.data == null
+        ? 'No desk'
+        : isDeskOpen(deskQ.data)
+          ? 'LIVE'
+          : deskQ.data.status === 'ACTIVE'
+            ? 'PAUSED'
+            : deskQ.data.status
+  const deskLive = !deskQ.isError && isDeskOpen(deskQ.data)
 
   return (
     <div className="space-y-4 max-w-lg mx-auto w-full pb-4">
@@ -37,8 +62,15 @@ export function MerchantEarnings({ view = 'earnings' }: { view?: 'earnings' | 'p
             </p>
           </div>
         </div>
-        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-[#f7a83b]/15 text-amber-800 dark:text-[#f7a83b] border border-[#f7a83b]/35">
-          LIVE
+        <span
+          className={cn(
+            'px-2.5 py-0.5 rounded-full text-[10px] font-black border shrink-0',
+            deskLive
+              ? 'bg-[#f7a83b]/15 text-amber-800 dark:text-[#f7a83b] border-[#f7a83b]/35'
+              : 'bg-slate-900/5 dark:bg-white/5 text-slate-500 dark:text-slate-400 border-slate-300/60 dark:border-white/10',
+          )}
+        >
+          {deskBadge}
         </span>
       </div>
 
@@ -195,6 +227,71 @@ export function MerchantEarnings({ view = 'earnings' }: { view?: 'earnings' | 'p
           </p>
         </div>
       </div>
+
+      {/*
+        The sourcing side, kept as its own card rather than folded into the
+        totals above. These stats counted P2P trades only, so a desk that
+        had earned a gift-card payout saw none of it here.
+
+        Two different trades with two different risks — a P2P settlement
+        pays a spread realised in rupees outside the system, a sourcing job
+        pays a fixed USDT payout against a bond — so they are added up
+        separately and never into one "volume".
+
+        Hidden entirely for a desk that has never sourced, rather than shown
+        as a row of zeros for work it does not do.
+      */}
+      {giftCard && giftCard.deliveredJobs > 0 && (
+        <div className="p-4 rounded-3xl bg-white dark:bg-[#111827] border border-slate-100 dark:border-slate-800/80 shadow-2xs space-y-3">
+          <div className="flex items-center gap-2">
+            <Gift className="w-5 h-5 text-amber-500" />
+            <div>
+              <h2 className="text-xs font-black text-slate-900 dark:text-white">
+                Gift Card Sourcing
+              </h2>
+              <p className="text-[10px] text-slate-400">
+                Payouts frozen at accept, so this is what was actually paid
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2 text-xs">
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between">
+              <span className="text-slate-600 dark:text-slate-300">Cards delivered</span>
+              <span className="font-bold font-mono text-slate-900 dark:text-white">
+                {giftCard.deliveredJobs}
+              </span>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between">
+              <span className="text-slate-600 dark:text-slate-300">Payouts earned</span>
+              <span className="font-bold font-mono text-emerald-600 dark:text-emerald-400">
+                {dp2(giftCard.payoutUsdt)} USDT
+              </span>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between">
+              <span className="text-slate-600 dark:text-slate-300">Today</span>
+              <span className="font-bold font-mono text-slate-900 dark:text-white">
+                {dp2(giftCard.todayPayoutUsdt)} USDT
+              </span>
+            </div>
+
+            {/* The delivery journal deliberately does not release the bond —
+                a complaint window has to close first. A desk seeing only the
+                payout was looking at less than the whole story. */}
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between">
+              <span className="text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 text-slate-400" />
+                Bond still held
+              </span>
+              <span className="font-bold font-mono text-slate-900 dark:text-white">
+                {dp2(giftCard.bondHeldUsdt)} USDT
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

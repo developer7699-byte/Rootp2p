@@ -92,6 +92,12 @@ describe("a merchant's own settled totals (PRD §5.1, §13.5)", () => {
       averageRating: null,
       ratingCount: 0,
       completionRate: null,
+      giftCard: {
+        deliveredJobs: 0,
+        payoutUsdt: '0',
+        todayPayoutUsdt: '0',
+        bondHeldUsdt: '0',
+      },
     });
   });
 
@@ -209,5 +215,155 @@ describe("a merchant's own settled totals (PRD §5.1, §13.5)", () => {
     expect(result.settledUsdt).toBe('17.000000000000000000');
     expect(result.todaySettledUsdt).toBe('10.000000000000000000');
     expect(result.todaySettledInr).toBe('970.00');
+  });
+});
+
+/**
+ * These stats counted P2P trades only, so a desk that had delivered a
+ * gift-card sourcing job and been paid for it saw none of that money on its
+ * own earnings screen.
+ */
+describe("a merchant's gift-card sourcing totals", () => {
+  /**
+   * One sourcing row with the order behind it. SQL rather than the engine,
+   * for the same reason `seedOrder` is: what is under test is the sum.
+   */
+  /** The customer's USDT account, which a gift card order must point at. */
+  async function accountFor(userId: string): Promise<string> {
+    const { rows } = await t.pool.query<{ id: string }>(
+      `WITH a AS (
+         INSERT INTO asset (symbol, name, decimals, kind)
+         VALUES ('USDT', 'Tether USD', 18, 'CRYPTO')
+         ON CONFLICT (symbol) DO UPDATE SET symbol = EXCLUDED.symbol
+         RETURNING id
+       ), w AS (
+         INSERT INTO wallet (user_id) VALUES ($1)
+         ON CONFLICT (user_id, label) DO UPDATE SET label = EXCLUDED.label
+         RETURNING id
+       )
+       INSERT INTO wallet_account (wallet_id, asset_id)
+       SELECT w.id, a.id FROM w, a
+       ON CONFLICT (wallet_id, asset_id) DO UPDATE SET updated_at = now()
+       RETURNING id`,
+      [userId],
+    );
+    return rows[0].id;
+  }
+
+  async function seedSourcing(input: {
+    merchantUserId: string | null;
+    status: 'BROADCAST' | 'ACCEPTED' | 'DELIVERED' | 'CANCELLED';
+    payout: string;
+    bond: string;
+    deliveredAt?: string | null;
+    bondReleasedAt?: string | null;
+  }): Promise<void> {
+    const accountId = await accountFor(customerId);
+    const { rows } = await t.pool.query<{ id: string }>(
+      `INSERT INTO gift_card_order
+         (user_id, account_id, product_keyword, product_name, pack_label,
+          face_value_inr, price_inr, provider_cost_inr, rate_inr, usdt_amount,
+          status, idempotency)
+       VALUES ($1, $2, 'amazon', 'Amazon Gift Card', '₹500 pack',
+               '500.00', '500.00', '480.00', '92.00',
+               '5.430000000000000000', 'PENDING', gen_random_uuid()::text)
+       RETURNING id`,
+      [customerId, accountId],
+    );
+    await t.pool.query(
+      `INSERT INTO gift_card_sourcing
+         (order_id, merchant_user_id, payout_usdt, bond_usdt, status,
+          accept_deadline_at, delivered_at, bond_released_at)
+       VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour', $6, $7)`,
+      [
+        rows[0].id,
+        input.merchantUserId,
+        input.payout,
+        input.bond,
+        input.status,
+        input.deliveredAt === undefined ? new Date() : input.deliveredAt,
+        input.bondReleasedAt ?? null,
+      ],
+    );
+  }
+
+  it('sums the payouts a desk has actually been paid', async () => {
+    await seedSourcing({
+      merchantUserId: deskUserId,
+      status: 'DELIVERED',
+      payout: '5.430000000000000000',
+      bond: '5.430000000000000000',
+      bondReleasedAt: new Date().toISOString(),
+    });
+
+    const result = await stats.forUser(deskUserId);
+
+    expect(result.giftCard.deliveredJobs).toBe(1);
+    expect(result.giftCard.payoutUsdt).toBe('5.430000000000000000');
+    // Released, so nothing is still held against it.
+    expect(result.giftCard.bondHeldUsdt).toBe('0');
+  });
+
+  /**
+   * The delivery journal deliberately does not return the bond — a complaint
+   * window has to close first — so a desk seeing only the payout was looking
+   * at less than the whole story.
+   */
+  it('reports a bond still held against a delivered card', async () => {
+    await seedSourcing({
+      merchantUserId: deskUserId,
+      status: 'DELIVERED',
+      payout: '5.430000000000000000',
+      bond: '5.430000000000000000',
+      bondReleasedAt: null,
+    });
+
+    const result = await stats.forUser(deskUserId);
+
+    expect(result.giftCard.bondHeldUsdt).toBe('5.430000000000000000');
+  });
+
+  it('pays nothing for work that was accepted but never delivered', async () => {
+    await seedSourcing({
+      merchantUserId: deskUserId,
+      status: 'ACCEPTED',
+      payout: '5.430000000000000000',
+      bond: '5.430000000000000000',
+      deliveredAt: null,
+    });
+
+    const result = await stats.forUser(deskUserId);
+
+    expect(result.giftCard.deliveredJobs).toBe(0);
+    expect(result.giftCard.payoutUsdt).toBe('0');
+  });
+
+  it("never counts another desk's sourcing", async () => {
+    await seedSourcing({
+      merchantUserId: otherDeskUserId,
+      status: 'DELIVERED',
+      payout: '5.430000000000000000',
+      bond: '5.430000000000000000',
+    });
+
+    const result = await stats.forUser(deskUserId);
+
+    expect(result.giftCard.deliveredJobs).toBe(0);
+    expect(result.giftCard.payoutUsdt).toBe('0');
+  });
+
+  /** Two different trades, two different risks: never one combined total. */
+  it('leaves the P2P figures untouched', async () => {
+    await seedSourcing({
+      merchantUserId: deskUserId,
+      status: 'DELIVERED',
+      payout: '5.430000000000000000',
+      bond: '5.430000000000000000',
+    });
+
+    const result = await stats.forUser(deskUserId);
+
+    expect(result.completedTrades).toBe(0);
+    expect(result.settledUsdt).toBe('0');
   });
 });
