@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 import { useNotifications } from '@/lib/notifications'
 import { t } from '@/lib/copy'
 import { ToastNotification } from '@/components/ui/ToastNotification'
+import { QueryErrorState } from '@/components/ui/QueryErrorState'
 
 /**
  * The merchant's alerts, on the notification centre (PRD §10, M6).
@@ -22,6 +23,9 @@ export function MerchantNotices() {
     markAllAsRead,
     markAsRead,
     unreadCount: unreadNoticesCount,
+    isLoading,
+    isError,
+    refetch,
   } = useNotifications()
   const [toastMessage, setToastMessage] = useState<string | null>(null)
 
@@ -30,9 +34,9 @@ export function MerchantNotices() {
     setTimeout(() => setToastMessage(null), 3000)
   }
 
-  const handleMarkAllRead = () => {
-    markAllAsRead()
-    showToast(t('merchantAlerts.toastMarked'))
+  const handleMarkAllRead = async () => {
+    const cleared = await markAllAsRead()
+    showToast(cleared ? t('merchantAlerts.toastMarked') : t('merchantAlerts.toastMarkFailed'))
   }
 
   return (
@@ -54,7 +58,7 @@ export function MerchantNotices() {
 
         <button
           type="button"
-          onClick={handleMarkAllRead}
+          onClick={() => void handleMarkAllRead()}
           disabled={unreadNoticesCount === 0}
           className={cn(
             'text-xs font-bold flex items-center gap-1 transition-all',
@@ -70,6 +74,20 @@ export function MerchantNotices() {
 
       {/* Notices List */}
       <div className="space-y-2.5">
+        {isError && (
+          <QueryErrorState
+            title={t('merchantAlerts.loadFailed')}
+            error={null}
+            onRetry={() => void refetch()}
+          />
+        )}
+        {!isError && !isLoading && notifications.length === 0 && (
+          <div className="p-6 text-center rounded-3xl bg-white dark:bg-[#111827] border border-dashed border-slate-200 dark:border-slate-800 shadow-2xs">
+            <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
+              {t('merchantAlerts.empty')}
+            </p>
+          </div>
+        )}
         {notifications.map((n) => (
           <div
             key={n.id}

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Gift, Clock, Lock } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
 import { ToastNotification } from '@/components/ui/ToastNotification'
+import { QueryErrorState } from '@/components/ui/QueryErrorState'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import { cn } from '@/lib/utils'
 import { dp2, grp2 } from '@/features/customer/wallet-adapter'
@@ -142,6 +143,12 @@ export function MerchantGiftCardDesk() {
 
             {accepted.isLoading ? (
               <p className="p-6 text-center text-xs text-slate-400">Loading…</p>
+            ) : accepted.isError ? (
+              <QueryErrorState
+                title="Could not load the work you accepted"
+                error={accepted.error}
+                onRetry={() => void accepted.refetch()}
+              />
             ) : jobs.length === 0 ? (
               <p className="p-5 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-900/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
                 Nothing waiting on you.
@@ -224,9 +231,11 @@ export function MerchantGiftCardDesk() {
             {feed.isLoading ? (
               <p className="p-6 text-center text-xs text-slate-400">Loading…</p>
             ) : feed.isError ? (
-              <p className="p-4 rounded-2xl bg-rose-500/5 border border-rose-500/20 text-xs font-bold text-rose-600 dark:text-rose-400">
-                Could not load the sourcing feed.
-              </p>
+              <QueryErrorState
+                title="Could not load the sourcing feed"
+                error={feed.error}
+                onRetry={() => void feed.refetch()}
+              />
             ) : offers.length === 0 ? (
               <p className="p-5 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-900/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
                 No orders need sourcing right now.

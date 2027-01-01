@@ -144,7 +144,17 @@ export function useNotifications() {
     (id: string) => readOne.mutate(id),
     [readOne],
   )
-  const markAllAsRead = useCallback(() => readAll.mutate(), [readAll])
+  /**
+   * Resolves to whether the engine actually took it. It used to be
+   * fire-and-forget, so a screen could congratulate the merchant on
+   * clearing a bell the server never heard about. The promise never
+   * rejects — `onClick={markAllAsRead}` is a legitimate call site and must
+   * not become an unhandled rejection.
+   */
+  const markAllAsRead = useCallback(
+    () => readAll.mutateAsync().then(() => true, () => false),
+    [readAll],
+  )
 
   return {
     notifications: (data?.rows ?? []).map(toAppNotification),

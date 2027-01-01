@@ -16,16 +16,20 @@ import {
   deletePaymentMethod,
   fetchPaymentMethods,
   methodDetails,
+  setDefaultPaymentMethod,
+  validateUpi,
 } from '@/features/customer/payment-methods-adapter'
 import { cn } from '@/lib/utils'
 import { ToastNotification } from '@/components/ui/ToastNotification'
+import { QueryErrorState } from '@/components/ui/QueryErrorState'
 
 export function MerchantPaymentMethods() {
   const qc = useQueryClient()
-  const { data: accounts = [] } = useQuery({
+  const accountsQ = useQuery({
     queryKey: ['payment-methods'],
     queryFn: fetchPaymentMethods,
   })
+  const accounts = accountsQ.data ?? []
   const addMut = useMutation({
     mutationFn: addPaymentMethod,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['payment-methods'] }),
@@ -34,6 +38,17 @@ export function MerchantPaymentMethods() {
     mutationFn: deletePaymentMethod,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['payment-methods'] }),
   })
+  /**
+   * Which account a customer is told to pay. The engine has held this route
+   * since the customer app shipped; the desk that actually receives the
+   * rupees had no way to choose, and was stuck with whichever row it
+   * happened to add first.
+   */
+  const defaultMut = useMutation({
+    mutationFn: setDefaultPaymentMethod,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['payment-methods'] }),
+  })
+  const [checkingUpi, setCheckingUpi] = useState(false)
   const [showAddForm, setShowAddForm] = useState(false)
   const [type, setType] = useState<'BANK' | 'UPI'>('BANK')
   const [label, setLabel] = useState('')
@@ -63,13 +78,34 @@ export function MerchantPaymentMethods() {
         showToast(`${label} added to settlement accounts!`)
       } else {
         if (!label || !upiVpa) return
+        // The engine calls the verifier, never the browser. A desk that
+        // publishes a VPA nobody can pay collects nothing, so the name is
+        // checked before the row is saved rather than after a failed order.
+        const vpa = upiVpa.toLowerCase()
+        setCheckingUpi(true)
+        let check
+        try {
+          check = await validateUpi(vpa)
+        } finally {
+          setCheckingUpi(false)
+        }
+        if (!check.valid && !check.unavailable) {
+          showToast('That UPI ID looks invalid.')
+          return
+        }
         await addMut.mutateAsync({
           type: 'UPI',
           label,
           holderName,
-          upiVpa: upiVpa.toLowerCase(),
+          upiVpa: vpa,
         })
-        showToast(`${label} UPI ID added!`)
+        showToast(
+          check.unavailable
+            ? `${label} UPI ID added — the name could not be checked just now.`
+            : check.holderName
+              ? `${label} added. Verified: ${check.holderName}`
+              : `${label} UPI ID added!`,
+        )
       }
     } catch (err) {
       showToast(`Failed: ${err instanceof Error ? err.message : 'could not save'}`)
@@ -204,15 +240,23 @@ export function MerchantPaymentMethods() {
 
           <button
             type="submit"
-            className="w-full py-2.5 rounded-xl bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 font-black text-xs shadow-md shadow-amber-500/20 cursor-pointer"
+            disabled={checkingUpi || addMut.isPending}
+            className="w-full py-2.5 rounded-xl bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 font-black text-xs shadow-md shadow-amber-500/20 cursor-pointer disabled:opacity-70"
           >
-            Save Settlement Method
+            {checkingUpi ? 'Checking UPI ID…' : 'Save Settlement Method'}
           </button>
         </form>
       )}
 
       {/* Accounts List */}
       <div className="space-y-2.5">
+        {accountsQ.isError && (
+          <QueryErrorState
+            title="Could not load your settlement accounts"
+            error={accountsQ.error}
+            onRetry={() => void accountsQ.refetch()}
+          />
+        )}
         {accounts.map((acc) => (
           <div
             key={acc.id}
@@ -236,18 +280,36 @@ export function MerchantPaymentMethods() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                delMut.mutate(acc.id, {
-                  onSuccess: () => showToast(`${acc.label} deleted.`),
-                  onError: (err) => showToast(`Failed: ${err.message}`),
-                })
-              }}
-              className="p-2 rounded-xl text-rose-500 hover:bg-rose-500/10 transition-colors"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              {!acc.isDefault && (
+                <button
+                  type="button"
+                  disabled={defaultMut.isPending}
+                  onClick={() => {
+                    defaultMut.mutate(acc.id, {
+                      onSuccess: () =>
+                        showToast(`Customers will now be told to pay ${acc.label}.`),
+                      onError: (err) => showToast(`Failed: ${err.message}`),
+                    })
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl text-[10px] font-black text-amber-800 dark:text-[#f7a83b] hover:bg-[#f7a83b]/10 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  Set default
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  delMut.mutate(acc.id, {
+                    onSuccess: () => showToast(`${acc.label} deleted.`),
+                    onError: (err) => showToast(`Failed: ${err.message}`),
+                  })
+                }}
+                className="p-2 rounded-xl text-rose-500 hover:bg-rose-500/10 transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         ))}
       </div>

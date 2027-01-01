@@ -30,6 +30,7 @@ import { fetchPaymentMethods, methodDetails } from '@/features/customer/payment-
 import { DepositLiquidityModal, WithdrawPayoutModal } from './components/MerchantModals'
 import { t } from '@/lib/copy'
 import { ToastNotification } from '@/components/ui/ToastNotification'
+import { QueryErrorState } from '@/components/ui/QueryErrorState'
 
 /** The one row shape the movements list renders, whatever fed it. */
 type LedgerRow = {
@@ -105,6 +106,17 @@ export function MerchantWallet({ mode = 'wallet' }: { mode?: 'wallet' | 'settlem
             createdAt: w.createdAt,
           }))
         : (snap?.activity ?? [])
+  /**
+   * Whichever read actually backs the list below. Each mode has its own, so
+   * a failed settlements call must not be reported as an empty ledger — the
+   * two say very different things to a merchant waiting on money.
+   */
+  const listQuery =
+    mode === 'settlements'
+      ? settlements
+      : mode === 'withdrawals'
+        ? withdrawals
+        : { isError: walletError, error: null as unknown, refetch }
   const { data: accounts = [] } = useQuery({
     queryKey: ['payment-methods'],
     queryFn: fetchPaymentMethods,
@@ -334,7 +346,13 @@ export function MerchantWallet({ mode = 'wallet' }: { mode?: 'wallet' | 'settlem
         </div>
 
         <div className="space-y-2">
-          {ledger.length === 0 ? (
+          {listQuery.isError ? (
+            <QueryErrorState
+              title={t('merchantWallet.loadFailed')}
+              error={listQuery.error}
+              onRetry={() => void listQuery.refetch()}
+            />
+          ) : ledger.length === 0 ? (
             <div className="p-6 text-center rounded-3xl bg-white dark:bg-[#111827] border border-dashed border-slate-200 dark:border-slate-800 space-y-1.5 shadow-2xs">
               <Receipt className="w-6 h-6 text-slate-400 mx-auto" />
               <p className="text-xs font-bold text-slate-700 dark:text-slate-300">{t('merchantWallet.noMovements')}</p>

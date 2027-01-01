@@ -5,6 +5,7 @@ import { BackButton } from '@/components/ui/BackButton'
 import { AcceptOrderModal } from './components/MerchantModals'
 import { PayeeRequiredBanner } from './components/PayeeRequiredBanner'
 import { ToastNotification } from '@/components/ui/ToastNotification'
+import { QueryErrorState } from '@/components/ui/QueryErrorState'
 import { ApiError } from '@/lib/api'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import { dp2, grp2 } from '@/features/customer/wallet-adapter'
@@ -113,7 +114,13 @@ export function MerchantAvailable() {
 
       {/* Available Orders List */}
       <div className="space-y-3">
-        {filteredOrders.length === 0 ? (
+        {feed.isError ? (
+          <QueryErrorState
+            title="Could not load the order book"
+            error={feed.error}
+            onRetry={() => void feed.refetch()}
+          />
+        ) : filteredOrders.length === 0 ? (
           <div className="p-8 text-center rounded-3xl bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-800 space-y-2">
             <Store className="w-8 h-8 text-slate-400 mx-auto" />
             <p className="text-xs font-bold text-slate-700 dark:text-slate-300">No available orders matching filter</p>

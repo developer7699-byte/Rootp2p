@@ -238,6 +238,9 @@ const translations: Record<string, string> = {
   'merchantAlerts.markAllRead': 'Mark all read',
   'merchantAlerts.allRead': 'All read',
   'merchantAlerts.toastMarked': 'All notifications marked as read',
+  'merchantAlerts.toastMarkFailed': 'Could not mark them read — please try again',
+  'merchantAlerts.loadFailed': 'Could not load your notifications',
+  'merchantAlerts.empty': 'No notifications yet',
 
   // Merchant Orders
   'merchantOrders.title': 'Merchant Orders',
@@ -266,6 +269,7 @@ const translations: Record<string, string> = {
   'merchantWallet.ledgerTitle': 'Vault Ledger & Settlements',
   'merchantWallet.noMovements': 'No vault movements yet',
   'merchantWallet.noMovementsDesc': 'Deposits, escrow locks, and settlements appear here.',
+  'merchantWallet.loadFailed': 'Could not load these movements',
   'merchantDash.quickActions': 'Quick Actions',
   'merchantDash.deskTools': 'Desk Tools',
   'merchantDash.actionRequiredTitle': 'Action Required',
