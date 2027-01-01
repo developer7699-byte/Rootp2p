@@ -76,8 +76,29 @@ export async function confirmOrder(
   })
 }
 
+/** The newest page, which is all a dashboard or a summary card ever wants. */
 export async function fetchOrders(): Promise<OrderDetail[]> {
   return api<OrderDetail[]>('/p2p/orders')
+}
+
+/**
+ * One page of orders, oldest edge first requested.
+ *
+ * `after` is the last row already rendered, not an offset: the list is
+ * ordered by `updatedAt` and re-sorts whenever an order moves, so an offset
+ * would skip rows and repeat others while a merchant is paging. The engine
+ * takes the same pair back as `before`/`beforeId`.
+ */
+export async function fetchOrdersPage(params: {
+  limit: number
+  after?: Pick<OrderDetail, 'orderId' | 'updatedAt'>
+}): Promise<OrderDetail[]> {
+  const q = new URLSearchParams({ limit: String(params.limit) })
+  if (params.after) {
+    q.set('before', params.after.updatedAt)
+    q.set('beforeId', params.after.orderId)
+  }
+  return api<OrderDetail[]>(`/p2p/orders?${q.toString()}`)
 }
 
 export async function fetchOrder(id: string): Promise<OrderDetail> {

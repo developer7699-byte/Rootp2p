@@ -77,7 +77,7 @@ afterEach(() => {
 
 it('lists only orders where role === MERCHANT (minePaged returns both)', async () => {
   engine(null, (p) =>
-    p === '/p2p/orders'
+    p.startsWith('/p2p/orders?')
       ? [order({ orderId: 'm-1' }), order({ orderId: 'x-customer', role: 'CUSTOMER' })]
       : undefined,
   )
@@ -91,6 +91,52 @@ it('lists only orders where role === MERCHANT (minePaged returns both)', async (
   expect(screen.queryByText(/voucher/i)).toBeNull()
 })
 
+/**
+ * The list used to fire one unpaged request, so a desk past its first page
+ * could not reach the rest of its own history — the Completed tab just
+ * stopped growing.
+ */
+it('walks past the first page on the last row it holds', async () => {
+  const page = (n: number, count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      order({
+        orderId: `p${n}-${i}`,
+        status: 'COMPLETED',
+        updatedAt: `2026-12-${String(n * 10 + i).padStart(2, '0')}T00:00:00.000Z`,
+      }),
+    )
+  const first = page(1, 50)
+  const second = page(2, 2)
+
+  engine(null, (p) => {
+    if (!p.startsWith('/p2p/orders?')) return undefined
+    const q = new URLSearchParams(p.split('?')[1])
+    if (!q.get('beforeId')) return first
+    // Only the cursor the page actually holds gets the next slice.
+    return q.get('beforeId') === first[49].orderId ? second : []
+  })
+
+  list()
+  await screen.findByText(/#p1-0/)
+  expect(screen.queryByText(/#p2-0/)).toBeNull()
+
+  await userEvent.click(screen.getByRole('button', { name: /load older orders/i }))
+
+  expect(await screen.findByText(/#p2-0/)).toBeInTheDocument()
+  // The first page is still on screen: paging appends, it does not replace.
+  expect(screen.getByText(/#p1-0/)).toBeInTheDocument()
+})
+
+it('stops offering more once a short page comes back', async () => {
+  engine(null, (p) =>
+    p.startsWith('/p2p/orders?') ? [order({ orderId: 'only-1' })] : undefined,
+  )
+  list()
+  await screen.findByText(/#only-1/)
+
+  expect(screen.queryByRole('button', { name: /load older orders/i })).toBeNull()
+})
+
 it('active vs completed tabs split on isTerminal', async () => {
   const rows = [
     order({ orderId: 'a-1', status: 'ACCEPTED' }),
@@ -99,7 +145,7 @@ it('active vs completed tabs split on isTerminal', async () => {
     order({ orderId: 'd-2', status: 'REFUNDED' }),
     order({ orderId: 'd-3', status: 'EXPIRED' }),
   ]
-  engine(null, (p) => (p === '/p2p/orders' ? rows : undefined))
+  engine(null, (p) => (p.startsWith('/p2p/orders?') ? rows : undefined))
   list()
   await screen.findByText(/#a-1/)
   await userEvent.click(screen.getByRole('button', { name: /active escrows/i }))

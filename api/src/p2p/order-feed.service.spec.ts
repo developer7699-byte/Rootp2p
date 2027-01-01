@@ -307,6 +307,49 @@ describe('the orders I am party to (PRD §13.5)', () => {
 
     expect(await feed.minePaged(stranger)).toEqual([]);
   });
+
+  /**
+   * The screen used to ask for one page and stop, so a desk past its first
+   * 50 orders could not reach the rest of its own history.
+   */
+  it('walks past the first page on the cursor', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      ids.push((await sellOrder(`page-${i}`)).id);
+    }
+
+    const first = await feed.minePaged(customerId, 2);
+    expect(first).toHaveLength(2);
+
+    const second = await feed.minePaged(customerId, 2, {
+      updatedAt: first[1].updatedAt,
+      orderId: first[1].orderId,
+    });
+    const third = await feed.minePaged(customerId, 2, {
+      updatedAt: second[1].updatedAt,
+      orderId: second[1].orderId,
+    });
+
+    const walked = [...first, ...second, ...third].map((o) => o.orderId);
+    // Every order, once: no row skipped and none served twice.
+    expect(walked).toHaveLength(5);
+    expect(new Set(walked).size).toBe(5);
+    expect([...walked].sort()).toEqual([...ids].sort());
+  });
+
+  /** A cursor is a position, not a filter: the page after the last is empty. */
+  it('returns nothing after the final row', async () => {
+    const order = await sellOrder();
+    const [only] = await feed.minePaged(customerId, 10);
+
+    expect(
+      await feed.minePaged(customerId, 10, {
+        updatedAt: only.updatedAt,
+        orderId: only.orderId,
+      }),
+    ).toEqual([]);
+    expect(only.orderId).toBe(order.id);
+  });
 });
 
 describe('the payee instruction on an order (PRD §6.3/§6.4)', () => {

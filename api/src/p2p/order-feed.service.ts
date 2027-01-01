@@ -209,7 +209,11 @@ export class OrderFeedService {
    * reason `detail` refuses a stranger: an order id is not a capability, and
    * a list is the easiest place to leak one.
    */
-  async minePaged(userId: string, limit = 50): Promise<OrderDetail[]> {
+  async minePaged(
+    userId: string,
+    limit = 50,
+    before?: { updatedAt: Date; orderId: string },
+  ): Promise<OrderDetail[]> {
     const rows = await this.db
       .select({
         order: schema.p2pOrder,
@@ -239,12 +243,21 @@ export class OrderFeedService {
         ),
       )
       .where(
-        or(
-          eq(schema.p2pOrder.customerId, userId),
-          eq(schema.merchantAssignment.userId, userId),
+        and(
+          or(
+            eq(schema.p2pOrder.customerId, userId),
+            eq(schema.merchantAssignment.userId, userId),
+          ),
+          // Keyset, not OFFSET. `updatedAt` alone is not unique and the list
+          // re-sorts as orders move, so a numeric offset would skip rows and
+          // repeat others while the merchant is paging through them. The id
+          // breaks the tie, which makes the cursor a total order.
+          before
+            ? sql`(${schema.p2pOrder.updatedAt}, ${schema.p2pOrder.id}) < (${before.updatedAt}, ${before.orderId}::uuid)`
+            : undefined,
         ),
       )
-      .orderBy(desc(schema.p2pOrder.updatedAt))
+      .orderBy(desc(schema.p2pOrder.updatedAt), desc(schema.p2pOrder.id))
       .limit(Math.min(Math.max(1, Math.floor(limit)), MAX_ROWS));
 
     return rows.map((row) => ({

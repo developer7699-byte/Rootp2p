@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery } from '@tanstack/react-query'
 import { History, Search, ChevronRight } from 'lucide-react'
 import { BackButton } from '@/components/ui/BackButton'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/copy'
 import { dp2, grp2 } from '@/features/customer/wallet-adapter'
 import { isTerminal } from '../customer/order-actions'
-import { fetchOrders, type OrderDetail } from '../customer/orders-adapter'
+import { fetchOrdersPage, type OrderDetail } from '../customer/orders-adapter'
 import { merchantAction } from './merchant-actions'
 import { PayeeRequiredBanner } from './components/PayeeRequiredBanner'
 import { PullToRefresh } from '@/features/customer/components/PullToRefresh'
@@ -30,10 +30,34 @@ function StatusBadge({ order }: { order: OrderDetail }) {
   return <span className={cn('px-2.5 py-0.5 rounded-full text-[9px] font-black', tone)}>{label}</span>
 }
 
+/** One request's worth of history. The engine caps a page at 200. */
+const PAGE_SIZE = 50
+
 export function MerchantOrders({ filter: defaultFilter }: { filter?: 'active' | 'done' | string }) {
+  /**
+   * Paged, because the engine returns at most one page per request and this
+   * screen used to ask for exactly one — a desk past its first 50 orders
+   * could not reach the rest of its own history, and the Completed tab
+   * quietly stopped growing.
+   *
+   * The cursor is the last row of the previous page, so it survives the
+   * list re-sorting underneath it as orders move.
+   */
+  const orders = useInfiniteQuery({
+    queryKey: ['merchant-orders'],
+    queryFn: ({ pageParam }) =>
+      fetchOrdersPage({ limit: PAGE_SIZE, after: pageParam }),
+    initialPageParam: undefined as
+      | Pick<OrderDetail, 'orderId' | 'updatedAt'>
+      | undefined,
+    // A short page is the last page: there is nothing after it to ask for.
+    getNextPageParam: (last) =>
+      last.length < PAGE_SIZE
+        ? undefined
+        : { orderId: last[last.length - 1].orderId, updatedAt: last[last.length - 1].updatedAt },
+  })
   // `minePaged` returns both roles: keep only the orders this desk is the merchant on.
-  const orders = useQuery({ queryKey: ['merchant-orders'], queryFn: fetchOrders })
-  const mine = (orders.data ?? []).filter((o) => o.role === 'MERCHANT')
+  const mine = (orders.data?.pages.flat() ?? []).filter((o) => o.role === 'MERCHANT')
   const [activeTab, setActiveTab] = useState<'ALL' | 'ACTIVE' | 'COMPLETED'>(
     defaultFilter === 'active' ? 'ACTIVE' : defaultFilter === 'done' ? 'COMPLETED' : 'ALL',
   )
@@ -209,6 +233,19 @@ export function MerchantOrders({ filter: defaultFilter }: { filter?: 'active' | 
               </div>
             )
           })
+        )}
+
+        {/* The tabs filter a page that has already been fetched, so older
+            orders stay out of reach until this asks for them. */}
+        {orders.hasNextPage && (
+          <button
+            type="button"
+            onClick={() => void orders.fetchNextPage()}
+            disabled={orders.isFetchingNextPage}
+            className="w-full py-2.5 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs transition-all cursor-pointer disabled:opacity-60"
+          >
+            {orders.isFetchingNextPage ? 'Loading…' : 'Load older orders'}
+          </button>
         )}
       </div>
     </div>

@@ -1,6 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsISO8601,
   IsIn,
   IsInt,
   Max,
@@ -148,4 +150,32 @@ export class SubmitReviewDto {
   @IsString()
   @MaxLength(500)
   comment?: string;
+}
+
+/**
+ * One page of the caller's own orders.
+ *
+ * `before`/`beforeId` are the last row the client already rendered, not an
+ * offset — the list is ordered by `updatedAt` and re-sorts as orders move,
+ * so an offset would skip rows and repeat others mid-scroll. Both or
+ * neither: half a cursor is not a position.
+ */
+export class ListOrdersQueryDto {
+  @ApiProperty({ required: false, minimum: 1, maximum: 200, example: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+
+  @ApiProperty({ required: false, example: '2027-01-01T10:00:00.000Z' })
+  @ValidateIf((o: ListOrdersQueryDto) => o.beforeId !== undefined)
+  @IsISO8601()
+  before?: string;
+
+  @ApiProperty({ required: false, format: 'uuid' })
+  @ValidateIf((o: ListOrdersQueryDto) => o.before !== undefined)
+  @IsUUID()
+  beforeId?: string;
 }

@@ -5,6 +5,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -33,6 +34,7 @@ import {
   AcceptOrderDto,
   ConfirmOrderDto,
   CreateQuoteDto,
+  ListOrdersQueryDto,
   OpenDeskDto,
   SetDeskAvailabilityDto,
   SetDeskLimitsDto,
@@ -202,10 +204,28 @@ export class P2pController {
     );
   }
 
-  /** Every order this caller is a party to — the orders screen. */
+  /**
+   * Every order this caller is a party to — the orders screen.
+   *
+   * Keyset pagination, so a desk with more than one page of history can
+   * reach the rest of it. `before`/`beforeId` are the last row the caller
+   * already holds, which keeps the response a plain array: there is no
+   * cursor to hand back that the client is not already looking at.
+   */
   @Get('orders')
-  async myOrders(@CurrentUser() user: AuthUser) {
-    return ok(await this.feed.minePaged(user.sub));
+  async myOrders(
+    @CurrentUser() user: AuthUser,
+    @Query() query: ListOrdersQueryDto,
+  ) {
+    return ok(
+      await this.feed.minePaged(
+        user.sub,
+        query.limit ?? 50,
+        query.before && query.beforeId
+          ? { updatedAt: new Date(query.before), orderId: query.beforeId }
+          : undefined,
+      ),
+    );
   }
 
   @Get('orders/:id')
