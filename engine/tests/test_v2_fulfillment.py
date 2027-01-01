@@ -1505,6 +1505,150 @@ def test_a_provably_uncharged_checkout_fails_over_instead_of_waiting_for_a_human
     asyncio.run(_run())
 
 
+def test_a_reset_checkout_retries_on_the_only_healthy_account(tmp_path: Path):
+    """
+    Buying ten identical cards can make Rooter drop the last checkout without
+    charging. That used to land as PAYMENT_FAILED and refund. With the wallet
+    proven unchanged, the same login must place the order again and deliver.
+    """
+
+    async def _run():
+        cfg = replace(
+            _make_test_config(tmp_path, dry_run=False),
+            account_min_gap_seconds=0.0,
+            checkout_start_stagger_seconds=0.0,
+            pre_pay_cooldown_seconds=0,
+        )
+        rt = RuntimeServices(cfg)
+        notifier = FakeNotifier()
+        rt.notifier = notifier
+        rt.order_engine.notifier = notifier
+        await rt.db.init()
+        await _setup_funded_accounts(rt, {1: 1000.0})
+
+        attempts: list[int] = []
+
+        async def fake_purchase(**kwargs):
+            attempts.append(1)
+            if len(attempts) == 1:
+                return {
+                    "success": False,
+                    "status": "FAILED",
+                    "payment_attempted": True,
+                    "charge_verified_absent": True,
+                    "error_code": "CHECKOUT_DID_NOT_SUBMIT",
+                    "error": "Checkout did not submit (wallet unchanged).",
+                    "payable_price": kwargs["expected_payable_price"],
+                    "screenshot_path": None,
+                }
+            return {
+                "success": True,
+                "status": "COMPLETED",
+                "delivery_type": "VOUCHER",
+                "code": "VCHR-RETRY",
+                "pin": "445566",
+                "payable_price": kwargs["expected_payable_price"],
+                "provider_order_id": "RTR_RETRY",
+                "duration_seconds": 2.4,
+                "screenshot_path": None,
+            }
+
+        async with rt.db.session_factory() as session:
+            session.add(_pending_order("ORD_RESET", 9.75))
+            await session.commit()
+
+        try:
+            with patch(
+                "monitor_bot.core.order_engine.purchase_product", side_effect=fake_purchase
+            ):
+                await rt.order_engine.recover_on_startup()
+                rt.order_engine.start_workers()
+                row = await _await_order_status(
+                    rt, "ORD_RESET", {"COMPLETED", "FAILED", "MANUAL_REVIEW"}
+                )
+
+                assert row.status == "COMPLETED", f"ended as {row.status}: {row.error_message}"
+                assert len(attempts) == 2
+                assert row.account_id == 1
+                acc1 = await rt.account_manager.get_account(1)
+                assert acc1.is_healthy is True
+                assert acc1.consecutive_failures == 0
+        finally:
+            await rt.order_engine.stop_workers()
+            await rt.db.close()
+
+    asyncio.run(_run())
+
+
+def test_a_reset_checkout_still_prefers_another_healthy_account(tmp_path: Path):
+    """A second funded login should take the retry before the blocked one does."""
+
+    async def _run():
+        cfg = replace(
+            _make_test_config(tmp_path, dry_run=False),
+            account_min_gap_seconds=0.0,
+            checkout_start_stagger_seconds=0.0,
+            pre_pay_cooldown_seconds=0,
+        )
+        rt = RuntimeServices(cfg)
+        notifier = FakeNotifier()
+        rt.notifier = notifier
+        rt.order_engine.notifier = notifier
+        await rt.db.init()
+        await _setup_funded_accounts(rt, {1: 1000.0, 2: 1000.0})
+
+        attempts: list[str] = []
+
+        async def fake_purchase(**kwargs):
+            attempts.append(kwargs["storage_path"])
+            if len(attempts) == 1:
+                return {
+                    "success": False,
+                    "status": "FAILED",
+                    "payment_attempted": True,
+                    "charge_verified_absent": True,
+                    "error_code": "CHECKOUT_DID_NOT_SUBMIT",
+                    "error": "Checkout did not submit (wallet unchanged).",
+                    "payable_price": kwargs["expected_payable_price"],
+                    "screenshot_path": None,
+                }
+            return {
+                "success": True,
+                "status": "COMPLETED",
+                "delivery_type": "VOUCHER",
+                "code": "VCHR-OTHER",
+                "pin": "778899",
+                "payable_price": kwargs["expected_payable_price"],
+                "provider_order_id": "RTR_OTHER",
+                "duration_seconds": 2.1,
+                "screenshot_path": None,
+            }
+
+        async with rt.db.session_factory() as session:
+            session.add(_pending_order("ORD_RESET_FAILOVER", 9.75))
+            await session.commit()
+
+        try:
+            with patch(
+                "monitor_bot.core.order_engine.purchase_product", side_effect=fake_purchase
+            ):
+                await rt.order_engine.recover_on_startup()
+                rt.order_engine.start_workers()
+                row = await _await_order_status(
+                    rt, "ORD_RESET_FAILOVER", {"COMPLETED", "FAILED", "MANUAL_REVIEW"}
+                )
+
+                assert row.status == "COMPLETED", f"ended as {row.status}: {row.error_message}"
+                assert len(attempts) == 2
+                assert attempts[0] != attempts[1]
+                assert row.account_id in (1, 2)
+        finally:
+            await rt.order_engine.stop_workers()
+            await rt.db.close()
+
+    asyncio.run(_run())
+
+
 def test_headless_can_be_turned_off_to_watch_the_bot(monkeypatch):
     """
     Watching the real browser is the only way to see where Rooter interrupts a

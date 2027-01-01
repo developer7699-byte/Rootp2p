@@ -106,6 +106,10 @@ class OrderEngine:
         self._active_tasks: dict[str, asyncio.Task] = {}
         self._failed_accounts_by_order: dict[str, set[int]] = {}
         self._retry_count_by_order: dict[str, int] = {}
+        # Proven-uncharged checkouts may retry the same login when no other
+        # healthy account can take the order. Excluding the only funded
+        # account used to fail a card Rooter never charged for.
+        self._same_account_retry_ok: set[str] = set()
         self._enqueued_mono: dict[str, float] = {}
 
         # Backward-compat attribute for tests inspecting _queue.qsize()
@@ -153,6 +157,7 @@ class OrderEngine:
         self._remove_pending(order_id)
         self._failed_accounts_by_order.pop(order_id, None)
         self._retry_count_by_order.pop(order_id, None)
+        self._same_account_retry_ok.discard(order_id)
         self._enqueued_mono.pop(order_id, None)
         self._live_balance_retried.discard(order_id)
         self._resumed_at.pop(order_id, None)
@@ -361,6 +366,7 @@ class OrderEngine:
                     )
                 )
                 self._failed_accounts_by_order.pop(row.id, None)
+                self._same_account_retry_ok.discard(row.id)
                 to_queue.append(row.id)
                 resumed += 1
             await session.commit()
@@ -638,6 +644,23 @@ class OrderEngine:
                         exclude_account_ids=excluded,
                         allow_global_pause_on_oversized=False,
                     )
+                    # Prefer a different login after a reset checkout. If that
+                    # login is the only one that can buy, place the order again
+                    # on it once it has rested — the wallet already proved
+                    # nothing was charged.
+                    if (
+                        acc is None
+                        and excluded
+                        and order_id in self._same_account_retry_ok
+                        and alloc_code != "ALL_ACCOUNTS_BUSY"
+                    ):
+                        acc, alloc_code = await self.account_manager.allocate_account_for_order(
+                            order_id=order_id,
+                            required_amount=required_amount,
+                            alert_callback=self.notifier.send_alert if self.notifier else None,
+                            exclude_account_ids=set(),
+                            allow_global_pause_on_oversized=False,
+                        )
 
                     if acc is not None:
                         self._remove_pending(order_id)
@@ -918,6 +941,10 @@ class OrderEngine:
                     return
 
             if is_pre_pay_retryable and current_retries < max_retries:
+                # A reset checkout is Rooter refusing to submit, not a sick
+                # account. Rest the login and retry; do not count it toward
+                # the consecutive-failure circuit breaker.
+                uncharged_reset = err_code == "CHECKOUT_DID_NOT_SUBMIT"
                 await self.account_manager.finalize_account_order(
                     account_id=account.id,
                     order_id=order_id,
@@ -925,12 +952,15 @@ class OrderEngine:
                     actual_spent=None,
                     outcome="FAILED",
                     mark_unhealthy_reason=mark_unhealthy,
-                    transient_failure=(mark_unhealthy is None),
+                    transient_failure=(mark_unhealthy is None and not uncharged_reset),
                     cooldown_seconds_override=pre_pay_cd,
+                    rest_gap_override=float(pre_pay_cd) if uncharged_reset else None,
                 )
                 released_account = True
 
                 self._failed_accounts_by_order.setdefault(order_id, set()).add(account.id)
+                if uncharged_reset:
+                    self._same_account_retry_ok.add(order_id)
                 new_retry_num = current_retries + 1
                 self._retry_count_by_order[order_id] = new_retry_num
 

@@ -327,6 +327,31 @@ describe('where the watcher reads', () => {
     expect(chain.ranges[0][0]).toBe(101n);
   });
 
+  it('catches up across every missed range and credits the deposit waiting there', async () => {
+    await watcher.scanOnce();
+    chain.ranges = [];
+    chain.finalized = 220n;
+    chain.logs = [
+      transfer({
+        amount: '1',
+        blockNumber: 210n,
+        txHash: `0x${'b'.repeat(64)}`,
+      }),
+    ];
+
+    const result = await watcher.catchUp();
+
+    expect(result.chunks).toBeGreaterThan(1);
+    expect(chain.ranges[0][0]).toBe(101n);
+    expect(chain.ranges.at(-1)?.[1]).toBe(220n);
+    for (let i = 1; i < chain.ranges.length; i++) {
+      expect(chain.ranges[i][0]).toBe(chain.ranges[i - 1][1] + 1n);
+    }
+    expect(await balances.balance(accountId, 'AVAILABLE')).toBe(
+      '1.000000000000000000',
+    );
+  });
+
   it('does not advance its cursor when the scan failed', async () => {
     chain.failNextLogs = new Error('rpc went away');
 

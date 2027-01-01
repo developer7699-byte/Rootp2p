@@ -116,11 +116,11 @@ export async function sweepStoreOrders(
             await vault.housekeep();
           },
           scanDeposits: async () => {
-            if (chain?.watcher) await chain.watcher.scanOnce();
+            if (chain?.watcher) await chain.watcher.catchUp();
           },
           sweepDeposits: async () => {
             if (!chain?.sweeps) return;
-            if (chain.watcher) await chain.watcher.scanOnce();
+            if (chain.watcher) await chain.watcher.catchUp();
             // BSC finalizes faster than an RPC round-trip; allow a small lag
             // after scanning so the sweeper does not skip every tick.
             await chain.sweeps.sweepOnce({ maxBlockLag: 20n });
