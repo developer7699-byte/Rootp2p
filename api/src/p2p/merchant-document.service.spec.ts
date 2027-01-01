@@ -202,3 +202,40 @@ describe('desks that predate the feature', () => {
     expect(await capabilities.can(legacyUserId, 'P2P_SELL')).toBe(true);
   });
 });
+
+/**
+ * Only `documentsFor` — the admin review read — signed these URLs, so a
+ * desk refused over a blurred passbook could not see which image the admin
+ * had been looking at.
+ */
+describe('a desk reading its own documents', () => {
+  it('signs the uploader their own images', async () => {
+    await merchants.open(merchantUserId, 'Andheri Desk');
+    await submitBoth(merchantUserId);
+
+    const mine = await documents.mine(merchantUserId);
+
+    expect(mine.aadhaarUrl).toMatch(/^https:\/\/signed\.test\//);
+    expect(mine.bankPassbookUrl).toMatch(/^https:\/\/signed\.test\//);
+  });
+
+  it('signs nothing for a kind that was never uploaded', async () => {
+    await merchants.open(merchantUserId, 'Andheri Desk');
+    await documents.upload(merchantUserId, 'AADHAAR', png());
+
+    const mine = await documents.mine(merchantUserId);
+
+    expect(mine.aadhaarUrl).toMatch(/^https:\/\/signed\.test\//);
+    expect(mine.bankPassbookUrl).toBeNull();
+  });
+
+  /** A URL, never the bytes — same rule the admin read follows. */
+  it('never hands back the image itself', async () => {
+    await merchants.open(merchantUserId, 'Andheri Desk');
+    await submitBoth(merchantUserId);
+
+    const mine = await documents.mine(merchantUserId);
+
+    expect(JSON.stringify(mine)).not.toContain('fake-png-bytes');
+  });
+});

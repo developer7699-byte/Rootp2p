@@ -66,9 +66,21 @@ export class DefaultTrackerService {
 
     if (defaults < threshold || profile.status !== 'ACTIVE') return;
 
+    const reason =
+      `Your desk was paused after ${defaults} disputes were resolved against it, ` +
+      `at or above the platform limit of ${threshold}. Contact support to have it reviewed.`;
+
     await this.db
       .update(schema.merchantProfile)
-      .set({ status: 'INACTIVE' })
+      .set({
+        status: 'INACTIVE',
+        // Written where the merchant can read it, not only to the audit log.
+        // A desk that stops taking orders with no explanation is the single
+        // most alarming thing the panel can do, and `reviewNote` is already
+        // the column the panel renders for a refusal.
+        reviewNote: reason,
+        updatedAt: new Date(),
+      })
       .where(eq(schema.merchantProfile.id, profile.id));
 
     this.log.warn(

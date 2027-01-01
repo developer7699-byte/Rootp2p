@@ -43,6 +43,18 @@ export interface MerchantDocumentStatus {
   bankPassbookUploadedAt: string | null;
   /** Both documents in and an admin satisfied — what the desk unlocks on. */
   tradingUnlocked: boolean;
+  /**
+   * Short-lived signed URLs for the desk's own images, null when nothing
+   * has been uploaded for that kind.
+   *
+   * Only the admin could open these, so a merchant who uploaded a blurred
+   * passbook and was refused could not see which image the admin had been
+   * looking at. They are the uploader's own documents; the TTL is the same
+   * five minutes the review screen gets, because the risk is the URL
+   * leaking, not who holds it.
+   */
+  aadhaarUrl: string | null;
+  bankPassbookUrl: string | null;
 }
 
 export interface PendingDesk {
@@ -208,6 +220,7 @@ export class MerchantDocumentService {
     const rows = await this.db
       .select({
         kind: schema.merchantDocument.kind,
+        objectKey: schema.merchantDocument.objectKey,
         uploadedAt: schema.merchantDocument.uploadedAt,
       })
       .from(schema.merchantDocument)
@@ -215,12 +228,20 @@ export class MerchantDocumentService {
 
     const at = (kind: MerchantDocumentKind) =>
       rows.find((r) => r.kind === kind)?.uploadedAt?.toISOString() ?? null;
+    const url = async (kind: MerchantDocumentKind) => {
+      const row = rows.find((r) => r.kind === kind);
+      return row
+        ? await this.store().signedUrl(row.objectKey, DOCUMENT_URL_TTL_SECONDS)
+        : null;
+    };
 
     return {
       status: profile.status,
       reviewNote: profile.reviewNote,
       aadhaarUploadedAt: at('AADHAAR'),
       bankPassbookUploadedAt: at('BANK_PASSBOOK'),
+      aadhaarUrl: await url('AADHAAR'),
+      bankPassbookUrl: await url('BANK_PASSBOOK'),
       tradingUnlocked: profile.status === 'ACTIVE',
     };
   }

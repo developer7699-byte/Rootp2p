@@ -18,6 +18,14 @@ export type MerchantDocumentStatus = {
   reviewNote: string | null
   aadhaarUploadedAt: string | null
   bankPassbookUploadedAt: string | null
+  /**
+   * Short-lived signed URLs for the desk's own images. Only the admin could
+   * open these, so a merchant refused over a blurred passbook could not see
+   * which image the admin had been looking at. Optional so an engine that
+   * predates the field reads as "no preview" rather than crashing.
+   */
+  aadhaarUrl?: string | null
+  bankPassbookUrl?: string | null
   tradingUnlocked: boolean
 }
 
@@ -82,6 +90,21 @@ export function documentStatusCopy(status: MerchantDocumentStatus): {
       body:
         status.reviewNote ??
         'Your documents were not accepted. Upload clearer images to try again.',
+      tone: 'rejected',
+    }
+  }
+  /**
+   * The platform stopped this desk — the dispute tracker pauses one that
+   * has defaulted too often. It used to write the reason only to the audit
+   * log, so the merchant saw a desk that had quietly stopped taking orders
+   * and no explanation anywhere in the panel.
+   */
+  if (status.status === 'INACTIVE') {
+    return {
+      title: 'Your desk has been paused',
+      body:
+        status.reviewNote ??
+        'The platform has paused your desk. Contact support to have it reviewed.',
       tone: 'rejected',
     }
   }

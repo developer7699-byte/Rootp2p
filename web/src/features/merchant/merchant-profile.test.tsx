@@ -265,3 +265,41 @@ it('tells a locked desk why, and offers the upload card', async () => {
   await userEvent.click(screen.getByRole('button', { name: /desk verification/i }))
   expect(await screen.findByLabelText('Upload Aadhaar card')).toBeInTheDocument()
 })
+
+/**
+ * The dispute tracker pauses a desk that has defaulted too often, and used
+ * to write the reason only to the audit log — so the merchant saw a desk
+ * that had quietly stopped taking orders and no explanation in the panel.
+ */
+it('tells a merchant why the platform paused their desk', async () => {
+  mount(
+    { ...desk, status: 'INACTIVE', buyEnabled: false, sellEnabled: false },
+    {
+      status: 'INACTIVE',
+      reviewNote:
+        'Your desk was paused after 3 disputes were resolved against it, at or above the platform limit of 3. Contact support to have it reviewed.',
+      aadhaarUploadedAt: '2026-12-29T00:00:00.000Z',
+      bankPassbookUploadedAt: '2026-12-29T00:00:00.000Z',
+      tradingUnlocked: false,
+    },
+  )
+
+  expect(await screen.findByText(/your desk has been paused/i)).toBeInTheDocument()
+  expect(screen.getByText(/3 disputes were resolved against it/i)).toBeInTheDocument()
+})
+
+it('falls back to a plain reason when the engine recorded none', async () => {
+  mount(
+    { ...desk, status: 'INACTIVE', buyEnabled: false, sellEnabled: false },
+    {
+      status: 'INACTIVE',
+      reviewNote: null,
+      aadhaarUploadedAt: '2026-12-29T00:00:00.000Z',
+      bankPassbookUploadedAt: '2026-12-29T00:00:00.000Z',
+      tradingUnlocked: false,
+    },
+  )
+
+  expect(await screen.findByText(/your desk has been paused/i)).toBeInTheDocument()
+  expect(screen.getByText(/contact support/i)).toBeInTheDocument()
+})

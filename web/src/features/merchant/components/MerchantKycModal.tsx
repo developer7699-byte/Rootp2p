@@ -106,6 +106,15 @@ export function MerchantKycModal({
   const locked = data ? !data.tradingUnlocked : true
   const uploadedAt = (kind: MerchantDocumentKind) =>
     kind === 'AADHAAR' ? data?.aadhaarUploadedAt : data?.bankPassbookUploadedAt
+  /**
+   * The merchant's own image, signed for a few minutes.
+   *
+   * Only the admin review screen could open these, so a desk refused over a
+   * blurred passbook had no way to see which photo the admin had been
+   * looking at — and no way to tell a re-upload had actually replaced it.
+   */
+  const previewUrl = (kind: MerchantDocumentKind) =>
+    kind === 'AADHAAR' ? data?.aadhaarUrl : data?.bankPassbookUrl
 
   const toneStyles = {
     locked: 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300',
@@ -221,6 +230,21 @@ export function MerchantKycModal({
                     <p className="text-[10px] text-slate-500 leading-relaxed">
                       {hint}
                     </p>
+
+                    {previewUrl(kind) && (
+                      <a
+                        href={previewUrl(kind) ?? undefined}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800"
+                      >
+                        <img
+                          src={previewUrl(kind) ?? undefined}
+                          alt={`Your uploaded ${label}`}
+                          className="w-full max-h-40 object-cover"
+                        />
+                      </a>
+                    )}
 
                     <input
                       ref={inputs[kind]}

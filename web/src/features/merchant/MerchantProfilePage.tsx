@@ -201,6 +201,27 @@ export function MerchantProfile() {
           </div>
         </div>
 
+        {/*
+          The explanation, not just the headline. Only `verifyCopy.title`
+          was ever rendered, so the reason a desk was refused — or the
+          reason the dispute tracker paused it — had nowhere to appear and
+          the merchant was left with a status word and nothing to act on.
+        */}
+        {verifyCopy && !deskVerified && (
+          <div
+            className={cn(
+              'p-3 rounded-2xl border text-[11px] leading-relaxed',
+              verifyCopy.tone === 'rejected'
+                ? 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
+                : verifyCopy.tone === 'waiting'
+                  ? 'bg-sky-500/10 border-sky-500/30 text-sky-700 dark:text-sky-300'
+                  : 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300',
+            )}
+          >
+            {verifyCopy.body}
+          </div>
+        )}
+
         {desk === null && !deskError && (
           <form
             className="flex flex-wrap sm:flex-nowrap gap-2 pt-2 border-t border-[#f7a83b]/30 dark:border-[#f7a83b]/20"

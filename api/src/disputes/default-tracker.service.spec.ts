@@ -241,6 +241,32 @@ describe('pausing the desk', () => {
     expect(JSON.stringify(r.rows[0])).toMatch(/d-1|defaults/);
   });
 
+  /**
+   * The reason used to go to the audit log alone, which the merchant cannot
+   * read — so a desk that stopped taking orders gave no explanation
+   * anywhere in the panel. `reviewNote` is the column the panel already
+   * renders for a refusal.
+   */
+  it('tells the merchant why their desk stopped', async () => {
+    for (const n of [1, 2, 3]) {
+      await tracker.record(
+        merchantId,
+        'SELL',
+        'REFUND',
+        await resolved('SELL', 'REFUND', `d-${n}`),
+      );
+    }
+
+    const r = await t.pool.query<{ review_note: string | null }>(
+      `SELECT review_note FROM merchant_profile WHERE user_id = $1`,
+      [merchantId],
+    );
+    const note = r.rows[0].review_note;
+    expect(note).toMatch(/paused/i);
+    // The count and the limit, so the merchant can see how close the call was.
+    expect(note).toMatch(/3/);
+  });
+
   it('does not pause an already paused desk twice', async () => {
     for (const n of [1, 2, 3, 4]) {
       await tracker.record(
