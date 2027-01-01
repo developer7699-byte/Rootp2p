@@ -710,3 +710,67 @@ describe('repeated defaults', () => {
     expect((r.rows[0] as { status: string }).status).toBe('ACTIVE');
   });
 });
+
+/**
+ * A merchant could open a dispute and never learn what came of it. These
+ * are the figures `forParty` is allowed to show, once an admin has decided.
+ */
+describe('what a party is told about their resolved dispute', () => {
+  const PENALTY_OUTCOME = {
+    outcome: 'REFUND_WITH_PENALTY' as const,
+    reason: 'merchant confirmed they never sent the transfer',
+  };
+
+  it('reports the outcome and the reason to the merchant', async () => {
+    const dispute = await disputedSell();
+    await resolution.resolve(dispute.id, adminId, PENALTY_OUTCOME, 'r-1');
+
+    const view = await disputes.forParty(dispute.orderId, merchantId);
+
+    expect(view).toMatchObject({
+      status: 'RESOLVED_CUSTOMER',
+      outcome: 'REFUND_WITH_PENALTY',
+      resolutionReason: PENALTY_OUTCOME.reason,
+    });
+    expect(view!.resolvedAt).not.toBeNull();
+  });
+
+  /**
+   * `penaltyLegs` draws the penalty from the merchant's bond, so the
+   * merchant is the one it is reported to — 10% of the 100 order.
+   */
+  it('shows the merchant the penalty taken from their bond', async () => {
+    const dispute = await disputedSell();
+    await resolution.resolve(dispute.id, adminId, PENALTY_OUTCOME, 'r-1');
+
+    const view = await disputes.forParty(dispute.orderId, merchantId);
+
+    expect(view!.penaltyAmount).toBe('10.000000000000000000');
+  });
+
+  /**
+   * A penalty is what the other side was fined. Telling the customer the
+   * figure tells them their counterparty's business.
+   */
+  it('never tells the customer what the merchant was fined', async () => {
+    const dispute = await disputedSell();
+    await resolution.resolve(dispute.id, adminId, PENALTY_OUTCOME, 'r-1');
+
+    const view = await disputes.forParty(dispute.orderId, customerId);
+
+    expect(view!.penaltyAmount).toBeNull();
+    // The outcome itself is not a secret — only the amount is.
+    expect(view!.outcome).toBe('REFUND_WITH_PENALTY');
+  });
+
+  /** Null, not '0': a zero reads as a penalty that happened to be free. */
+  it('reports no penalty on an outcome that took none', async () => {
+    const dispute = await disputedSell();
+    await resolution.resolve(dispute.id, adminId, RELEASE, 'r-1');
+
+    const view = await disputes.forParty(dispute.orderId, merchantId);
+
+    expect(view!.outcome).toBe('RELEASE');
+    expect(view!.penaltyAmount).toBeNull();
+  });
+});

@@ -345,3 +345,72 @@ describe('the dispute queue', () => {
     ).rejects.toThrow(/does not exist/i);
   });
 });
+
+/**
+ * Every read was `admin/disputes*`, so a merchant could raise a dispute and
+ * never learn what came of it.
+ */
+describe('a dispute as its own party sees it', () => {
+  it('shows the merchant the dispute opened on their order', async () => {
+    const order = await acceptedSell();
+    await disputes.open(order.id, customerId, 'no rupees arrived');
+
+    const view = await disputes.forParty(order.id, merchantId);
+
+    expect(view).toMatchObject({
+      status: 'OPEN',
+      reason: 'no rupees arrived',
+      // The customer raised it, so the merchant is not the opener.
+      openedByMe: false,
+      outcome: null,
+      resolvedAt: null,
+    });
+    expect(view!.orderDisplayId).toMatch(/^ORD/);
+  });
+
+  it('knows which party raised it', async () => {
+    const order = await acceptedSell();
+    await disputes.open(order.id, merchantId, 'customer went quiet');
+
+    expect((await disputes.forParty(order.id, merchantId))!.openedByMe).toBe(
+      true,
+    );
+    expect((await disputes.forParty(order.id, customerId))!.openedByMe).toBe(
+      false,
+    );
+  });
+
+  /** An order id is not a capability (PRD §13.5). */
+  it('refuses a stranger to the order', async () => {
+    const order = await acceptedSell();
+    await disputes.open(order.id, customerId, 'no rupees arrived');
+    const stranger = await seedUser(t.pool, 'nosy@example.test');
+
+    await expect(disputes.forParty(order.id, stranger)).rejects.toThrow(
+      /not yours/i,
+    );
+  });
+
+  it('answers null for an order with no dispute', async () => {
+    const order = await acceptedSell();
+
+    expect(await disputes.forParty(order.id, merchantId)).toBeNull();
+  });
+
+  /**
+   * The admin view carries the counterparty's name, their desk name and the
+   * payment proof. Handing a merchant the buyer's name because a dispute
+   * was opened would be a leak dressed up as a feature.
+   */
+  it('carries none of the counterparty detail the admin view holds', async () => {
+    const order = await acceptedSell();
+    await disputes.open(order.id, customerId, 'no rupees arrived');
+
+    const view = await disputes.forParty(order.id, merchantId);
+
+    expect(view).not.toHaveProperty('buyerName');
+    expect(view).not.toHaveProperty('merchantName');
+    expect(view).not.toHaveProperty('utr');
+    expect(view).not.toHaveProperty('customerId');
+  });
+});

@@ -37,6 +37,10 @@ function engine(o: Over | unknown, extra?: (path: string, init?: RequestInit) =>
     const e = extra?.(path, init)
     if (e !== undefined) return e as never
     if (path === '/p2p/orders/o1') return o as never
+    // The engine answers null for an order with no dispute. The catch-all
+    // below returns `{}`, which is not a payload this route ever sends.
+    if (path === '/p2p/orders/o1/dispute' && (init?.method ?? 'GET') === 'GET')
+      return null as never
     return {} as never
   })
 }
@@ -315,6 +319,99 @@ it('ticks every step on a settled order', async () => {
   expect(Object.values(steps)).toEqual(['✓', '✓', '✓', '✓'])
 })
 
+/**
+ * The merchant could raise a dispute and never learn what came of it: every
+ * read was `admin/disputes*`, so the panel went quiet on submit.
+ */
+function withDispute(orderOver: Record<string, unknown>, dispute: unknown) {
+  engine(null, (p) => {
+    if (p === '/p2p/orders/o1') return order(orderOver)
+    if (p === '/p2p/orders/o1/dispute') return dispute
+    return undefined
+  })
+  detail()
+}
+
+it('shows an open dispute and says nobody has decided yet', async () => {
+  withDispute(
+    { status: 'DISPUTED' },
+    {
+      id: 'd1',
+      displayId: 'DSPABCDEFGHIJ',
+      orderDisplayId: 'ORD123',
+      status: 'OPEN',
+      reason: 'the customer never paid',
+      openedByMe: true,
+      outcome: null,
+      counterpartyAmount: null,
+      penaltyAmount: null,
+      resolutionReason: null,
+      resolvedAt: null,
+      createdAt: '2026-12-25T10:00:00.000Z',
+    },
+  )
+
+  expect(await screen.findByText(/DSPABCDEFGHIJ/)).toBeInTheDocument()
+  expect(screen.getByText(/you raised this/i)).toBeInTheDocument()
+  expect(screen.getByText(/the customer never paid/)).toBeInTheDocument()
+  expect(screen.getByText(/no money moves until they decide/i)).toBeInTheDocument()
+})
+
+it('shows the outcome and the penalty taken from this desk', async () => {
+  withDispute(
+    { status: 'REFUNDED' },
+    {
+      id: 'd1',
+      displayId: 'DSPABCDEFGHIJ',
+      orderDisplayId: 'ORD123',
+      status: 'RESOLVED_CUSTOMER',
+      reason: 'no rupees arrived',
+      openedByMe: false,
+      outcome: 'REFUND_WITH_PENALTY',
+      counterpartyAmount: '0.000000000000000000',
+      penaltyAmount: '10.000000000000000000',
+      resolutionReason: 'merchant confirmed they never sent the transfer',
+      resolvedAt: '2026-12-26T10:00:00.000Z',
+      createdAt: '2026-12-25T10:00:00.000Z',
+    },
+  )
+
+  expect(await screen.findByText(/REFUND WITH PENALTY/)).toBeInTheDocument()
+  expect(screen.getByText(/−10\.00 USDT/)).toBeInTheDocument()
+  expect(screen.getByText(/never sent the transfer/)).toBeInTheDocument()
+})
+
+/** Null, not 0: a zero reads as a penalty that happened to be free. */
+it('shows no penalty row when none was taken from this desk', async () => {
+  withDispute(
+    { status: 'COMPLETED' },
+    {
+      id: 'd1',
+      displayId: 'DSPABCDEFGHIJ',
+      orderDisplayId: 'ORD123',
+      status: 'RESOLVED_MERCHANT',
+      reason: 'no rupees arrived',
+      openedByMe: false,
+      outcome: 'RELEASE',
+      counterpartyAmount: null,
+      penaltyAmount: null,
+      resolutionReason: 'bank statement shows the transfer',
+      resolvedAt: '2026-12-26T10:00:00.000Z',
+      createdAt: '2026-12-25T10:00:00.000Z',
+    },
+  )
+
+  expect(await screen.findByText(/RELEASE/)).toBeInTheDocument()
+  expect(screen.queryByText(/penalty from your bond/i)).toBeNull()
+})
+
+it('shows no dispute card on an order that has none', async () => {
+  withDispute({ status: 'COMPLETED' }, null)
+
+  await screen.findByText(/Trade Escrow Lifecycle/i)
+  expect(screen.queryByText(/^Dispute DSP/)).toBeNull()
+})
+
 it('detail polls every 4s and stops on a terminal status', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   let status = 'ACCEPTED'
@@ -339,8 +436,12 @@ it('detail polls every 4s and stops on a terminal status', async () => {
 
 it('dispute posts the reason (no idempotency key) and moves to DISPUTED', async () => {
   let disputed = false
-  engine(null, (p) => {
-    if (p === '/p2p/orders/o1/dispute') {
+  // The same path now also serves a GET that reads the dispute back, so the
+  // POST has to be picked out by method rather than by path alone.
+  const posted = (p: string, i?: RequestInit) =>
+    p === '/p2p/orders/o1/dispute' && i?.method === 'POST'
+  engine(null, (p, i) => {
+    if (posted(p, i)) {
       disputed = true
       return {}
     }
@@ -350,8 +451,8 @@ it('dispute posts the reason (no idempotency key) and moves to DISPUTED', async 
   detail()
   await userEvent.click(await screen.findByRole('button', { name: /raise dispute/i }))
   await userEvent.click(screen.getByRole('button', { name: /submit dispute/i }))
-  await waitFor(() => expect(calls((p) => p === '/p2p/orders/o1/dispute')).toHaveLength(1))
-  const [, init] = calls((p) => p === '/p2p/orders/o1/dispute')[0]
+  await waitFor(() => expect(calls(posted)).toHaveLength(1))
+  const [, init] = calls(posted)[0]
   expect(new Headers(init?.headers).get('Idempotency-Key')).toBeNull()
   expect(JSON.parse(String(init?.body)).reason).toMatch(/payment not received/i)
   expect(await screen.findByText(/DISPUTED/)).toBeInTheDocument()

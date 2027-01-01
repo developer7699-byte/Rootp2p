@@ -39,6 +39,21 @@ export class DisputeController {
     return ok(await this.disputes.open(orderId, user.sub, dto.reason));
   }
 
+  /**
+   * The dispute on my own order — status, outcome, and any penalty taken
+   * from my bond. Either party to the order; every other read here is
+   * `admin/disputes*`, so a merchant could raise a dispute and never learn
+   * what came of it.
+   */
+  @Get('p2p/orders/:id/dispute')
+  @UseGuards(V1AuthGuard)
+  async mine(
+    @CurrentUser() user: AuthUser,
+    @Param('id', DisplayIdPipe) orderId: string,
+  ) {
+    return ok(await this.disputes.forParty(orderId, user.sub));
+  }
+
   @Get('admin/disputes')
   @UseGuards(V1AuthGuard, StaffGuard)
   @RequiresStaff()

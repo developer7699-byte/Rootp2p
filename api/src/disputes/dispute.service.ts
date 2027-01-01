@@ -34,6 +34,39 @@ export interface DisputeView extends Dispute {
 }
 
 /**
+ * A dispute as one of its own parties may see it.
+ *
+ * Deliberately not `DisputeView`. That shape is an admin's desk: it carries
+ * the counterparty's display name, their desk name and the payment proof,
+ * and handing a merchant the buyer's name because they opened a dispute
+ * would be a leak dressed up as a feature (PRD §13.5).
+ *
+ * What is here is what this party is entitled to know about their own
+ * complaint: whether it is still open, how it ended, what it cost them, and
+ * the reason an admin gave.
+ */
+export interface PartyDisputeView {
+  id: string;
+  displayId: string;
+  orderDisplayId: string;
+  status: string;
+  reason: string;
+  /** True when this party is the one who raised it. */
+  openedByMe: boolean;
+  outcome: string | null;
+  /** What was paid to the counterparty. A string (PRD §5.1). */
+  counterpartyAmount: string | null;
+  /**
+   * Taken from this party's own bond, or null. Null rather than '0' when
+   * nothing was taken: a zero reads as a penalty that happened to be free.
+   */
+  penaltyAmount: string | null;
+  resolutionReason: string | null;
+  resolvedAt: Date | null;
+  createdAt: Date;
+}
+
+/**
  * The states an order can be disputed from.
  *
  * Not `AWAITING_MERCHANT` — nobody has taken it, so there is no counterparty
@@ -142,6 +175,72 @@ export class DisputeService {
     const [row] = await this.rows(eq(schema.dispute.id, id));
     if (!row) throw new NotFoundException('That dispute does not exist.');
     return row;
+  }
+
+  /**
+   * The dispute on an order, for a party to that order.
+   *
+   * A merchant could open a dispute and never learn what came of it: every
+   * read was `admin/disputes*`. The scoping is the same as `OrderFeedService.
+   * detail` — an order id is not a capability, so being a party to the order
+   * is checked here rather than assumed from holding the id.
+   *
+   * `penaltyAmount` is only ever reported to the party it was taken from.
+   * A penalty is drawn from the defaulting side's bond, so showing it to the
+   * other party would be telling them what their counterparty was fined.
+   */
+  async forParty(
+    orderId: string,
+    userId: string,
+  ): Promise<PartyDisputeView | null> {
+    const [row] = await this.db
+      .select({
+        dispute: schema.dispute,
+        orderDisplayId: schema.p2pOrder.displayId,
+        customerId: schema.p2pOrder.customerId,
+        merchantUserId: schema.merchantAssignment.userId,
+      })
+      .from(schema.dispute)
+      .innerJoin(
+        schema.p2pOrder,
+        eq(schema.p2pOrder.id, schema.dispute.orderId),
+      )
+      .leftJoin(
+        schema.merchantAssignment,
+        eq(schema.merchantAssignment.orderId, schema.p2pOrder.id),
+      )
+      .where(eq(schema.dispute.orderId, orderId))
+      .limit(1);
+
+    if (!row) return null;
+    if (row.customerId !== userId && row.merchantUserId !== userId) {
+      throw new ForbiddenException('That order is not yours.');
+    }
+
+    const d = row.dispute;
+    /**
+     * Only `REFUND_WITH_PENALTY` takes a penalty, and `penaltyLegs` draws it
+     * from the merchant's bond to compensate the customer — so the merchant
+     * is the only party it is ever reported to. `RELEASE`, `REFUND` and
+     * `SPLIT` all write a null penalty.
+     */
+    const penalisedUserId =
+      d.outcome === 'REFUND_WITH_PENALTY' ? row.merchantUserId : null;
+
+    return {
+      id: d.id,
+      displayId: d.displayId,
+      orderDisplayId: row.orderDisplayId,
+      status: d.status,
+      reason: d.reason,
+      openedByMe: d.openedBy === userId,
+      outcome: d.outcome,
+      counterpartyAmount: d.counterpartyAmount,
+      penaltyAmount: penalisedUserId === userId ? d.penaltyAmount : null,
+      resolutionReason: d.resolutionReason,
+      resolvedAt: d.resolvedAt,
+      createdAt: d.createdAt,
+    };
   }
 
   /** The admin queue. Open and under review by default — the work, not the archive. */

@@ -101,6 +101,34 @@ export async function fetchOrdersPage(params: {
   return api<OrderDetail[]>(`/p2p/orders?${q.toString()}`)
 }
 
+/**
+ * The dispute on my own order, or null when there is none.
+ *
+ * Deliberately narrower than the admin's `GET /admin/disputes/:id`: it
+ * carries no counterparty name and no payment proof, and the penalty is
+ * only ever reported to the party it was taken from (PRD §13.5).
+ */
+export type PartyDispute = {
+  id: string
+  displayId: string
+  orderDisplayId: string
+  status: string
+  reason: string
+  /** True when I am the one who raised it. */
+  openedByMe: boolean
+  outcome: string | null
+  counterpartyAmount: string | null
+  /** Taken from my own bond. Null when nothing was — never render a 0. */
+  penaltyAmount: string | null
+  resolutionReason: string | null
+  resolvedAt: string | null
+  createdAt: string
+}
+
+export async function fetchOrderDispute(id: string): Promise<PartyDispute | null> {
+  return api<PartyDispute | null>(`/p2p/orders/${id}/dispute`)
+}
+
 export async function fetchOrder(id: string): Promise<OrderDetail> {
   return api<OrderDetail>(`/p2p/orders/${id}`)
 }

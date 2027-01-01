@@ -10,7 +10,7 @@ import { ToastNotification } from '@/components/ui/ToastNotification'
 import { newIdempotencyKey } from '@/lib/idempotency'
 import { dp2, grp2 } from '@/features/customer/wallet-adapter'
 import { isTerminal } from '../customer/order-actions'
-import { confirmReceipt, fetchOrder, openDispute, submitUtr } from '../customer/orders-adapter'
+import { confirmReceipt, fetchOrder, fetchOrderDispute, openDispute, submitUtr } from '../customer/orders-adapter'
 import { canDisputeAsMerchant, merchantAction } from './merchant-actions'
 import { uploadQrPaymentEvidence } from '@/features/pay/pay-adapter'
 
@@ -24,6 +24,20 @@ export function MerchantOrderDetail() {
     queryFn: () => fetchOrder(id),
     refetchInterval: (query) => (isTerminal(query.state.data?.status) ? false : 4000),
   })
+  /**
+   * The dispute on this order, if there is one.
+   *
+   * A merchant could raise a dispute and never learn what came of it: every
+   * read was `admin/disputes*`, so the panel went quiet the moment the form
+   * was submitted.
+   */
+  const disputeQ = useQuery({
+    queryKey: ['order-dispute', id],
+    queryFn: () => fetchOrderDispute(id),
+    enabled: q.data?.status === 'DISPUTED' || q.data?.status === 'COMPLETED' || q.data?.status === 'REFUNDED',
+    retry: false,
+  })
+
   const d = q.data
   const action = d ? merchantAction(d) : 'WAIT'
   // minePaged is role-agnostic: only the merchant side may dispute.
@@ -144,6 +158,7 @@ export function MerchantOrderDetail() {
       setIsDisputeOpen(false)
       showToast(`Dispute raised on Order #${id}.`)
       void qc.invalidateQueries({ queryKey: ['order', id] })
+      void qc.invalidateQueries({ queryKey: ['order-dispute', id] })
       void qc.invalidateQueries({ queryKey: ['merchant-orders'] })
     },
     onError: fail,
@@ -190,6 +205,7 @@ export function MerchantOrderDetail() {
    * — including the terminal ones, because a step already taken does not
    * untake itself when the order later refunds.
    */
+  const dispute = disputeQ.data
   const isMatched = d.merchantUserId !== null
   const isLocked =
     isMatched &&
@@ -375,6 +391,69 @@ export function MerchantOrderDetail() {
             <span className="font-mono font-bold text-slate-900 dark:text-white">₹{grp2(d.customerRate)} / USDT</span>
           </div>
         </div>
+
+        {/*
+          What came of the dispute. The merchant could open one and then had
+          no surface at all to read it back — status, outcome and any
+          penalty all lived behind `admin/disputes*`.
+
+          `penaltyAmount` is null unless it was taken from THIS desk's bond,
+          so there is nothing here to render for the other party's fine.
+        */}
+        {dispute?.status && (
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                Dispute {dispute.displayId}
+              </span>
+              <span
+                className={cn(
+                  'text-[10px] font-black px-2 py-0.5 rounded-full shrink-0',
+                  dispute.resolvedAt
+                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                    : 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+                )}
+              >
+                {dispute.status.replace(/_/g, ' ')}
+              </span>
+            </div>
+
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+              {dispute.openedByMe ? 'You raised this: ' : 'Raised against this order: '}
+              <span className="font-semibold">{dispute.reason}</span>
+            </p>
+
+            {dispute.resolvedAt ? (
+              <div className="space-y-1 pt-1 border-t border-slate-200 dark:border-slate-700/70">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Outcome</span>
+                  <span className="font-bold text-slate-900 dark:text-white">
+                    {dispute.outcome?.replace(/_/g, ' ') ?? '—'}
+                  </span>
+                </div>
+                {/* Null, not 0, when nothing was taken — a zero reads as a
+                    penalty that happened to be free. */}
+                {dispute.penaltyAmount && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">Penalty from your bond</span>
+                    <span className="font-bold font-mono text-rose-600 dark:text-rose-400">
+                      −{dp2(dispute.penaltyAmount)} USDT
+                    </span>
+                  </div>
+                )}
+                {dispute.resolutionReason && (
+                  <p className="text-[11px] text-slate-500 leading-relaxed pt-0.5">
+                    {dispute.resolutionReason}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500">
+                An admin is reviewing this. No money moves until they decide.
+              </p>
+            )}
+          </div>
+        )}
 
         {d.utr && (
           <div className="p-3 rounded-2xl bg-[#f7a83b]/15 border border-[#f7a83b]/35 flex items-center justify-between text-xs">
