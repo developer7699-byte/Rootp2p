@@ -539,11 +539,15 @@ export function MerchantHome() {
                   <span className="text-[10px] font-bold text-slate-400">
                     Escrow lock {dp2(order.obligationUsdt)} USDT
                   </span>
+                  {/* Named for what it does. Accepting bonds USDT and needs
+                      a settlement account chosen, which is the Available
+                      screen's flow — a second accept button here would be a
+                      second place that locks collateral. */}
                   <Link
                     to="/merchant/available-orders"
                     className="py-1.5 px-3.5 rounded-xl bg-[#f7a83b] hover:bg-[#f59e26] text-slate-950 font-black text-xs shadow-xs active:scale-95 transition-all cursor-pointer"
                   >
-                    Accept Order
+                    View order
                   </Link>
                 </div>
               </div>

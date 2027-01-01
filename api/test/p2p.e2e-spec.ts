@@ -186,10 +186,43 @@ describe('p2p over http (e2e)', () => {
     const res = await asUser(fresh, 'get', '/api/v1/p2p/merchant/desk').expect(
       200,
     );
+    // APPLIED, not ACTIVE: since 2026-12-29 a desk may not trade until an
+    // admin has read its documents (`MerchantService.open`). This assertion
+    // was left behind by that change.
     expect(data<{ deskName: string; status: string }>(res)).toMatchObject({
       deskName: 'Fresh Desk',
-      status: 'ACTIVE',
+      status: 'APPLIED',
     });
+  });
+
+  /**
+   * The desk routes were on the money gate alone, so any verified account
+   * reached them and got whatever the service did with a missing profile —
+   * an empty list on one route, a 404 on the next. "No settlements" and
+   * "you are not a merchant" are different answers.
+   */
+  it('refuses the desk routes to an account with no desk', async () => {
+    const outsider = await signUp('nodesk');
+
+    for (const path of [
+      '/api/v1/p2p/merchant/stats',
+      '/api/v1/p2p/merchant/settlements',
+      '/api/v1/p2p/merchant/documents',
+      '/api/v1/p2p/merchant/feed',
+    ]) {
+      await asUser(outsider, 'get', path).expect(403);
+    }
+  });
+
+  /** Opening a desk is how the role is granted, so it cannot demand it. */
+  it('still lets an account with no desk open one and read it back', async () => {
+    const fresh = await signUp('opensdesk');
+
+    await asUser(fresh, 'get', '/api/v1/p2p/merchant/desk').expect(200);
+    await asUser(fresh, 'post', '/api/v1/p2p/merchant/desk')
+      .send({ deskName: 'Opens Desk' })
+      .expect(201);
+    await asUser(fresh, 'get', '/api/v1/p2p/merchant/stats').expect(200);
   });
 
   it('prices a quote and returns every amount as a string', async () => {

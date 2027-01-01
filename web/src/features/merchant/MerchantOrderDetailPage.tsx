@@ -177,6 +177,28 @@ export function MerchantOrderDetail() {
   const isUtrSubmitted = d.status === 'PAYMENT_SUBMITTED'
   const isAwaiting = d.status === 'ACCEPTED'
   const isDisputed = d.status === 'DISPUTED'
+
+  /**
+   * The escrow lifecycle, read off the order.
+   *
+   * The first two steps used to be `done: true` literals, so an EXPIRED
+   * order that never found a desk, and an order still out for acceptance,
+   * both opened with two green ticks they had not earned.
+   *
+   * A desk on the order is what "matched" means; escrow locks when that
+   * desk accepts, and every state from ACCEPTED onward has been through it
+   * — including the terminal ones, because a step already taken does not
+   * untake itself when the order later refunds.
+   */
+  const isMatched = d.merchantUserId !== null
+  const isLocked =
+    isMatched &&
+    ['ACCEPTED', 'PAYMENT_SUBMITTED', 'DISPUTED', 'COMPLETED', 'REFUNDED'].includes(
+      d.status,
+    )
+  // The reference is the evidence the rupees were sent; a dispute does not
+  // erase one that was already submitted.
+  const isInrSent = d.utr !== null || isCompleted
   // Hero copy follows the one action the engine allows this desk, never bare status.
   const hero =
     action === 'CONFIRM_RECEIPT'
@@ -276,9 +298,9 @@ export function MerchantOrderDetail() {
         </span>
         <div className="grid grid-cols-4 gap-1 text-center text-[10px]">
           {[
-            { label: 'Matched', done: true },
-            { label: 'Locked', done: true },
-            { label: 'INR Sent', done: isUtrSubmitted || isCompleted },
+            { label: 'Matched', done: isMatched },
+            { label: 'Locked', done: isLocked },
+            { label: 'INR Sent', done: isInrSent },
             { label: 'Settled', done: isCompleted },
           ].map((s, i) => (
             <div key={s.label} className="space-y-1">

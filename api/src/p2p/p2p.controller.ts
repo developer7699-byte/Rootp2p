@@ -13,6 +13,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, type AuthUser } from '../auth/current-user';
+import { MerchantGuard, RequiresMerchant } from '../auth/v1/merchant.guard';
 import { MoneyGateGuard, RequiresMoneyGate } from '../auth/v1/money-gate.guard';
 import { ok } from '../common/http';
 import { IdempotencyKey } from '../common/idempotency.decorator';
@@ -56,7 +57,7 @@ import { DisplayIdPipe } from '../common/display-id.pipe';
  */
 @ApiTags('p2p')
 @Controller('v1/p2p')
-@UseGuards(V1AuthGuard, MoneyGateGuard)
+@UseGuards(V1AuthGuard, MoneyGateGuard, MerchantGuard)
 @RequiresMoneyGate()
 export class P2pController {
   constructor(
@@ -83,6 +84,7 @@ export class P2pController {
    * because no quote outside the platform's range can exist for it to match.
    */
   @Patch('merchant/desk/limits')
+  @RequiresMerchant()
   async setDeskLimits(
     @CurrentUser() user: AuthUser,
     @Body() dto: SetDeskLimitsDto,
@@ -111,6 +113,7 @@ export class P2pController {
    * than silently left closed.
    */
   @Patch('merchant/desk/availability')
+  @RequiresMerchant()
   async setDeskAvailability(
     @CurrentUser() user: AuthUser,
     @Body() dto: SetDeskAvailabilityDto,
@@ -128,6 +131,7 @@ export class P2pController {
    * desk id is accepted, so there is nothing to tamper with (PRD §13.5).
    */
   @Get('merchant/stats')
+  @RequiresMerchant()
   async merchantStatsRead(@CurrentUser() user: AuthUser) {
     return ok(await this.merchantStats.forUser(user.sub));
   }
@@ -137,6 +141,7 @@ export class P2pController {
    * desk — no desk id is accepted (PRD §13.5).
    */
   @Get('merchant/settlements')
+  @RequiresMerchant()
   async merchantSettlementsRead(@CurrentUser() user: AuthUser) {
     return ok(await this.merchantSettlements.forUser(user.sub));
   }
@@ -146,6 +151,7 @@ export class P2pController {
    * the last review said. A plain read of the caller's own desk.
    */
   @Get('merchant/documents')
+  @RequiresMerchant()
   async merchantDocumentsRead(@CurrentUser() user: AuthUser) {
     return ok(await this.merchantDocuments.mine(user.sub));
   }
@@ -160,6 +166,7 @@ export class P2pController {
    * is what blanked the dashboard earlier this month.
    */
   @Post('merchant/documents/:kind')
+  @RequiresMerchant()
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: MAX_OBJECT_BYTES } }),
@@ -234,6 +241,7 @@ export class P2pController {
   }
 
   @Get('merchant/feed')
+  @RequiresMerchant()
   async merchantFeed(@CurrentUser() user: AuthUser) {
     return ok(await this.feed.availableFor(user.sub));
   }

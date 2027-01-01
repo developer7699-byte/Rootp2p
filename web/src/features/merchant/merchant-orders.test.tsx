@@ -256,6 +256,65 @@ it('a failed confirm/dispute renders with the "Failed:" prefix, not as green suc
   expect(screen.queryByText(/dispute raised/i)).toBeNull()
 })
 
+/**
+ * The first two lifecycle steps were `done: true` literals, so every order
+ * opened with two green ticks — including ones that never found a desk.
+ */
+async function lifecycle(over: Record<string, unknown>) {
+  engine(null, (p) => (p === '/p2p/orders/o1' ? order(over) : undefined))
+  detail()
+  await screen.findByText('Matched')
+  // Each step renders a ✓ when done and its 1-based index when not.
+  const stepOf = (label: string) =>
+    screen.getByText(label).previousElementSibling?.textContent
+  return {
+    matched: stepOf('Matched'),
+    locked: stepOf('Locked'),
+    inrSent: stepOf('INR Sent'),
+    settled: stepOf('Settled'),
+  }
+}
+
+it('does not tick Matched or Locked on an order no desk ever took', async () => {
+  const steps = await lifecycle({
+    status: 'EXPIRED',
+    merchantUserId: null,
+    utr: null,
+  })
+
+  expect(steps.matched).toBe('1')
+  expect(steps.locked).toBe('2')
+  expect(steps.inrSent).toBe('3')
+  expect(steps.settled).toBe('4')
+})
+
+it('ticks Matched but not Locked while an order is still out for acceptance', async () => {
+  const steps = await lifecycle({
+    status: 'AWAITING_MERCHANT',
+    merchantUserId: 'm1',
+    utr: null,
+  })
+
+  expect(steps.matched).toBe('✓')
+  expect(steps.locked).toBe('2')
+  expect(steps.inrSent).toBe('3')
+})
+
+it('keeps INR Sent ticked once a reference exists, dispute or not', async () => {
+  const steps = await lifecycle({ status: 'DISPUTED', utr: '429104829104' })
+
+  expect(steps.matched).toBe('✓')
+  expect(steps.locked).toBe('✓')
+  expect(steps.inrSent).toBe('✓')
+  expect(steps.settled).toBe('4')
+})
+
+it('ticks every step on a settled order', async () => {
+  const steps = await lifecycle({ status: 'COMPLETED' })
+
+  expect(Object.values(steps)).toEqual(['✓', '✓', '✓', '✓'])
+})
+
 it('detail polls every 4s and stops on a terminal status', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   let status = 'ACCEPTED'
