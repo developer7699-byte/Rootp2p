@@ -25,7 +25,6 @@ import {
   fetchWithdrawals,
   grp2,
 } from '@/features/customer/wallet-adapter'
-import { fetchMerchantSettlements } from './merchant-orders-adapter'
 import { fetchPaymentMethods, methodDetails } from '@/features/customer/payment-methods-adapter'
 import { DepositLiquidityModal, WithdrawPayoutModal } from './components/MerchantModals'
 import { t } from '@/lib/copy'
@@ -64,38 +63,29 @@ export function MerchantWallet({ mode = 'wallet' }: { mode?: 'wallet' | 'settlem
     () => Promise.all([refetch(), qc.invalidateQueries({ queryKey: ['wallet'] })]),
     isFetching,
   )
-  /**
-   * Each mode now reads its own route.
-   *
-   * Settlements and withdrawals used to be this same wallet activity list
-   * filtered by a regular expression over the row's `type` string — a guess
-   * at the engine's vocabulary that silently dropped anything the pattern
-   * missed and invented two screens out of one. They are real endpoints
-   * now; the three results are mapped to one row shape so the list below
-   * stays a single renderer rather than three.
-   */
-  const settlements = useQuery({
-    queryKey: ['merchant-settlements'],
-    queryFn: fetchMerchantSettlements,
-    enabled: mode === 'settlements',
-  })
   const withdrawals = useQuery({
     queryKey: ['wallet-withdrawals'],
     queryFn: fetchWithdrawals,
     enabled: mode === 'withdrawals',
   })
 
+  /**
+   * Settlements come off the ledger, because the ledger is the only truth
+   * (PRD §5 rule 1).
+   *
+   * This read used to be `GET /p2p/merchant/settlements`, over a `settlement`
+   * table no code path in the engine has ever written a row to — so the
+   * screen was guaranteed empty for every desk on the platform, whatever it
+   * had traded. The settlement journal is what actually moves the money, and
+   * `/wallet/activity` already serves it; this page was loading it anyway.
+   *
+   * What a row can honestly say changes with the source. The journal is in
+   * USDT: the rupees never cross the platform on a P2P trade, so there is no
+   * rupee amount in the ledger to show and none is invented here.
+   */
   const ledger: LedgerRow[] =
     mode === 'settlements'
-      ? (settlements.data ?? []).map((s) => ({
-          id: s.id,
-          type: 'SETTLEMENT',
-          // Rupees, at the scale PostgreSQL stored them. Never summed here.
-          amount: s.netInr,
-          assetSymbol: 'INR',
-          status: s.status,
-          createdAt: s.createdAt,
-        }))
+      ? (snap?.activity ?? []).filter((r) => r.type === 'SETTLEMENT')
       : mode === 'withdrawals'
         ? (withdrawals.data ?? []).map((w) => ({
             id: w.id,
@@ -107,16 +97,14 @@ export function MerchantWallet({ mode = 'wallet' }: { mode?: 'wallet' | 'settlem
           }))
         : (snap?.activity ?? [])
   /**
-   * Whichever read actually backs the list below. Each mode has its own, so
-   * a failed settlements call must not be reported as an empty ledger — the
-   * two say very different things to a merchant waiting on money.
+   * Whichever read actually backs the list below. A failed read must not be
+   * reported as an empty ledger — the two say very different things to a
+   * merchant waiting on money.
    */
   const listQuery =
-    mode === 'settlements'
-      ? settlements
-      : mode === 'withdrawals'
-        ? withdrawals
-        : { isError: walletError, error: null as unknown, refetch }
+    mode === 'withdrawals'
+      ? withdrawals
+      : { isError: walletError, error: null as unknown, refetch }
   const { data: accounts = [] } = useQuery({
     queryKey: ['payment-methods'],
     queryFn: fetchPaymentMethods,
